@@ -1,0 +1,111 @@
+JavaScript migrations and collection definitions look like Node.js code, but they don't run on Node.js. This page
+explains where they run, what they can use, and the few places they behave differently from the code you may be used
+to.
+
+## Where scripts run
+
+The tool has a JavaScript engine built in ([Jint](https://github.com/sebastienros/jint), an interpreter written in
+.NET), so no Node.js, .NET SDK or build is needed:
+
+- **A JavaScript-only project** (a config with `scripts` and no `project`) runs in the `migrate-mongo` tool itself,
+  with the MongoDB driver the tool was built with. That works with the installed tool, the release binaries and both
+  [Docker images](../guides/Docker.md), including `-bundle`, which has no .NET at all.
+- **A [mixed project](../guides/Mixed-CSharp-and-JavaScript-Projects.md)** (both `project` and `scripts`) runs its
+  scripts in your migrations project's runner, alongside the C# migrations, with your project's driver version. The
+  runner needs to speak protocol 2, the first with JavaScript migrations; an older `Kevsoft.MigrateMongo.Runner` stops
+  the run with [exit code `5`](../reference/Exit-Codes.md) rather than leaving the scripts out.
+
+Either way they go through the same engine as C# migrations: the same lock, state, history, checksums, transactions,
+recorded results and collection reconciliation. See [How It Works](./How-It-Works.md).
+
+## What's discovered
+
+| Folder | Holds |
+|---|---|
+| `migrations/` | One `.js` file per migration, named `<id>-<name>.js` (or `<id>_<name>.js`). The id is digits, usually the UTC timestamp `create` gives it. |
+| `collections/` | `.js` files that export [collection and view definitions](../reference/JavaScript-API.md#collection-and-view-definitions). Any file name. |
+| Anything else | Helpers, imported by the files above. |
+
+Only `.js` files directly in `migrations/` and `collections/` are loaded; sub-folders aren't searched.
+
+## Modules
+
+Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `require`).
+
+- `@kevsoft/migrate-mongo` is the only package. There's no `node_modules`, and npm packages can't be imported.
+- Helpers are imported by relative path, e.g. `import { normalise } from '../lib/emails.js'`, and can't be outside the
+  scripts folder.
+- A CommonJS file can only `require('@kevsoft/migrate-mongo')`. Write helpers you want to share as ES modules.
+
+The language is modern JavaScript: `async`/`await`, classes, destructuring, optional chaining, `BigInt`, `Map` and
+`Set`, generators and `for await`, `JSON`, `Math`, `Date` and so on. What's missing is the Node.js and browser
+platform: `fs`, `path`, `process`, `Buffer`, `fetch`, `setTimeout` and the other timers. `console` writes to the
+migration's log.
+
+TypeScript (`.ts`) files aren't run. Write JavaScript and [type check](../reference/JavaScript-API.md#type-checking)
+it with the `jsconfig.json` from `init --js`.
+
+## Await every call
+
+Every database call returns a promise. Calls run one at a time, in the order they're made, and the migration doesn't
+finish until all of them have, so a forgotten `await` doesn't leave a write running after the migration is recorded.
+
+It isn't silently ignored either: a call that fails fails the migration even if nothing awaited it, with the driver's
+error. Any other promise rejection that nothing handles fails it too, with an error asking whether an `await` is
+missing. Await calls anyway, so errors are reported where they happen and values are there when you use them:
+
+```js
+// Without await, `result` is a promise and `result.modifiedCount` is undefined.
+const result = await db.collection('users').updateMany({ email: null }, { $unset: { email: '' } });
+context.results.set('cleared', result.modifiedCount);
+```
+
+`Promise.all` works, but the calls still run one after another.
+
+## Each run starts afresh
+
+Each time a migration runs, its file is loaded into a new engine. Nothing is kept between migrations or between
+attempts, so state at the top of a module (a cache, a counter) starts again every time. That matters for
+[transactions](../guides/Transactions.md#retries): a migration whose transaction hits a transient error runs again
+from the start, on fresh module state.
+
+## Numbers
+
+JavaScript has one number type, so values are converted at the boundary
+([details](../reference/JavaScript-API.md#values-and-bson-types)):
+
+- A whole number that fits in 32 bits is stored as an `int`, any other number as a `double`, as the Node.js driver
+  does. Use `Long(...)` or a `BigInt` (`123n`) for a `long`, and `Decimal128('9.99')` for money.
+- A `long` reads back as a number. One beyond `Number.MAX_SAFE_INTEGER` reads back as a `Long` instead, so it isn't
+  rounded.
+
+## Cancellation
+
+Cancelling a run (Ctrl+C, `SIGTERM`, or losing the lock) stops the script straight away, even in the middle of a loop,
+like a C# migration's `CancellationToken`. There's nothing to pass around.
+
+## Checksums
+
+A migration's checksum is taken from its tokens, so reformatting an applied migration or changing its comments doesn't
+trip [`onChecksumMismatch`](../reference/Configuration.md#migrations). Line breaks count only where JavaScript treats
+them as the end of a statement: `return` and its value on separate lines returns nothing, so that's a change, but
+adding or removing semicolons isn't.
+
+Only the migration's own file is in the checksum. Changing a helper it imports doesn't change it, so keep helpers
+stable or copy what an applied migration needs into the migration itself. See [Safety](./Safety.md#checksums).
+
+## Limitations
+
+- No npm packages and no Node.js APIs (above).
+- [Running from your application](../guides/Running-from-Your-Application.md) and [bundles](../guides/Bundles.md) only
+  run C# migrations; a mixed project's bundle doesn't include its scripts. A JavaScript-only project needs neither: the
+  tool runs it anywhere.
+- [AWS IAM authentication](../guides/AWS-IAM-Authentication.md) needs a C# migrations project.
+- C#-only features have no JavaScript equivalent: [dependency injection](../guides/Dependency-Injection.md),
+  [custom `create` templates](../guides/Custom-Templates.md) and typed (class-mapped) collection definitions.
+
+## See also
+
+- [JavaScript Migrations](../guides/JavaScript-Migrations.md)
+- [JavaScript API](../reference/JavaScript-API.md)
+- [How It Works](./How-It-Works.md)

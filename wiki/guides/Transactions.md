@@ -11,13 +11,25 @@ The [`transaction`](../reference/Configuration.md#migrations) setting decides, a
 | `always` | Fail the migration if transactions aren't available. |
 | `never` | Never use a transaction. |
 
+**C#**
+
 ```csharp
 [Migration("20261014164028", "add-email-index-to-users", Transaction = TransactionMode.Never)]
 ```
 
-`TransactionMode.Never` is for operations that can't run in a transaction, such as building indexes on existing
-collections or dropping indexes. A tracked `DropIndexAsync` or `DropAllIndexesAsync` in a transaction fails straight
-away and says so. `TransactionMode.Always` fails the migration if transactions aren't available.
+**JavaScript**
+
+```js
+export default {
+  transaction: 'never',
+  async up(db) { /* ... */ },
+};
+```
+
+`TransactionMode.Never` (`'never'`) is for operations that can't run in a transaction, such as building indexes on
+existing collections or dropping indexes. A tracked `DropIndexAsync` or `DropAllIndexesAsync` (JavaScript: `dropIndex`
+or `dropIndexes`) in a transaction fails straight away and says so. `TransactionMode.Always` (`'always'`) fails the
+migration if transactions aren't available.
 
 The output shows which was used: `✔ 20261014164029 split-full-name (0.42s, transaction)`.
 
@@ -65,6 +77,9 @@ var unsplit = context.Session is { } session
     : users.Find(filter);
 ```
 
+In a **JavaScript** migration there's no session to pass: every call through `db` joins the migration's transaction when
+there is one, so the same code works either way. See [JavaScript Migrations](./JavaScript-Migrations.md).
+
 The transaction reads from the primary and commits with majority write concern.
 
 ## Retries
@@ -90,7 +105,7 @@ through, the state stays `applying` and later runs stop until you resolve it wit
 
 ## Rollbacks
 
-`DownAsync` runs in a transaction under the same rules as `UpAsync`, and the migration's state is removed in the same
+`DownAsync` (JavaScript: `down`) runs in a transaction under the same rules as `UpAsync` (`up`), and the migration's state is removed in the same
 transaction.
 
 ## See also

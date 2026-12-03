@@ -1,12 +1,14 @@
 Migrations and collection definitions can be written in JavaScript instead of C#. They run inside the
-`migrate-mongo` tool itself, so a JavaScript-only project needs no .NET SDK, no `.csproj` and no build. The installed
-tool, the release binaries and both [Docker images](./Docker.md) (including `-bundle`) run them.
+`migrate-mongo` tool itself, so a JavaScript-only project needs no .NET SDK, no `.csproj` and no build. They use the
+same engine as C# migrations: the same lock, state, history, checksums, transactions, recorded results and collection
+reconciliation, and every command works with them.
 
-They use the same engine as C# migrations: the same lock, state, history, checksums, transactions, recorded results
-and collection reconciliation. Every command works with them, and C# and JavaScript migrations can live in one
-project.
+New to it? [Getting Started with JavaScript](../getting-started/Getting-Started-JavaScript.md) takes five minutes. This
+page covers writing migrations; the [JavaScript API](../reference/JavaScript-API.md) lists everything they can use,
+and [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains how they run. To add JavaScript to a C#
+project, see [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md).
 
-## Getting started
+## Setting up
 
 ```
 $ migrate-mongo init --js
@@ -14,10 +16,6 @@ Created migrate-mongo.yaml
 Created types/migrate-mongo.d.ts
 Created jsconfig.json
 Created package.json
-Next: set MONGODB_URL, then run `migrate-mongo create <name>` and `migrate-mongo status`. For type checking, run `npm install` then `npm run typecheck`.
-
-$ migrate-mongo create AddEmailIndexToUsers
-Created migrations/20261014164028-add-email-index-to-users.js
 ```
 
 `init --js` sets up the folder the config file is in (or the one given with `--project`):
@@ -32,120 +30,118 @@ package.json              npm run typecheck
 ```
 
 The config's `scripts` setting points at the folder holding `migrations/` and `collections/`, relative to the config
-file:
+file. See [`init`](../reference/commands/Command-init.md) and [Configuration](../reference/Configuration.md#project-and-connection).
 
-```yaml
-scripts: .
-mongodb:
-  url: ${MONGODB_URL}
-  databaseName: myapp
+## Creating one
+
+```
+$ migrate-mongo create AddEmailIndexToUsers
+Created migrations/20261014164028-add-email-index-to-users.js
 ```
 
-`jsconfig.json` and `package.json` are only written if they don't exist. `--auth aws` isn't available with `--js`.
+A migration's file name is its id then its name: `20261014164028-add-email-index-to-users.js` has id `20261014164028`
+and name `add-email-index-to-users`. The id is the current UTC time (`yyyyMMddHHmmss`), and migrations run in id order.
+The new file has commented examples; pass `--minimal` for bare `up` and `down` functions. See
+[`create`](../reference/commands/Command-create.md).
 
-## Writing a migration
-
-A migration's file name is its id then its name: `migrations/20261014164028-add-email-index-to-users.js` has id
-`20261014164028` and name `add-email-index-to-users`. `create` makes one with the current UTC time. Migrations run in
-id order, like C# ones.
+## Anatomy of a migration
 
 ```js
 // @ts-check
 import { defineMigration } from '@kevsoft/migrate-mongo';
 
 export default defineMigration({
+  transaction: 'always',
+
   async up(db, context) {
-    const result = await db.collection('users').updateMany(
-      { email: { $exists: false } },
-      { $set: { email: null } },
+    const users = db.collection('users');
+    const result = await users.updateMany(
+      { fullName: { $exists: true } },
+      [{ $set: {
+        firstName: { $arrayElemAt: [{ $split: ['$fullName', ' '] }, 0] },
+        lastName: { $arrayElemAt: [{ $split: ['$fullName', ' '] }, 1] },
+      } }],
     );
-    context.results.set('backfilled', result.modifiedCount);
+    context.results.set('split', result.modifiedCount);
+    context.logger.info(`Split ${result.modifiedCount} names`);
   },
 
-  async down(db, context) {
-    await db.collection('users').updateMany({ email: null }, { $unset: { email: '' } });
+  async down(db) {
+    await db.collection('users').updateMany(
+      { firstName: { $exists: true } },
+      { $unset: { firstName: '', lastName: '' } },
+    );
   },
 });
 ```
 
-`defineMigration` returns what it's given; it's there so editors know the types of `db` and `context`. These forms all
-work too:
+Taking each part in turn:
+
+- **`// @ts-check`** turns on type checking in your editor, using `types/migrate-mongo.d.ts`. Optional, but it catches
+  typos in method names and options as you type. See [Type checking](../reference/JavaScript-API.md#type-checking).
+- **`defineMigration`** returns what it's given; it's there so editors know the types of `db` and `context`.
+- **`transaction`** (optional) overrides the [`transaction`](../reference/Configuration.md#migrations) setting for this
+  migration: `'auto'`, `'always'` or `'never'`. See [Transactions](./Transactions.md).
+- **`up(db, context)`** applies the change, and **`down(db, context)`** undoes it for
+  [`down`](../reference/commands/Command-down.md). Leave `down` out, or throw from it, if a migration can't be undone.
+- **`db`** follows the Node.js MongoDB driver, so most code from the Node.js migrate-mongo tool works as it is. Every
+  call runs in the migration's transaction for you, and every write is recorded, so
+  [`show`](../reference/commands/Command-show.md) lists what ran.
+- **`context`** records [results](./Recording-Results.md), logs, and tells you about the run. See
+  [`context`](../reference/JavaScript-API.md#context).
+
+### Other ways to export it
+
+Named exports and CommonJS work too, so migrations from the Node.js migrate-mongo tool, which uses the same
+`<id>-<name>.js` file names, can be copied in. The one difference is the second argument: it's `context`, not the
+driver's `client`, so code that starts its own session with `client.startSession()` should drop it, as the migration
+already runs in a transaction where the deployment supports one.
 
 ```js
 // Named exports.
 export const transaction = 'never';
-export async function up(db) { await db.createCollection('users'); }
-export async function down(db) { await db.dropCollection('users'); }
+export async function up(db) { await db.createCollection('audit'); }
+export async function down(db) { await db.dropCollection('audit'); }
 ```
 
 ```js
-// CommonJS, as written for the Node migrate-mongo tool.
+// CommonJS.
 module.exports = {
   async up(db) { await db.collection('roles').insertOne({ _id: 'admin' }); },
   async down(db) { await db.collection('roles').deleteOne({ _id: 'admin' }); },
 };
 ```
 
-| Export | Meaning |
-|---|---|
-| `up(db, context)` | Required. Applies the migration. |
-| `down(db, context)` | Optional. Rolls it back; without one, `down` refuses to roll the migration back. |
-| `transaction` | `'auto'` (default), `'always'` or `'never'`, like a C# migration's `Transaction`. See [Transactions](./Transactions.md). |
+### Sharing code
 
-Helpers can live in any folder under the scripts folder except `migrations/` and `collections/`, and are imported with
-relative paths (`import { normalise } from '../lib/emails.js'`). Imports can't reach outside the scripts folder, and
-there's no `node_modules` or Node.js API: scripts only see the `@kevsoft/migrate-mongo` module and standard
-JavaScript. CommonJS files can only `require('@kevsoft/migrate-mongo')`; use an ES module to share code.
-
-## The db object
-
-`db` follows the Node.js MongoDB driver, so most migrate-mongo code ports unchanged. Calls run in the migration's
-transaction and session automatically.
-
-| | |
-|---|---|
-| `db.collection(name, options?)` | `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, `bulkWrite`, `find`, `findOne`, `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`, `createIndex`, `dropIndex`, `dropIndexes`, `listIndexes`, `indexExists`, `drop`, `rename`. |
-| `db.command(command, options?)` | Runs a database command. |
-| `db.createCollection(name, options?)` | |
-| `db.dropCollection(name)` / `db.renameCollection(from, to)` | |
-| `db.listCollections(filter?)` | |
-
-`find`, `aggregate`, `listIndexes` and `listCollections` return cursors: `for await (const doc of cursor)`,
-`toArray()`, `next()`, `hasNext()`, `forEach()`, and `sort`/`skip`/`limit`/`project` on `find`.
-
-Every write is recorded in the migration's history and shown by [`show`](../reference/commands/Command-show.md), like
-C#'s tracked collections. Pass `{ label: 'normalise' }` to `db.collection` to name the operations, or
-`{ captureStatement: false }` to leave filters and updates out of the history (e.g. when they hold personal data).
-
-Documents are plain objects with field names as they're stored. BSON types come from the module:
+Helpers can live in any folder under the scripts folder except `migrations/` and `collections/`, and are imported by
+relative path:
 
 ```js
-import { ObjectId, Decimal128, Long, UUID, Timestamp } from '@kevsoft/migrate-mongo';
-
-await db.collection('prices').insertOne({ _id: new ObjectId(), amount: Decimal128('9.99'), at: new Date() });
+import { normalise } from '../lib/emails.js';
 ```
 
-`Date`s are stored as dates. Values read back come as `ObjectId`, `Decimal128`, `UUID` and `Timestamp` objects, numbers
-and `Date`s. 64-bit integers come back as numbers, like the Node.js driver, unless they're too big for a number to hold
-exactly (beyond `Number.MAX_SAFE_INTEGER`); those come back as `Long`, so writing them back doesn't change them.
+There's no `node_modules` and no Node.js API, so npm packages and `fs`, `fetch` or timers aren't available. Changing a
+helper doesn't change the checksum of the migrations that use it. See
+[The JavaScript Runtime](../concepts/JavaScript-Runtime.md#modules).
 
-## The context object
+## Running it
 
-| JavaScript | C# equivalent | |
-|---|---|---|
-| `context.results.set(key, value)` / `get` / `increment` / `remove` | `context.Results` | Named results, shown by `status` and `show`. See [Recording Results](./Recording-Results.md). |
-| `context.results.note(message, 'info' \| 'warning')` | `context.Results.Note` | |
-| `context.logger` / `console` | `context.Logger` | `log`, `info`, `debug`, `warn`, `error`. Output appears under the migration. |
-| `context.run` | `context.Run` | `id`, `batch`, `direction`, `transactional`, `environment`. |
-| `context.migration` | `context.Migration` | `id`, `name`. |
+```
+migrate-mongo status   # see what's pending
+migrate-mongo plan     # see what up would do, without changing anything
+migrate-mongo up       # apply it
+migrate-mongo down     # roll back the newest migration
+```
 
-Cancelling a run (`Ctrl+C`) stops the script, like a C# migration's `CancellationToken`.
+Each `up` applies every pending migration as one **batch**. `down` rolls back only the newest applied migration by
+default; use `down --batch` to roll back the whole of the last batch. See [`up`](../reference/commands/Command-up.md)
+and [`down`](../reference/commands/Command-down.md).
 
-## Collection and view definitions
+## Declaring collections
 
-Files in `collections/` declare how collections and views should be, like C#
-[collection definitions](./Managing-Collections.md). Export one or more definitions (named exports, a default export
-or arrays of them):
+Files in `collections/` declare how collections and views should be, and every `up` makes only the changes needed to
+get there:
 
 ```js
 // @ts-check
@@ -156,7 +152,6 @@ export const orders = collection('orders', c => {
     .add({ customerId: 1, createdAt: -1 })
     .add({ reference: 1 }, { unique: true, name: 'reference_unique' })
     .add({ expiresAt: 1 }, { expireAfter: '30d' });
-  c.indexes.prune = 'drop';
   c.validator.jsonSchema({ bsonType: 'object', required: ['customerId', 'reference'] }).level('moderate');
 });
 
@@ -164,45 +159,33 @@ export const openOrders = view('open_orders', { on: 'orders' }, v =>
   v.pipeline([{ $match: { status: 'open' } }, { $project: { reference: 1, customerId: 1 } }]));
 ```
 
-The builders mirror C#'s, with field names as they're stored:
+A file can export any number of definitions. [Managing Collections](./Managing-Collections.md) explains how they're
+applied, and [Indexes](./Indexes.md), [Search Indexes](./Search-Indexes.md),
+[Collection Options](./Collection-Options.md), [Validators](./Validators.md) and [Views](./Views.md) have C# and
+JavaScript examples for each part.
 
-| | |
-|---|---|
-| `c.indexes` | `add(keys, options?)`, `ignore(pattern)`, `prune`, `onRebuild`. Options include `unique`, `sparse`, `hidden`, `expireAfter`, `partialFilterExpression`, `collation`, text and geo options. See [Indexes](./Indexes.md). |
-| `c.searchIndexes` | `add(name, definition)`, `addVector(name, definition)`, `ignore`, `prune`. See [Search Indexes](./Search-Indexes.md). |
-| `c.options` | `capped`, `timeSeries`, `expireAfter`, `clustered`, `collation`, `changeStreamPreAndPostImages`, `onUnchangeable`, `onConvertToCapped`. See [Collection Options](./Collection-Options.md). |
-| `c.validator` | `jsonSchema`, `level`, `action`. See [Validators](./Validators.md). |
-| `view(name, { on }, v => ...)` | `pipeline(stages)`, `collation(collation)`. See [Views](./Views.md). |
+## Don't edit applied migrations
 
-Durations are seconds or strings such as `'30d'`, `'1d12h'`, `'90m'` or `'2w'`.
+A migration's checksum is taken from its code, ignoring whitespace, comments and semicolon style. If an applied
+migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and
+stop, depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead.
+See [Safety](../concepts/Safety.md#checksums).
 
-## Types and type checking
+Similarly, don't delete an applied migration's file, and don't add a migration with an id older than one that's already
+applied; both are reported by `validate`.
 
-`types/migrate-mongo.d.ts` describes the whole API, so VS Code and other editors complete `db`, `context` and the
-builders, and `// @ts-check` flags mistakes as you type. To check every script, e.g. in CI:
+## Tips
 
-```
-npm install
-npm run typecheck
-```
-
-This runs TypeScript (`tsc -p jsconfig.json`) without emitting anything. Documents, filters and pipelines are typed as
-open objects (`Record<string, any>`), the JavaScript equivalent of a `BsonDocument`, so any field name is allowed.
-`create` keeps the types file up to date when the tool is upgraded; don't edit it.
-
-## Mixed C# and JavaScript projects
-
-A C# migrations project can also have JavaScript migrations. Add `scripts` next to `project`:
-
-```yaml
-project: src/MyApp.Migrations
-scripts: scripts
-```
-
-The C# and JavaScript migrations form one timeline, ordered by id; an id (or a collection) defined in both is an
-error. `create` makes C#
-migrations; `create --js` makes a JavaScript one in the scripts folder. The JavaScript files run in your migrations
-project's runner (through `Kevsoft.MigrateMongo.Runner`), with your project's driver version.
+- **`await` every database call.** Calls run in order and the migration waits for all of them, but without `await` you
+  get a promise instead of a result. See [Await every call](../concepts/JavaScript-Runtime.md#await-every-call).
+- **Make migrations safe to re-run where you can.** A [transactional migration](./Transactions.md) can run more than
+  once on a transient error, and a non-transactional one that fails part-way leaves whatever it already did. Filter on
+  what you're changing, e.g. `{ fullName: { $exists: true } }`, so a second run is a no-op.
+- **Use `Long` and `Decimal128` where the type matters.** A whole number is stored as an `int` (or a `double` if it's
+  too big), like the Node.js driver. See [Numbers](../concepts/JavaScript-Runtime.md#numbers).
+- **Pass `{ captureStatement: false }`** to `db.collection` or `db.command` when filters or commands hold personal data
+  or passwords, so they aren't stored in the history. See
+  [Tracking options](../reference/JavaScript-API.md#tracking-options).
 
 ## Running in Docker
 
@@ -213,22 +196,11 @@ A JavaScript-only project runs in the `-bundle` image, which has no .NET at all.
 docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod
 ```
 
-## Checksums
-
-Like C# migrations, a migration's checksum ignores whitespace and comments, so reformatting an applied migration
-doesn't trip [`onChecksumMismatch`](../reference/Configuration.md#migrations). Imported helpers aren't part of the
-checksum.
-
-## Limitations
-
-- `.ts` files aren't run; write JavaScript and type check it with `jsconfig.json`.
-- npm packages and Node.js APIs (`fs`, `process`, `fetch`, timers) aren't available.
-- [Running from your application](./Running-from-Your-Application.md) and `bundle` only run C# migrations; a mixed
-  project's bundle doesn't include its scripts.
-- [AWS IAM authentication](./AWS-IAM-Authentication.md) needs a C# migrations project.
+See [Docker](./Docker.md).
 
 ## See also
 
+- [JavaScript API](../reference/JavaScript-API.md)
+- [The JavaScript Runtime](../concepts/JavaScript-Runtime.md)
+- [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md)
 - [Writing Migrations](./Writing-Migrations.md) for the C# equivalent
-- [Configuration](../reference/Configuration.md#project-and-connection)
-- [init](../reference/commands/Command-init.md) and [create](../reference/commands/Command-create.md)

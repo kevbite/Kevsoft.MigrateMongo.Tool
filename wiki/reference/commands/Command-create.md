@@ -21,8 +21,8 @@ Created src/MyApp.Migrations/Migrations/M20261014164028_AddEmailIndexToUsers.cs
 ## What it writes
 
 The file goes in the project's `Migrations` folder, as `M<id>_<Name>.cs`, in the `<project root namespace>.Migrations`
-namespace. The id is the current UTC time (`yyyyMMddHHmmss`); if a migration already has that id, it steps forward a
-second.
+namespace. The id is the current UTC time (`yyyyMMddHHmmss`); if a C# or JavaScript migration already has that id, it
+steps forward a second.
 
 With [`migrationTemplate`](../Configuration.md#migrations) set, that file is used instead of the built-in template.
 See [Custom Templates](../../guides/Custom-Templates.md).

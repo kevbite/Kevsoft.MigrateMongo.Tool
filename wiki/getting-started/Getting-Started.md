@@ -1,6 +1,8 @@
 This walks you from an empty folder to a migration that's been applied, inspected and rolled back, then a collection
 whose indexes are kept in line with the code. It takes about ten minutes.
 
+Prefer JavaScript? [Getting Started with JavaScript](./Getting-Started-JavaScript.md) does the same without .NET.
+
 You need:
 
 - a [.NET SDK](https://dotnet.microsoft.com/download), 10 or later;

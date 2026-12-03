@@ -36,7 +36,8 @@ Next: set MONGODB_URL, then run `migrate-mongo create <Name>` and `migrate-mongo
 
 With `--js`, it creates `migrations/`, `collections/`, `types/migrate-mongo.d.ts`, `jsconfig.json` and
 `package.json` (the last two only if they don't exist), and a `migrate-mongo.yaml` with `scripts:` instead of
-`project:`. See [JavaScript Migrations](../../guides/JavaScript-Migrations.md#getting-started).
+`project:`. See [Getting Started with JavaScript](../../getting-started/Getting-Started-JavaScript.md) and
+[Mixed C# and JavaScript Projects](../../guides/Mixed-CSharp-and-JavaScript-Projects.md).
 
 ## See also
 

@@ -3,18 +3,25 @@
 **Get started**
 
 - [Installation](./getting-started/Installation.md)
-- [Getting Started](./getting-started/Getting-Started.md)
+- [Getting Started (C#)](./getting-started/Getting-Started.md)
+- [Getting Started with JavaScript](./getting-started/Getting-Started-JavaScript.md)
 - [Project Setup](./getting-started/Project-Setup.md)
 
 **Migrations**
 
 - [Writing Migrations](./guides/Writing-Migrations.md)
-- [JavaScript Migrations](./guides/JavaScript-Migrations.md)
 - [Transactions](./guides/Transactions.md)
 - [Recording Results](./guides/Recording-Results.md)
 - [Dependency Injection](./guides/Dependency-Injection.md)
 - [Custom Templates](./guides/Custom-Templates.md)
 - [Adopting an Existing Database](./guides/Adopting-an-Existing-Database.md)
+
+**Using JavaScript**
+
+- [JavaScript Migrations](./guides/JavaScript-Migrations.md)
+- [Mixed C# and JavaScript Projects](./guides/Mixed-CSharp-and-JavaScript-Projects.md)
+- [JavaScript API](./reference/JavaScript-API.md)
+- [The JavaScript Runtime](./concepts/JavaScript-Runtime.md)
 
 **Collections**
 

@@ -8,6 +8,8 @@ Not sure which to use? See [Migrations vs Collection Definitions](../concepts/Mi
 
 ## A first definition
 
+**C#**
+
 ```csharp
 using Kevsoft.MigrateMongo;
 using MongoDB.Bson;
@@ -35,6 +37,31 @@ public sealed class Orders : ICollectionDefinition<BsonDocument>
 
 Definitions live in the migrations project next to the migrations, and can take constructor dependencies the same way
 (see [Dependency Injection](./Dependency-Injection.md)).
+
+**JavaScript**
+
+```js
+// collections/orders.js
+// @ts-check
+import { collection } from '@kevsoft/migrate-mongo';
+
+export const orders = collection('orders', c => {
+  c.indexes
+    .add({ companyId: 1, createdAt: -1 })
+    .add({ reference: 1 }, { unique: true })
+    .add({ closedAt: 1 }, { expireAfter: '30d' })
+    .add({ customer: 1 }, { name: 'customer_ci', collation: { locale: 'en', strength: 2 } })
+    .ignore('adhoc_*');
+});
+```
+
+- **`collection(name, c => ...)`** declares the collection. Files in the scripts folder's `collections/` folder can
+  export any number of definitions.
+- **`c.indexes`**, **`c.searchIndexes`**, **`c.options`** and **`c.validator`** declare each part. Index options are
+  the `createIndexes` command's, with field names as they're stored.
+
+The rest of this page, and the pages on each part, apply to both. See the
+[JavaScript API](../reference/JavaScript-API.md#collection-and-view-definitions) for every builder method.
 
 ## Seeing and applying changes
 
@@ -77,6 +104,8 @@ changing anything.
 A definition covers a collection in the configured database only.
 
 ## Typed definitions
+
+This section is C# only: JavaScript definitions always use field names as they're stored.
 
 With a document class, keys are rendered through the class maps and conventions registered in the process:
 

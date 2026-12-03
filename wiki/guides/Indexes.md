@@ -1,6 +1,8 @@
 A [collection definition](./Managing-Collections.md) declares a collection's indexes, and `up` creates, changes and
 removes indexes to match.
 
+**C#**
+
 ```csharp
 [ManagedCollection("orders")]
 public sealed class Orders : ICollectionDefinition<BsonDocument>
@@ -15,8 +17,25 @@ public sealed class Orders : ICollectionDefinition<BsonDocument>
 }
 ```
 
-`Add(keys, options?)` takes the driver's index keys builder and `CreateIndexOptions<TDocument>`. Names are optional: a
-new index without one gets MongoDB's default name (`companyId_1_createdAt_-1`).
+`Add(keys, options?)` takes the driver's index keys builder and `CreateIndexOptions<TDocument>`.
+
+**JavaScript**
+
+```js
+export const orders = collection('orders', c => {
+  c.indexes
+    .add({ companyId: 1, createdAt: -1 })
+    .add({ reference: 1 }, { unique: true })
+    .add({ closedAt: 1 }, { expireAfter: '30d' })
+    .add({ customer: 1 }, { name: 'customer_ci', collation: { locale: 'en', strength: 2 } })
+    .ignore('adhoc_*');
+});
+```
+
+`add(keys, options?)` takes the keys as MongoDB writes them and the `createIndexes` command's options, plus
+`expireAfter` as a [duration](../reference/JavaScript-API.md#collection-and-view-definitions).
+
+Names are optional: a new index without one gets MongoDB's default name (`companyId_1_createdAt_-1`).
 
 ## How indexes are matched
 
@@ -28,7 +47,8 @@ MongoDB fills in every collation field an index isn't given, with defaults that 
 case first, for example). Each declared collation is compared with the server's after the server has filled it in the
 same way (`explain` shows it without changing anything), so going back from `strength: 2` to the default is a change.
 On a collection created with a default collation, an index declared without a collation gets the collection's, and is
-compared with it. Declare `Collation.Simple` for an index without one.
+compared with it. Declare `Collation.Simple` (in JavaScript, `collation: { locale: 'simple' }`) for an index without
+one.
 
 ## What `up` does
 
@@ -84,7 +104,8 @@ Your options:
 A collection has only one text index, so a text index can only be rebuilt.
 
 A definition can make this stricter, not looser: `collection.Indexes.OnRebuild = IndexRebuild.Fail`, or
-`Add(..., onRebuild: IndexRebuild.Fail)` for one index.
+`Add(..., onRebuild: IndexRebuild.Fail)` for one index. In JavaScript, `c.indexes.onRebuild = 'fail'`, or
+`add(keys, { onRebuild: 'fail' })` for one index.
 
 ## Undeclared indexes
 
@@ -100,9 +121,9 @@ declared:
 `hide` is the safe way to remove indexes: if something turns out to need one, declaring it again brings it back
 instantly.
 
-- `collection.Indexes.Prune` overrides the config for one collection.
-- `Ignore("pattern")` leaves matching names alone (`*` matches anything), e.g. indexes created by hand or by Atlas's
-  Performance Advisor.
+- `collection.Indexes.Prune` (JavaScript: `c.indexes.prune = 'hide'`) overrides the config for one collection.
+- `Ignore("pattern")` (JavaScript: `ignore('pattern')`) leaves matching names alone (`*` matches anything), e.g.
+  indexes created by hand or by Atlas's Performance Advisor.
 - The `_id_` index is never touched.
 
 A declared index never changes an ignored one: if it has the same name, the same keys with other options, or both are

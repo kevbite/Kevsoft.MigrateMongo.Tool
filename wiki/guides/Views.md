@@ -1,8 +1,10 @@
-A `[ManagedView]` declares a read-only [view](https://www.mongodb.com/docs/manual/core/views/) and the pipeline it runs
-over another collection or view. `up` creates and updates it like a
-[collection definition](./Managing-Collections.md).
+A `[ManagedView]` (in JavaScript, `view(...)`) declares a read-only
+[view](https://www.mongodb.com/docs/manual/core/views/) and the pipeline it runs over another collection or view. `up`
+creates and updates it like a [collection definition](./Managing-Collections.md).
 
 ## Example
+
+**C#**
 
 ```csharp
 [ManagedView("active_customers", on: "customers")]
@@ -22,6 +24,22 @@ public sealed class ActiveCustomers : IViewDefinition<Customer>
 - **`Pipeline`** takes the driver's pipeline builder, a `PipelineDefinition`, a JSON array string or a list of
   `BsonDocument` stages.
 - **`Collation`** is optional.
+
+**JavaScript**
+
+```js
+// collections/active-customers.js
+import { view } from '@kevsoft/migrate-mongo';
+
+export const activeCustomers = view('active_customers', { on: 'customers' }, v =>
+  v.pipeline([{ $match: { active: true } }, { $project: { email: 1, tier: 1 } }])
+    .collation({ locale: 'en', strength: 2 }));
+```
+
+- **`view(name, { on }, v => ...)`** names the view and the collection or view it reads from. Export it from a file in
+  `collections/`, like a collection definition.
+- **`pipeline(stages)`** takes the stages as MongoDB writes them, with field names as they're stored.
+- **`collation`** is optional.
 
 ## No `$out` or `$merge`
 
