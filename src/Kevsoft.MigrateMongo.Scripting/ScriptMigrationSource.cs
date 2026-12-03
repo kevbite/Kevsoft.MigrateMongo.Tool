@@ -20,14 +20,24 @@ public sealed class ScriptMigrationSource : IMigrationSource
     public const string CollectionsFolder = "collections";
 
     private readonly string _root;
+    private readonly CancellationToken _cancellation;
     private IReadOnlyCollection<MigrationDescriptor>? _migrations;
     private IReadOnlyCollection<CollectionDescriptor>? _collections;
 
     /// <param name="root">The folder holding <c>migrations/</c> and <c>collections/</c>. Scripts can only import files under it.</param>
-    public ScriptMigrationSource(string root)
+    /// <param name="cancellationToken">Stops loading the scripts, which runs their top-level code.</param>
+    /// <exception cref="ScriptException">The root folder doesn't exist.</exception>
+    public ScriptMigrationSource(string root, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         _root = Path.GetFullPath(root);
+        _cancellation = cancellationToken;
+
+        // A mistyped folder would otherwise look like one with no scripts, and `up` would quietly skip them all.
+        if (!Directory.Exists(_root))
+        {
+            throw new ScriptException($"The scripts folder '{_root}' was not found.");
+        }
     }
 
     /// <summary>The root folder, as a full path.</summary>
@@ -49,7 +59,7 @@ public sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
-        using var host = new ScriptHost(_root, null, CancellationToken.None);
+        using var host = new ScriptHost(_root, null, _cancellation);
         var migrations = new List<MigrationDescriptor>();
         foreach (var file in files)
         {
@@ -78,7 +88,7 @@ public sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
-        using var host = new ScriptHost(_root, null, CancellationToken.None);
+        using var host = new ScriptHost(_root, null, _cancellation);
         var isDefinition = host.Runtime.Get("isDefinition");
         var collections = new List<CollectionDescriptor>();
         foreach (var file in files)

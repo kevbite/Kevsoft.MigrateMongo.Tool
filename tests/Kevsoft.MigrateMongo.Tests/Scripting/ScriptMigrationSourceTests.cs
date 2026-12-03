@@ -72,6 +72,39 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
+    public void The_checksum_sees_line_breaks_that_change_what_runs_but_not_semicolon_style()
+    {
+        static string Checksum(string code)
+        {
+            using var folder = new ScriptFolder().Write("migrations/1-a.js", code);
+            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+        }
+
+        var deletes = Checksum("export async function up(db) { return db.collection('a').deleteMany({}); }");
+
+        Checksum("export async function up(db) { return\ndb.collection('a').deleteMany({}); }").ShouldNotBe(deletes);
+        Checksum("const a = 1;\nconst b = 2;\nexport async function up() {}").ShouldBe(Checksum("const a = 1\nconst b = 2\nexport async function up() {}"));
+    }
+
+    [Fact]
+    public void A_missing_root_is_an_error_rather_than_no_scripts()
+    {
+        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(Path.Combine(_folder.Root, "missing")));
+
+        error.Message.ShouldContain("The scripts folder");
+        error.Message.ShouldContain("missing");
+    }
+
+    [Fact]
+    public void Loading_scripts_can_be_cancelled()
+    {
+        _folder.Write("migrations/1-forever.js", "while (true) {} export async function up() {}");
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        Should.Throw<OperationCanceledException>(() => new ScriptMigrationSource(_folder.Root, cancellation.Token).GetMigrations());
+    }
+
+    [Fact]
     public void Helpers_can_be_imported_from_inside_the_root()
     {
         _folder

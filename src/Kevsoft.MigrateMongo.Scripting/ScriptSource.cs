@@ -11,24 +11,28 @@ internal static class ScriptSource
 {
     /// <summary>
     /// SHA-256 over the file's tokens joined by single spaces, like C# migrations' checksums, so whitespace and comment
-    /// changes don't alter it but any code change does.
+    /// changes don't alter it but any code change does. Automatically inserted semicolons count as <c>;</c> tokens, so a
+    /// line break that changes what runs (<c>return</c> then a new line) changes it, while semicolon style doesn't.
     /// </summary>
     public static string Checksum(string source, string file)
     {
-        var tokens = new List<string>();
+        var tokens = new List<(int Position, int Order, string Text)>();
         var parser = new Parser(new ParserOptions
         {
             OnToken = (in Token token) =>
             {
                 if (token.Kind != TokenKind.EOF)
                 {
-                    tokens.Add(source[token.Start..token.End]);
+                    tokens.Add((token.Start, 1, source[token.Start..token.End]));
                 }
             },
+            // Inserted where the previous token ends, so before whatever comes next.
+            OnInsertedSemicolon = (position, _) => tokens.Add((position, 0, ";")),
         });
         Parse(parser, source, file);
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(" ", tokens)));
+        var ordered = tokens.OrderBy(t => t.Position).ThenBy(t => t.Order).Select(t => t.Text);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(" ", ordered)));
         var builder = new StringBuilder("sha256:", 7 + (hash.Length * 2));
         foreach (var b in hash)
         {

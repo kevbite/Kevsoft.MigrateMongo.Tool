@@ -154,6 +154,7 @@ internal sealed class ToolCommands(string workingDirectory)
         var scriptsDirectory = Path.GetFullPath(invocation.Project ?? configDirectory, workingDirectory);
         var created = new List<string> { configPath };
 
+        Directory.CreateDirectory(configDirectory);
         foreach (var folder in new[] { ScriptMigrationSource.MigrationsFolder, ScriptMigrationSource.CollectionsFolder })
         {
             Directory.CreateDirectory(Path.Combine(scriptsDirectory, folder));
@@ -239,19 +240,7 @@ internal sealed class ToolCommands(string workingDirectory)
         var migrationsDirectory = Path.Combine(Path.GetDirectoryName(projectFile)!, "Migrations");
         Directory.CreateDirectory(migrationsDirectory);
 
-        // Ids must be unique, so step forward a second if one was created in the same second.
-        var time = DateTime.UtcNow;
-        string id;
-        while (true)
-        {
-            id = Scaffolding.NewId(time);
-            if (Directory.GetFiles(migrationsDirectory, $"M{id}_*.cs").Length == 0)
-            {
-                break;
-            }
-
-            time = time.AddSeconds(1);
-        }
+        var id = NewMigrationId(configPath, config);
 
         var path = Path.Combine(migrationsDirectory, $"M{id}_{className}.cs");
         var rootNamespace = Scaffolding.ToNamespace(Path.GetFileNameWithoutExtension(projectFile));
@@ -281,18 +270,7 @@ internal sealed class ToolCommands(string workingDirectory)
         var migrationsDirectory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
         Directory.CreateDirectory(migrationsDirectory);
 
-        var time = DateTime.UtcNow;
-        string id;
-        while (true)
-        {
-            id = Scaffolding.NewId(time);
-            if (Directory.GetFiles(migrationsDirectory, $"{id}-*.js").Length == 0 && Directory.GetFiles(migrationsDirectory, $"{id}_*.js").Length == 0)
-            {
-                break;
-            }
-
-            time = time.AddSeconds(1);
-        }
+        var id = NewMigrationId(configPath, config);
 
         var path = Path.Combine(migrationsDirectory, $"{id}-{Scaffolding.ToKebabCase(className)}.js");
         await File.WriteAllTextAsync(path, invocation.Minimal ? Scaffolding.MinimalScriptMigrationFile : Scaffolding.ScriptMigrationFile, cancellationToken);
@@ -442,6 +420,14 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         _progress.Muted($"Runner: Kevsoft.MigrateMongo {handshake.Library} · MongoDB.Driver {handshake.Driver} · .NET {handshake.Runtime} · protocol {protocol}");
+
+        if (config.Scripts is not null && protocol < ProtocolVersions.Scripts)
+        {
+            // An older runner would ignore `scripts` and run only the C# migrations.
+            throw new ToolException(ExitCodes.ProtocolMismatch,
+                $"The runner uses Kevsoft.MigrateMongo {handshake.Library}, which can't run JavaScript migrations (scripts in {configPath}). " +
+                "Update the Kevsoft.MigrateMongo.Runner package in your migrations project.");
+        }
 
         using var tunnel = config.Tunnel is null
             ? null
@@ -657,6 +643,42 @@ internal sealed class ToolCommands(string workingDirectory)
         var path = ConfigLoader.Find(invocation.ConfigFile, workingDirectory)
                    ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in {workingDirectory}. Run `migrate-mongo init` to create one, or pass --file.");
         return (path, ConfigLoader.LoadFile(path, invocation.Environment, projectOnly: projectOnly));
+    }
+
+    /// <summary>
+    /// A new migration id. Ids must be unique across the C# and JavaScript migrations, so it steps forward a second while
+    /// one created in the same second exists in either.
+    /// </summary>
+    private static string NewMigrationId(string configPath, ResolvedConfig config)
+    {
+        string? csharpDirectory = null;
+        if (config.Project is not null)
+        {
+            try
+            {
+                csharpDirectory = Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
+            }
+            catch (ConfigException)
+            {
+                // Creating a script doesn't need the project; there are no C# ids to avoid if it can't be found.
+            }
+        }
+
+        var scriptsDirectory = config.Scripts is { } scripts ? Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder) : null;
+
+        var time = DateTime.UtcNow;
+        while (true)
+        {
+            var id = Scaffolding.NewId(time);
+            if (!Exists(csharpDirectory, $"M{id}_*.cs") && !Exists(scriptsDirectory, $"{id}-*.js") && !Exists(scriptsDirectory, $"{id}_*.js"))
+            {
+                return id;
+            }
+
+            time = time.AddSeconds(1);
+        }
+
+        static bool Exists(string? directory, string pattern) => directory is not null && Directory.Exists(directory) && Directory.GetFiles(directory, pattern).Length > 0;
     }
 
     private static string ResolveProjectFile(string configPath, ResolvedConfig config)

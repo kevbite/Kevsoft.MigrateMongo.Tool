@@ -184,7 +184,7 @@ class Collection {
       to: `${n.databaseName}.${newName}`,
       ...(options.dropTarget ? { dropTarget: true } : {}),
     }, this.#track);
-    return new Collection(newName);
+    return new Collection(newName, this.#track);
   }
 }
 

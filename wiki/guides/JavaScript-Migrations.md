@@ -126,7 +126,8 @@ await db.collection('prices').insertOne({ _id: new ObjectId(), amount: Decimal12
 ```
 
 `Date`s are stored as dates. Values read back come as `ObjectId`, `Decimal128`, `UUID` and `Timestamp` objects, numbers
-and `Date`s.
+and `Date`s. 64-bit integers come back as numbers, like the Node.js driver, unless they're too big for a number to hold
+exactly (beyond `Number.MAX_SAFE_INTEGER`); those come back as `Long`, so writing them back doesn't change them.
 
 ## The context object
 

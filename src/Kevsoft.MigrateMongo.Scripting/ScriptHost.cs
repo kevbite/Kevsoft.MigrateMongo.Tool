@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,9 @@ internal sealed class ScriptHost : IDisposable
 {
     private static readonly JsonWriterSettings LogJson = new() { OutputMode = JsonOutputMode.RelaxedExtendedJson, Indent = false };
 
+    /// <summary><c>Number.MAX_SAFE_INTEGER</c>: larger integers can't be held exactly by a JavaScript number.</summary>
+    private const long MaxSafeInteger = 9007199254740991;
+
     private readonly Engine _engine;
     private readonly string _root;
     private readonly MigrationContext? _context;
@@ -36,6 +40,7 @@ internal sealed class ScriptHost : IDisposable
     private readonly List<(Task Task, Action Settle)> _pending = [];
     private readonly Dictionary<int, IAsyncCursor<BsonDocument>> _cursors = [];
     private readonly Dictionary<JsValue, Exception> _driverErrors = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<JsValue, JsValue> _unhandled = new(ReferenceEqualityComparer.Instance);
     private readonly JsObject _boxPrototype;
     private readonly JsValue _settle;
     private readonly JsValue _makeError;
@@ -65,6 +70,17 @@ internal sealed class ScriptHost : IDisposable
         _engine.SetValue("__mm", Natives());
         _engine.SetValue("console", Logger());
         _engine.Modules.Add(ScriptModule.Name, ScriptModule.Runtime);
+        _engine.Advanced.PromiseRejectionTracker += (_, e) =>
+        {
+            if (e.Operation == PromiseRejectionOperation.Reject)
+            {
+                _unhandled[e.Promise] = e.Value ?? JsValue.Undefined;
+            }
+            else
+            {
+                _unhandled.Remove(e.Promise);
+            }
+        };
     }
 
     public ObjectInstance Runtime => _runtime ??= _engine.Modules.Import(ScriptModule.Name);
@@ -86,9 +102,22 @@ internal sealed class ScriptHost : IDisposable
         });
     }
 
-    /// <summary>Calls <paramref name="function"/> and runs the event loop until the promise it returns settles.</summary>
-    public JsValue CallAndWait(string file, JsValue function, params JsValue[] arguments) =>
-        Run(file, () => Await(_engine.Invoke(function, JsValue.Undefined, arguments)));
+    /// <summary>
+    /// Calls <paramref name="function"/> and runs the event loop until the promise it returns settles and every database
+    /// call the script started has finished, so nothing still runs once the migration has been recorded.
+    /// </summary>
+    public JsValue CallAndWait(string file, JsValue function, params JsValue[] arguments)
+    {
+        try
+        {
+            return Run(file, () => Await(file, _engine.Invoke(function, JsValue.Undefined, arguments)));
+        }
+        finally
+        {
+            // A failed call (even one that threw before returning a promise) can leave database calls queued or running.
+            _last.GetAwaiter().GetResult();
+        }
+    }
 
     public JsValue Call(JsValue function, params JsValue[] arguments) => _engine.Invoke(function, JsValue.Undefined, arguments);
 
@@ -150,8 +179,11 @@ internal sealed class ScriptHost : IDisposable
         _engine.Dispose();
     }
 
-    /// <summary>Runs the event loop until <paramref name="value"/> (usually a promise) settles, and returns what it settled with.</summary>
-    private JsValue Await(JsValue value)
+    /// <summary>
+    /// Runs the event loop until <paramref name="value"/> (usually a promise) settles and, if it fulfils, until every
+    /// outstanding database call has settled too, then returns what it settled with. A rejection nothing handled fails it.
+    /// </summary>
+    private JsValue Await(string file, JsValue value)
     {
         var done = false;
         var result = JsValue.Undefined;
@@ -161,7 +193,8 @@ internal sealed class ScriptHost : IDisposable
         _engine.Invoke(_settle, JsValue.Undefined, [value, ok, fail]);
         _engine.Advanced.ProcessTasks();
 
-        while (!done)
+        // Calls that weren't awaited are settled too, so their callbacks run and their failures are seen.
+        while (!done || (error is null && _pending.Count > 0))
         {
             if (_pending.Count == 0)
             {
@@ -177,17 +210,16 @@ internal sealed class ScriptHost : IDisposable
             _engine.Advanced.ProcessTasks();
         }
 
-        // A call that wasn't awaited must still finish before a transaction commits, and its failure can't go unnoticed.
-        try
+        _cancellation.ThrowIfCancellationRequested();
+        if (error is null && _unhandled.Count > 0)
         {
-            _last.GetAwaiter().GetResult();
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            throw new ScriptException($"A database call that wasn't awaited failed: {e.Message}", e);
+            error = _unhandled.Values.First();
+            if (!_driverErrors.ContainsKey(error))
+            {
+                throw new ScriptException($"{file}: a promise was rejected and nothing handled it (is a call missing an await?): {Format(error)}");
+            }
         }
 
-        _cancellation.ThrowIfCancellationRequested();
         if (error is not null)
         {
             if (_driverErrors.TryGetValue(error, out var original))
@@ -455,13 +487,16 @@ internal sealed class ScriptHost : IDisposable
         throw new JavaScriptException(_engine.Intrinsics.TypeError, $"{(value.IsCallable() ? "A function" : value.ToString())} can't be stored in MongoDB.");
     }
 
-    /// <summary>BSON to JavaScript, as the Node.js driver returns it: Int64 becomes a number, dates a Date, and BSON types JavaScript has no equivalent for keep their type.</summary>
+    /// <summary>
+    /// BSON to JavaScript, as the Node.js driver returns it: Int64 becomes a number when it's a safe integer (and stays a
+    /// <c>Long</c> otherwise, so it isn't rounded), dates a Date, and BSON types JavaScript has no equivalent for keep their type.
+    /// </summary>
     public JsValue FromBson(BsonValue value) => value.BsonType switch
     {
         BsonType.Document => FromDocument(value.AsBsonDocument),
         BsonType.Array => new JsArray(_engine, value.AsBsonArray.Select(FromBson).ToArray()),
         BsonType.Int32 => new JsNumber(value.AsInt32),
-        BsonType.Int64 => new JsNumber(value.AsInt64),
+        BsonType.Int64 => value.AsInt64 is >= -MaxSafeInteger and <= MaxSafeInteger ? new JsNumber(value.AsInt64) : Box(value),
         BsonType.Double => new JsNumber(value.AsDouble),
         BsonType.String => new JsString(value.AsString),
         BsonType.Boolean => value.AsBoolean ? JsBoolean.True : JsBoolean.False,
@@ -496,7 +531,7 @@ internal sealed class ScriptHost : IDisposable
     {
         var n = new JsObject(_engine);
         Fn(n, "objectId", a => Box(Arg(a, 0).IsNull() ? ObjectId.GenerateNewId() : ObjectId.Parse(a[0].AsString())));
-        Fn(n, "objectIdFromTime", a => Box(ObjectId.GenerateNewId((int)Arg(a, 0).AsNumber())));
+        Fn(n, "objectIdFromTime", a => Box(ObjectIdFromTime((long)Arg(a, 0).AsNumber())));
         Fn(n, "decimal128", a => Box(new BsonDecimal128(Decimal128.Parse(Arg(a, 0).AsString()))));
         Fn(n, "long", a => Box(new BsonInt64(long.Parse(Arg(a, 0).AsString(), NumberStyles.Integer, CultureInfo.InvariantCulture))));
         Fn(n, "uuid", a => Box(new BsonBinaryData(Arg(a, 0).IsNull() ? Guid.NewGuid() : Guid.Parse(a[0].AsString()), GuidRepresentation.Standard)));
@@ -849,6 +884,14 @@ internal sealed class ScriptHost : IDisposable
         return id;
     }
 
+    /// <summary>Like the Node.js driver's <c>ObjectId.createFromTime</c>: the timestamp (big-endian) then eight zero bytes.</summary>
+    private static ObjectId ObjectIdFromTime(long seconds)
+    {
+        var bytes = new byte[12];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes, unchecked((uint)seconds));
+        return new ObjectId(bytes);
+    }
+
     private JsValue OpenCursor(MigrationContext context, string kind, JsValue collectionName, JsValue a, JsValue b)
     {
         var session = context.Session;
@@ -941,7 +984,8 @@ internal sealed class ScriptHost : IDisposable
     /// </summary>
     private JsValue Async<T>(Func<Task<T>> operation, Func<T, JsValue> map)
     {
-        var task = _last.ContinueWith(_ => operation(), _cancellation, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+        // LazyCancellation: a cancelled call still waits for the one before it, so _last only finishes when they all have.
+        var task = _last.ContinueWith(_ => operation(), _cancellation, TaskContinuationOptions.LazyCancellation, TaskScheduler.Default).Unwrap();
         _last = task.ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         var (promise, resolve, reject) = _engine.Advanced.RegisterPromise();
         _pending.Add((task, () =>

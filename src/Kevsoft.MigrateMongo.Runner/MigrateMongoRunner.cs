@@ -262,7 +262,7 @@ public static class MigrateMongoRunner
         {
             ConfigLoader.EnsureConnectable(config);
             var engineOptions = CreateEngineOptions(config, tool);
-            var (migrations, collections) = MigrationDiscovery.Discover(options, entryAssembly, config.Scripts);
+            var (migrations, collections) = MigrationDiscovery.Discover(options, entryAssembly, config.Scripts, cancellationToken);
             if (migrations.Count == 0 && collections.Count == 0 && command is not ("unlock" or "history" or "show"))
             {
                 // Silence here would hide a build that skipped the source generator: `up` would report nothing to do.

@@ -17,9 +17,13 @@ internal static class ExitCodes
 
 internal static class ProtocolVersions
 {
-    public const int Current = 1;
+    public const int Current = 2;
 
-    public static readonly int[] Supported = [1];
+    /// <summary>1: the original protocol. 2: the runner also runs JavaScript migrations from <c>scripts</c>.</summary>
+    public static readonly int[] Supported = [1, 2];
+
+    /// <summary>The first protocol whose runners read <see cref="Config.ResolvedConfig.Scripts"/>; older ones ignore it.</summary>
+    public const int Scripts = 2;
 
     public const string HandshakeArgument = "--mm-handshake";
     public const string ProtocolArgument = "--mm-protocol";

@@ -8,7 +8,7 @@ act on them. With `--json`, the last line's `result` carries the same code.
 | `2` | Pending migrations or collection changes exist. | [`plan`](./commands/Command-plan.md), or [`status --check`](./commands/Command-status.md). |
 | `3` | Timed out waiting for the lock. | Another run is in progress. See [Troubleshooting](../guides/Troubleshooting.md#another-run-holds-the-lock). |
 | `4` | Validation failed. | An edited, missing or out-of-order migration; an invalid collection definition; a collection change that isn't allowed. |
-| `5` | The tool and runner have no protocol version in common. | The tool is older than the `Kevsoft.MigrateMongo.Runner` in your project. Update the tool. |
+| `5` | The tool and runner have no protocol version in common, or the runner is too old for the config. | The tool is older than the `Kevsoft.MigrateMongo.Runner` in your project (update the tool), or the config sets `scripts` and the runner predates JavaScript migrations (update the runner). |
 | `6` | Building the migrations project failed. | A compile error, including [build errors](./Build-Errors.md) from the source generator. |
 
 ## In scripts

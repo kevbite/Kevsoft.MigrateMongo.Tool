@@ -268,6 +268,67 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         (bundle.Output + bundle.Error).ShouldContain("JavaScript migrations run with the tool itself");
     }
 
+    [Fact]
+    public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
+    {
+        await using var workspace = Workspace.Empty(environment);
+
+        var init = await workspace.RunAsync("init", "--js", "--project", "db", "--file", "config/migrate-mongo.yaml");
+
+        init.ExitCode.ShouldBe(0, init.ToString());
+        File.ReadAllText(workspace.PathOf("config", "migrate-mongo.yaml")).ShouldContain("scripts: ../db");
+    }
+
+    [Fact]
+    public async Task Create_picks_ids_unused_by_both_csharp_and_javascript_migrations()
+    {
+        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}");
+        var start = DateTime.UtcNow.AddSeconds(-5);
+        var taken = Enumerable.Range(0, 120).Select(s => start.AddSeconds(s).ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)).ToList();
+
+        WriteScripts(workspace, "scripts", [.. taken.Select(id => ($"migrations/{id}-placeholder.js", "export async function up() {}"))]);
+        var csharp = await workspace.RunAsync("create", "AddOrders");
+        csharp.ExitCode.ShouldBe(0, csharp.ToString());
+        var csharpId = Regex.Match(Path.GetFileName(Directory.GetFiles(workspace.PathOf("BasicMigrations", "Migrations"), "*_AddOrders.cs").Single()), @"^M(\d{14})_").Groups[1].Value;
+        taken.ShouldNotContain(csharpId);
+
+        Directory.Delete(workspace.PathOf("scripts", "migrations"), recursive: true);
+        foreach (var id in taken)
+        {
+            File.WriteAllText(workspace.PathOf("BasicMigrations", "Migrations", $"M{id}_Placeholder.cs"), "");
+        }
+
+        var script = await workspace.RunAsync("create", "AddAudit", "--js");
+        script.ExitCode.ShouldBe(0, script.ToString());
+        var scriptId = Path.GetFileName(Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-audit.js").Single())[..14];
+        taken.ShouldNotContain(scriptId);
+    }
+
+    [Fact]
+    public async Task A_runner_too_old_for_scripts_is_refused_rather_than_skipping_them()
+    {
+        await using var workspace = ScriptWorkspace();
+        const string handshake = """{"protocol":[1],"library":"0.2.0","driver":"3.12.0","runtime":"10.0.0"}""";
+        string runner;
+        if (OperatingSystem.IsWindows())
+        {
+            runner = workspace.PathOf("old-runner.cmd");
+            File.WriteAllText(runner, $"@echo {handshake}\r\n");
+        }
+        else
+        {
+            runner = workspace.PathOf("old-runner");
+            File.WriteAllText(runner, $"#!/bin/sh\necho '{handshake}'\n");
+            File.SetUnixFileMode(runner, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var status = await workspace.RunAsync("status", "--runner", runner);
+
+        status.ExitCode.ShouldBe(5, status.ToString());
+        (status.Output + status.Error).ShouldContain("can't run JavaScript migrations");
+    }
+
     private Workspace ScriptWorkspace()
     {
         var workspace = Workspace.Empty(environment);

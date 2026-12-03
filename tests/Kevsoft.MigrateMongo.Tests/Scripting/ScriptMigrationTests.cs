@@ -260,6 +260,131 @@ public sealed class ScriptMigrationTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task Long_values_stay_numbers_unless_a_number_cant_hold_them_exactly()
+    {
+        var context = await Run("""
+            import { Long } from '@kevsoft/migrate-mongo';
+
+            export async function up(db, context) {
+              context.results.set('small', Long('12'));
+              context.results.set('big', Long('9007199254740993'));
+              context.results.set('types', [typeof context.results.get('small'), typeof context.results.get('big')]);
+              context.results.set('bigBack', context.results.get('big'));
+            }
+            """);
+
+        context.Results["types"].ShouldBe(new BsonArray { "number", "object" });
+        context.Results["bigBack"].ShouldBe(new BsonInt64(9007199254740993));
+    }
+
+    [Fact]
+    public async Task Object_ids_from_a_time_have_only_the_timestamp()
+    {
+        var context = await Run("""
+            import { ObjectId } from '@kevsoft/migrate-mongo';
+
+            export async function up(db, context) {
+              context.results.set('ids', [ObjectId.createFromTime(1700000000).toHexString(), ObjectId.createFromTime(1700000000).toHexString()]);
+            }
+            """);
+
+        context.Results["ids"].ShouldBe(new BsonArray { "6553f1000000000000000000", "6553f1000000000000000000" });
+    }
+
+    [Fact]
+    public async Task A_failed_write_that_wasnt_awaited_fails_the_migration()
+    {
+        var failure = new MongoException("not primary");
+        var database = Shop(name => name == "InsertOneAsync" ? Task.FromException(failure) : throw new NotSupportedException(name));
+
+        var thrown = await Should.ThrowAsync<MongoException>(() => Run("export async function up(db) { db.collection('orders').insertOne({ a: 1 }); }", database));
+
+        thrown.ShouldBeSameAs(failure);
+    }
+
+    [Fact]
+    public async Task Calls_that_werent_awaited_still_run_their_callbacks_and_can_handle_their_own_errors()
+    {
+        var database = Shop(name => name switch
+        {
+            "InsertOneAsync" => Task.FromException(new MongoException("duplicate")),
+            "DeleteManyAsync" => Task.FromResult<DeleteResult>(new DeleteResult.Acknowledged(4)),
+            _ => throw new NotSupportedException(name),
+        });
+
+        var context = await Run("""
+            export async function up(db, context) {
+              db.collection('orders').insertOne({ a: 1 }).catch(e => context.results.set('caught', e.message));
+              db.collection('orders').deleteMany({}).then(r => context.results.set('deleted', r.deletedCount));
+            }
+            """, database);
+
+        context.Results["caught"].ShouldBe(new BsonString("duplicate"));
+        context.Results["deleted"].ShouldBe(new BsonInt32(4));
+    }
+
+    [Fact]
+    public async Task A_promise_rejection_nothing_handles_fails_the_migration()
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("export async function up() { Promise.reject(new Error('lost')); }"));
+
+        error.Message.ShouldContain("migrations/20260101000000-test.js: a promise was rejected and nothing handled it");
+        error.Message.ShouldContain("Error: lost");
+    }
+
+    [Fact]
+    public async Task Writes_queued_before_a_synchronous_throw_finish_before_the_migration_fails()
+    {
+        var calls = 0;
+        var database = Shop(name => name == "InsertOneAsync"
+            ? Task.Delay(100).ContinueWith(_ => Interlocked.Increment(ref calls), TaskScheduler.Default)
+            : throw new NotSupportedException(name));
+
+        await Should.ThrowAsync<ScriptException>(() => Run("""
+            export function up(db) {
+              db.collection('orders').insertOne({ a: 1 });
+              throw new Error('boom');
+            }
+            """, database));
+
+        calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_renamed_collection_keeps_its_tracking_options()
+    {
+        var admin = DriverFake.Of<IMongoDatabase>(m => m.Name == "RunCommandAsync"
+            ? Task.FromResult(new BsonDocument("ok", 1))
+            : throw new NotSupportedException(m.Name));
+        var client = DriverFake.Of<IMongoClient>(m => m.Name == "GetDatabase" ? admin : throw new NotSupportedException(m.Name));
+        var database = DriverFake.Of<IMongoDatabase>(method => method.Name switch
+        {
+            "get_DatabaseNamespace" => new DatabaseNamespace("shop"),
+            "get_Client" => client,
+            "GetCollection" => DriverFake.Of<IMongoCollection<BsonDocument>>(m => m.Name switch
+            {
+                "get_CollectionNamespace" => new CollectionNamespace("shop", "archive"),
+                "get_DocumentSerializer" => BsonDocumentSerializer.Instance,
+                "get_Settings" => new MongoCollectionSettings(),
+                "DeleteManyAsync" => Task.FromResult<DeleteResult>(new DeleteResult.Acknowledged(1)),
+                var name => throw new NotSupportedException(name),
+            }),
+            _ => throw new NotSupportedException(method.Name),
+        });
+
+        var context = await Run("""
+            export async function up(db) {
+              const archive = await db.collection('orders', { label: 'private', captureStatement: false }).rename('archive');
+              await archive.deleteMany({ email: 'ann@example.com' });
+            }
+            """, database);
+
+        var delete = context.Results.Operations.Single(o => o.Kind == "deleteMany");
+        delete.Label.ShouldBe("private");
+        delete.Statement.ShouldBeNull();
+    }
+
     private sealed class ListLogger : ILogger
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = [];
