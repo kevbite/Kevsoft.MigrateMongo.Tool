@@ -389,7 +389,7 @@ internal sealed class ToolCommands(string workingDirectory)
     {
         var configDirectory = Path.GetDirectoryName(configPath)!;
         var yaml = File.ReadAllText(configPath);
-        var directories = new List<string>();
+        var directories = new List<(string Path, string Description)>();
         foreach (var environment in ConfigLoader.EnvironmentNames(yaml).Prepend(null))
         {
             var setting = ConfigLoader.Load(yaml, environment, projectOnly: true).Scripts;
@@ -426,21 +426,33 @@ internal sealed class ToolCommands(string workingDirectory)
                 throw new ConfigException($"{where}: {setting} doesn't exist, so there are no JavaScript migrations to bundle.");
             }
 
-            var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scripts));
-            var outputInsideScripts = IsWithin(outputDirectory, scripts) && !SamePath(outputDirectory, scripts);
-            if (!SamePath(configDirectory, outputDirectory)
-                && (IsWithin(scripts, destination) || (IsWithin(destination, scripts) && !outputInsideScripts)))
-            {
-                throw new ConfigException(
-                    $"The output folder {outputDirectory} overlaps {where}: {setting}, so the scripts would be copied into " +
-                    "themselves. Choose another output folder with -o.");
-            }
+            directories.Add((scripts, $"{where}: {setting}"));
+        }
 
-            directories.Add(scripts);
+        // Every copy's destination is deleted and refilled, so check it against every source, not just its own: one
+        // environment's copy mustn't delete or land in another's source. Output nested inside a source is fine, since
+        // copying skips the output folder.
+        if (!SamePath(configDirectory, outputDirectory))
+        {
+            foreach (var (target, targetDescription) in directories)
+            {
+                var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, target));
+                foreach (var (source, sourceDescription) in directories)
+                {
+                    var outputInsideSource = IsWithin(outputDirectory, source) && !SamePath(outputDirectory, source);
+                    if (IsWithin(source, destination) || (IsWithin(destination, source) && !outputInsideSource))
+                    {
+                        var copied = SamePath(source, target) ? "" : $" (the copy of {targetDescription})";
+                        throw new ConfigException(
+                            $"The output folder {outputDirectory} overlaps {sourceDescription}{copied}, so the scripts would be " +
+                            "copied into themselves. Choose another output folder with -o.");
+                    }
+                }
+            }
         }
 
         // Parents first, so a nested environment's folder is copied after (not deleted by) the one around it.
-        return [.. directories.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).OrderBy(d => d.Length)];
+        return [.. directories.Select(d => d.Path).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).OrderBy(d => d.Length)];
     }
 
     private static void CopyScripts(string source, string destination, string outputDirectory)

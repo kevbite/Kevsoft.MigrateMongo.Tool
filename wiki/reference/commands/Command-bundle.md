@@ -27,4 +27,5 @@ A config with only `scripts` (no `project`) has nothing to bundle: the tool runs
 folder (without `node_modules`, `bin` and `obj`) at the same path relative to `migrate-mongo.yaml`, so it runs both
 kinds of migration. Every environment's `scripts` folder is copied, since the bundled config keeps them all, and each
 copy replaces the one from the last bundle, so deleted scripts don't linger. `bundle` stops before publishing if a
-`scripts` setting is an absolute path, is the config file's own folder or outside it, or overlaps the output folder.
+`scripts` setting is an absolute path, is the config file's own folder or outside it, or overlaps the output folder
+(including where one environment's copy would land on another's `scripts` folder).

@@ -350,6 +350,22 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task Bundle_refuses_an_output_where_one_environments_copy_would_replace_anothers_scripts()
+    {
+        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
+        WriteScripts(workspace, "scripts", ("migrations/20260101000001-base.js", "export async function up() {}"));
+        WriteScripts(workspace, Path.Combine("out", "scripts"), ("migrations/20260101000002-prod.js", "export async function up() {}"));
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}environments:{Environment.NewLine}  prod:{Environment.NewLine}    scripts: out/scripts{Environment.NewLine}");
+
+        var bundle = await workspace.RunAsync("bundle", "-o", "out");
+
+        bundle.ExitCode.ShouldNotBe(0);
+        (bundle.Output + bundle.Error).ShouldContain("overlaps scripts (environment prod): out/scripts (the copy of scripts: scripts), so the scripts would be copied into themselves");
+        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000002-prod.js")).ShouldBeTrue();
+        File.Exists(workspace.PathOf("out", OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations")).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
     {
         await using var workspace = Workspace.Empty(environment);
