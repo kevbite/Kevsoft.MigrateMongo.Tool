@@ -30,7 +30,8 @@ Only `.js` files directly in `migrations/` and `collections/` are loaded; sub-fo
 
 ## Modules
 
-Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `require`).
+Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `exports.up`, `require`). A file with no
+`import` or `export` statements is run as CommonJS.
 
 - `@kevsoft/migrate-mongo` is the only package. There's no `node_modules`, and npm packages can't be imported.
 - Helpers are imported by relative path, e.g. `import { normalise } from '../lib/emails.js'`, and can't be outside the

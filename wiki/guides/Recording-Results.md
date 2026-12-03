@@ -102,7 +102,8 @@ options), counts and duration. With a label, the counts are also added to that n
 - `Collection` and `Database` on the wrappers give you the unwrapped objects for anything else.
 
 In **JavaScript** every write is tracked: collections from `db.collection(name, { label? })` record their operations,
-and `db.command(...)` records its command.
+`db.command(...)` records its command, and an `aggregate` ending in `$out` or `$merge` is recorded as a `runCommand`
+with the collection's label.
 
 An operation that throws is recorded too, with its `error`, before the exception is rethrown. A bulk write or
 `insertMany` that fails part-way records the counts of what it applied before the error (with `IsOrdered = false`,

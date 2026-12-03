@@ -13,8 +13,10 @@ Created out/MyApp.Migrations (linux-x64, 78.3 MB) and out/migrate-mongo.yaml
 | `-r`, `--runtime` | Runtime identifier, e.g. `linux-x64`, `linux-musl-x64` (Alpine), `win-x64`, `osx-arm64`. Defaults to the current machine's. Any platform can be built from any OS. |
 | `-o`, `--output` | Output directory (default `bundle`). |
 
-The bundle is named after the project, and `migrate-mongo.yaml` is copied next to it. When the bundle is for the current
-platform, `bundle` checks it starts.
+The bundle is named after the project, and `migrate-mongo.yaml` is copied next to it. A
+[mixed C# and JavaScript project](./Mixed-CSharp-and-JavaScript-Projects.md) also gets its `scripts` folder, at the
+same path relative to the config, so the bundle runs both; that folder must be inside the config file's folder. When
+the bundle is for the current platform, `bundle` checks it starts.
 
 ## Running one
 
