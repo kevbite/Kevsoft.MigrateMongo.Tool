@@ -51,10 +51,15 @@ migration's session and transaction for you.
 | `replaceOne(filter, replacement, options?)` | As `updateOne`. Options: `upsert`, `hint`, `collation`. |
 | `deleteOne` / `deleteMany(filter, options?)` | `{ acknowledged, deletedCount }`. Options: `hint`, `collation`. |
 | `bulkWrite(operations, { ordered }?)` | `{ acknowledged, insertedCount, matchedCount, modifiedCount, deletedCount, upsertedCount }`. Operations are the Node.js driver's: `{ insertOne: { document } }`, `{ updateOne: { filter, update } }`, ... |
+
+Update, replace and delete filters are required: a missing (`undefined` or `null`) filter throws a `TypeError` rather than matching every document, so pass `{}` to mean "all". The same goes for a `bulkWrite` operation's `filter`. `acknowledged` is `false` under an unacknowledged (`w: 0`) write concern. A failed write rejects with an `Error` carrying the server's `code` and `codeName` (e.g. `11000` for a duplicate key).
+
+| Method | Returns |
+|---|---|
 | `find(filter?, options?)` | A [find cursor](#cursors). Options: `sort`, `projection`, `skip`, `limit`, `batchSize`, `hint`, `collation`. |
 | `findOne(filter?, options?)` | The first document, or `null`. |
-| `aggregate(pipeline, options?)` | A cursor. Options: `allowDiskUse`, `batchSize`, `hint`, `collation`, `let`. |
-| `countDocuments(filter?, options?)` / `estimatedDocumentCount()` | A number. |
+| `aggregate(pipeline, options?)` | A cursor. Options: `allowDiskUse`, `batchSize`, `hint`, `collation`, `let`. A pipeline ending in `$out` or `$merge` runs as a recorded `runCommand` when you read the cursor (e.g. `await ....toArray()`), which is then empty. |
+| `countDocuments(filter?, options?)` / `estimatedDocumentCount()` | A number. In a transaction `estimatedDocumentCount` counts the documents instead, since the `count` command can't run there. |
 | `distinct(field, filter?)` | An array of values. |
 | `createIndex(keys, options?)` | The index's name. Options are the `createIndexes` command's (`name`, `unique`, `expireAfterSeconds`, ...). |
 | `dropIndex(name)` / `dropIndexes()` | |

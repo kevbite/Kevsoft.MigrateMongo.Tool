@@ -48,13 +48,12 @@ the package to the tool's version.
 The project still has to build, so run a mixed project where there's a .NET SDK, e.g. the main
 [Docker image](./Docker.md), not `-bundle`.
 
-## What only runs C#
+## Bundles and running from your application
 
-- A [bundle](./Bundles.md) only runs the C# migrations: it doesn't include the scripts.
-- [Running from your application](./Running-from-Your-Application.md) only runs C# migrations too.
-
-If you deploy with either, keep every migration in C#, or run the tool against the project (`migrate-mongo up`) so the
-scripts run as well.
+- A [bundle](./Bundles.md) runs both: `bundle` copies the `scripts` folder next to the bundled `migrate-mongo.yaml`.
+  Keep that folder inside the config file's folder so it can.
+- [Running from your application](./Running-from-Your-Application.md) only runs C# migrations. If you deploy that way,
+  keep every migration in C#, or run the tool against the project (`migrate-mongo up`) so the scripts run as well.
 
 ## Moving a migration between languages
 

@@ -160,7 +160,7 @@ class Collection {
     return document;
   }
 
-  aggregate(pipeline = [], options = {}) { return new AggregationCursor(o => n.openCursor('aggregate', this.#name, pipeline, o), options); }
+  aggregate(pipeline = [], options = {}) { return new AggregationCursor(o => n.openCursor('aggregate', this.#name, pipeline, o, this.#track), options); }
   countDocuments(filter = {}, options = {}) { return n.count(this.#name, filter, options); }
   estimatedDocumentCount() { return n.estimatedCount(this.#name); }
   distinct(field, filter = {}) { return n.distinct(this.#name, field, filter); }

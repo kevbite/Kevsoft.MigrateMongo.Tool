@@ -44,13 +44,14 @@ internal static class ScriptSource
 
     /// <summary>
     /// Whether a file is CommonJS (<c>module.exports = { up, down }</c>, as migrate-mongo for Node.js writes them) rather
-    /// than an ES module: it has no <c>import</c> or <c>export</c> declarations and assigns to <c>exports</c>.
+    /// than an ES module: it has no <c>import</c> or <c>export</c> declarations. A file with neither exports nothing as an
+    /// ES module, so it's run as CommonJS whatever form its <c>exports</c> assignments take (<c>exports['up'] = ...</c>,
+    /// <c>Object.assign(module.exports, ...)</c> and so on).
     /// </summary>
     public static bool IsCommonJs(string source, string file)
     {
         var module = Parse(new Parser(), source, file);
-        return !module.Body.Any(s => s is ImportDeclaration or ExportNamedDeclaration or ExportDefaultDeclaration or ExportAllDeclaration)
-               && (source.Contains("module.exports", StringComparison.Ordinal) || source.Contains("exports.", StringComparison.Ordinal));
+        return !module.Body.Any(s => s is ImportDeclaration or ExportNamedDeclaration or ExportDefaultDeclaration or ExportAllDeclaration);
     }
 
     /// <summary>

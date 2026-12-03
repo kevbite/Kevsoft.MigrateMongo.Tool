@@ -23,4 +23,6 @@ See [Bundles](../../guides/Bundles.md) for running them and using them in pipeli
 
 A config with only `scripts` (no `project`) has nothing to bundle: the tool runs
 [JavaScript migrations](../../guides/JavaScript-Migrations.md) itself, including in the `-bundle` Docker image. A
-mixed project's bundle runs only its C# migrations.
+[mixed project](../../guides/Mixed-CSharp-and-JavaScript-Projects.md)'s bundle also gets a copy of its `scripts`
+folder (without `node_modules`, `bin` and `obj`) at the same path relative to `migrate-mongo.yaml`, so it runs both
+kinds of migration. That folder has to be inside the config file's folder; `bundle` stops if it isn't.

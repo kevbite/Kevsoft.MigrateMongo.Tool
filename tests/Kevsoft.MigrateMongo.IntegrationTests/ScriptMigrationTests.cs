@@ -269,6 +269,73 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task A_script_can_tell_write_errors_apart_by_their_code()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScripts(workspace, "scripts", ("migrations/20260301000001-seed.js", """
+            export const transaction = 'never';
+            export async function up(db, context) {
+              await db.collection('products').insertOne({ _id: 'widget' });
+              try {
+                await db.collection('products').insertOne({ _id: 'widget' });
+              } catch (e) {
+                context.results.set('code', e.code);
+              }
+            }
+            """));
+        WriteScriptConfig(workspace, "scripts");
+
+        var up = await workspace.RunAsync("up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        workspace.Find("_migrations").ShouldHaveSingleItem()["results"]["code"].ToInt32().ShouldBe(11000);
+    }
+
+    [Fact]
+    public async Task A_mixed_project_bundle_carries_its_scripts()
+    {
+        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
+        WriteScripts(workspace, "scripts",
+            ("migrations/20260101000004-tag-admins.js", """
+                export async function up(db) {
+                  await db.collection('users').updateMany({ roles: 'admin' }, { $set: { tagged: true } });
+                }
+                """),
+            ("node_modules/ignored/index.js", "export {};"));
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}");
+
+        var bundle = await workspace.RunAsync("bundle", "-o", "out");
+
+        bundle.ExitCode.ShouldBe(0, bundle.ToString());
+        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000004-tag-admins.js")).ShouldBeTrue();
+        Directory.Exists(workspace.PathOf("out", "scripts", "node_modules")).ShouldBeFalse();
+
+        var executable = workspace.PathOf("out", OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations");
+        var up = await ProcessHelper.RunAsync(executable, ["up"], workspace.PathOf("out"), new Dictionary<string, string?> { ["NO_COLOR"] = "1" }, TimeSpan.FromMinutes(2));
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        workspace.Find("_migrations").Select(s => (s["_id"].AsString, s["source"].AsString)).ShouldBe([
+            ("20260101000001", "csharp"),
+            ("20260101000002", "csharp"),
+            ("20260101000003", "csharp"),
+            ("20260101000004", "js"),
+        ]);
+        workspace.Find("users").ShouldHaveSingleItem()["tagged"].AsBoolean.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Bundle_refuses_a_scripts_folder_outside_the_configs()
+    {
+        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: ../elsewhere{Environment.NewLine}");
+
+        var bundle = await workspace.RunAsync("bundle", "-o", "out");
+
+        bundle.ExitCode.ShouldNotBe(0);
+        (bundle.Output + bundle.Error).ShouldContain("is outside the folder of migrate-mongo.yaml, so a bundle can't carry it");
+    }
+
+    [Fact]
     public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
     {
         await using var workspace = Workspace.Empty(environment);

@@ -62,7 +62,7 @@ internal sealed class ScriptHost : IDisposable
         });
 
         _settle = _engine.Evaluate("(p, ok, fail) => { Promise.resolve(p).then(ok, fail); }");
-        _makeError = _engine.Evaluate("(message, code, codeName) => { const e = new Error(message); if (code !== undefined) { e.code = code; e.codeName = codeName; } return e; }");
+        _makeError = _engine.Evaluate("(message, code, codeName) => { const e = new Error(message); if (code !== undefined) e.code = code; if (codeName !== undefined) e.codeName = codeName; return e; }");
         _makeDate = _engine.Evaluate("ms => new Date(ms)");
         _setPrototype = _engine.Evaluate("(o, p) => Object.setPrototypeOf(o, p)");
         _boxPrototype = BoxPrototype();
@@ -305,8 +305,21 @@ internal sealed class ScriptHost : IDisposable
 
     private JsValue Error(Exception e)
     {
-        var (code, codeName) = e is MongoCommandException command ? ((JsValue)new JsNumber(command.Code), (JsValue)new JsString(command.CodeName ?? "")) : (JsValue.Undefined, JsValue.Undefined);
-        var error = _engine.Invoke(_makeError, JsValue.Undefined, [new JsString(e.Message), code, codeName]);
+        // Write errors (e.g. a duplicate key, 11000) carry their code like the Node.js driver's errors do.
+        var (code, codeName) = e switch
+        {
+            MongoCommandException command => ((int?)command.Code, command.CodeName),
+            MongoWriteException { WriteError: { } write } => (write.Code, null),
+            MongoWriteException { WriteConcernError: { } concern } => (concern.Code, concern.CodeName),
+            MongoBulkWriteException { WriteErrors: [var write, ..] } => (write.Code, null),
+            MongoBulkWriteException { WriteConcernError: { } concern } => (concern.Code, concern.CodeName),
+            _ => ((int?)null, (string?)null),
+        };
+        var error = _engine.Invoke(_makeError, JsValue.Undefined, [
+            new JsString(e.Message),
+            code is { } c ? new JsNumber(c) : JsValue.Undefined,
+            codeName is { Length: > 0 } name ? new JsString(name) : JsValue.Undefined,
+        ]);
         if (e is MongoException)
         {
             _driverErrors[error] = e;
@@ -427,7 +440,8 @@ internal sealed class ScriptHost : IDisposable
                     ? throw new JavaScriptException(_engine.Intrinsics.TypeError, "An invalid Date can't be stored in MongoDB.")
                     : new BsonDateTime((long)date.DateValue);
             case JsRegExp regex:
-                return new BsonRegularExpression(regex.Source, regex.Flags);
+                // Only i, m and s mean the same to MongoDB; it rejects JavaScript-only flags such as g, y and d.
+                return new BsonRegularExpression(regex.Source, new string("ims".Where(regex.Flags.Contains).ToArray()));
         }
 
         if (value.IsUndefined() || value.IsNull())
@@ -520,6 +534,17 @@ internal sealed class ScriptHost : IDisposable
         ? []
         : ToBson(value) as BsonDocument ?? throw new JavaScriptException(_engine.Intrinsics.TypeError, $"{what} must be an object.");
 
+    /// <summary>
+    /// A document the operation can't do without. A missing one fails rather than becoming <c>{}</c>, which would turn a
+    /// filter into "every document" or a replacement into an empty document.
+    /// </summary>
+    private BsonDocument RequiredDocument(JsValue value, string what) => value.IsUndefined() || value.IsNull()
+        ? throw new JavaScriptException(_engine.Intrinsics.TypeError, what)
+        : Document(value, what);
+
+    private BsonDocument RequiredFilter(JsValue value, string kind) =>
+        RequiredDocument(value, $"{kind} needs a filter; pass {{}} to match every document.");
+
     private List<BsonDocument> Documents(JsValue value, string what) =>
         ToBson(value) is BsonArray array && array.All(d => d is BsonDocument)
             ? array.Select(d => d.AsBsonDocument).ToList()
@@ -559,19 +584,19 @@ internal sealed class ScriptHost : IDisposable
 
         Fn(n, "command", a =>
         {
-            var command = Document(Arg(a, 0), "The command");
+            var command = RequiredDocument(Arg(a, 0), "command needs a command document.");
             var tracked = Track(context, database, Arg(a, 1));
             return Async(() => tracked.RunCommandAsync(command, cancellationToken: _cancellation), FromBson);
         });
 
         Fn(n, "adminCommand", a =>
         {
-            var command = Document(Arg(a, 0), "The command");
+            var command = RequiredDocument(Arg(a, 0), "adminCommand needs a command document.");
             var tracked = Track(context, database.Client.GetDatabase("admin"), Arg(a, 1));
             return Async(() => tracked.RunCommandAsync(command, cancellationToken: _cancellation), FromBson);
         });
 
-        Fn(n, "openCursor", a => OpenCursor(context, Arg(a, 0).AsString(), Arg(a, 1), Arg(a, 2), Arg(a, 3)));
+        Fn(n, "openCursor", a => OpenCursor(context, Arg(a, 0).AsString(), Arg(a, 1), Arg(a, 2), Arg(a, 3), Arg(a, 4)));
 
         Fn(n, "nextBatch", a =>
         {
@@ -619,7 +644,10 @@ internal sealed class ScriptHost : IDisposable
         Fn(n, "estimatedCount", a =>
         {
             var collection = Collection(context, Arg(a, 0));
-            return Async(() => collection.EstimatedDocumentCountAsync(null, _cancellation), count => new JsNumber(count));
+            // The count command can't run in a transaction or see its writes, so count the documents in it instead.
+            return Async(() => context.Session is { IsInTransaction: true } session
+                ? collection.CountDocumentsAsync(session, FilterDefinition<BsonDocument>.Empty, null, _cancellation)
+                : collection.EstimatedDocumentCountAsync(null, _cancellation), count => new JsNumber(count));
         });
 
         Fn(n, "distinct", a =>
@@ -673,13 +701,14 @@ internal sealed class ScriptHost : IDisposable
         {
             case "insertOne":
                 {
-                    var document = Document(a, "The document");
+                    var document = RequiredDocument(a, "insertOne needs a document.");
                     var id = EnsureId(document);
+                    var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertOneAsync(document, null, _cancellation);
                         return id;
-                    }, inserted => Result(("acknowledged", JsBoolean.True), ("insertedId", FromBson(inserted))));
+                    }, inserted => Result(("acknowledged", acknowledged), ("insertedId", FromBson(inserted))));
                 }
 
             case "insertMany":
@@ -688,6 +717,7 @@ internal sealed class ScriptHost : IDisposable
                     var ids = documents.Select(EnsureId).ToList();
                     var options = Document(b, "The options");
                     var insertOptions = new InsertManyOptions { IsOrdered = options.GetValue("ordered", true).ToBoolean() };
+                    var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertManyAsync(documents, insertOptions, _cancellation);
@@ -700,13 +730,13 @@ internal sealed class ScriptHost : IDisposable
                             insertedIds.Set(i.ToString(CultureInfo.InvariantCulture), FromBson(inserted[i]));
                         }
 
-                        return Result(("acknowledged", JsBoolean.True), ("insertedCount", new JsNumber(inserted.Count)), ("insertedIds", insertedIds));
+                        return Result(("acknowledged", acknowledged), ("insertedCount", new JsNumber(inserted.Count)), ("insertedIds", insertedIds));
                     });
                 }
 
             case "updateOne" or "updateMany":
                 {
-                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(Document(a, "The filter"));
+                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(RequiredFilter(a, kind));
                     var update = Update(b);
                     var options = Document(c, "The options");
                     var updateOptions = new UpdateOptions
@@ -727,8 +757,8 @@ internal sealed class ScriptHost : IDisposable
 
             case "replaceOne":
                 {
-                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(Document(a, "The filter"));
-                    var replacement = Document(b, "The replacement");
+                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(RequiredFilter(a, kind));
+                    var replacement = RequiredDocument(b, "replaceOne needs a replacement document.");
                     var options = Document(c, "The options");
                     var replaceOptions = new ReplaceOptions
                     {
@@ -748,7 +778,7 @@ internal sealed class ScriptHost : IDisposable
 
             case "deleteOne" or "deleteMany":
                 {
-                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(Document(a, "The filter"));
+                    var filter = new BsonDocumentFilterDefinition<BsonDocument>(RequiredFilter(a, kind));
                     var options = Document(b, "The options");
                     var deleteOptions = new DeleteOptions { Hint = options.GetValue("hint", null), Collation = Collation(options) };
                     return Async(
@@ -815,6 +845,15 @@ internal sealed class ScriptHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether an insert is acknowledged: always in a transaction (it commits with majority write concern), otherwise as
+    /// the collection's write concern says (<c>w: 0</c> isn't).
+    /// </summary>
+    private JsBoolean Acknowledged(TrackedCollection<BsonDocument> tracked) =>
+        _context?.Session is { IsInTransaction: true } || tracked.Collection.Settings.WriteConcern is not { IsAcknowledged: false }
+            ? JsBoolean.True
+            : JsBoolean.False;
+
     private JsObject UpdateResult(UpdateResult r) => r.IsAcknowledged
         ? Result(
             ("acknowledged", JsBoolean.True),
@@ -840,10 +879,13 @@ internal sealed class ScriptHost : IDisposable
         }
 
         var kind = document.GetElement(0).Name;
-        var filter = new BsonDocumentFilterDefinition<BsonDocument>(body.GetValue("filter", new BsonDocument()).AsBsonDocument);
         var upsert = body.GetValue("upsert", false).ToBoolean();
         var hint = body.GetValue("hint", null);
         var collation = Collation(body);
+        // A missing filter fails rather than defaulting to {}, which would update, replace or delete every document.
+        BsonDocumentFilterDefinition<BsonDocument> FilterOf() => body.GetValue("filter", null) is BsonDocument filter
+            ? new BsonDocumentFilterDefinition<BsonDocument>(filter)
+            : throw new JavaScriptException(_engine.Intrinsics.TypeError, $"bulkWrite {kind} needs a filter; pass {{}} to match every document.");
         UpdateDefinition<BsonDocument> UpdateOf() => body.GetValue("update", null) switch
         {
             BsonArray stages => new PipelineUpdateDefinition<BsonDocument>(PipelineDefinition<BsonDocument, BsonDocument>.Create(stages.Select(s => s.AsBsonDocument))),
@@ -858,17 +900,17 @@ internal sealed class ScriptHost : IDisposable
         {
             "insertOne" => new InsertOneModel<BsonDocument>(body.GetValue("document", null) as BsonDocument
                                                             ?? throw new JavaScriptException(_engine.Intrinsics.TypeError, "bulkWrite insertOne needs a document.")),
-            "updateOne" => new UpdateOneModel<BsonDocument>(filter, UpdateOf()) { IsUpsert = upsert, Hint = hint, Collation = collation, ArrayFilters = ArrayFiltersOf() },
-            "updateMany" => new UpdateManyModel<BsonDocument>(filter, UpdateOf()) { IsUpsert = upsert, Hint = hint, Collation = collation, ArrayFilters = ArrayFiltersOf() },
-            "replaceOne" => new ReplaceOneModel<BsonDocument>(filter, body.GetValue("replacement", null) as BsonDocument
+            "updateOne" => new UpdateOneModel<BsonDocument>(FilterOf(), UpdateOf()) { IsUpsert = upsert, Hint = hint, Collation = collation, ArrayFilters = ArrayFiltersOf() },
+            "updateMany" => new UpdateManyModel<BsonDocument>(FilterOf(), UpdateOf()) { IsUpsert = upsert, Hint = hint, Collation = collation, ArrayFilters = ArrayFiltersOf() },
+            "replaceOne" => new ReplaceOneModel<BsonDocument>(FilterOf(), body.GetValue("replacement", null) as BsonDocument
                                                                       ?? throw new JavaScriptException(_engine.Intrinsics.TypeError, "bulkWrite replaceOne needs a replacement."))
             {
                 IsUpsert = upsert,
                 Hint = hint,
                 Collation = collation,
             },
-            "deleteOne" => new DeleteOneModel<BsonDocument>(filter) { Hint = hint, Collation = collation },
-            "deleteMany" => new DeleteManyModel<BsonDocument>(filter) { Hint = hint, Collation = collation },
+            "deleteOne" => new DeleteOneModel<BsonDocument>(FilterOf()) { Hint = hint, Collation = collation },
+            "deleteMany" => new DeleteManyModel<BsonDocument>(FilterOf()) { Hint = hint, Collation = collation },
             _ => throw new JavaScriptException(_engine.Intrinsics.TypeError, $"Unknown bulkWrite operation '{kind}'."),
         };
     }
@@ -892,7 +934,7 @@ internal sealed class ScriptHost : IDisposable
         return new ObjectId(bytes);
     }
 
-    private JsValue OpenCursor(MigrationContext context, string kind, JsValue collectionName, JsValue a, JsValue b)
+    private JsValue OpenCursor(MigrationContext context, string kind, JsValue collectionName, JsValue a, JsValue b, JsValue tracking)
     {
         var session = context.Session;
         Func<Task<IAsyncCursor<BsonDocument>>> open;
@@ -924,8 +966,28 @@ internal sealed class ScriptHost : IDisposable
             case "aggregate":
                 {
                     var collection = Collection(context, collectionName);
-                    var pipeline = PipelineDefinition<BsonDocument, BsonDocument>.Create(Documents(a, "The pipeline"));
+                    var stages = Documents(a, "The pipeline");
+                    var pipeline = PipelineDefinition<BsonDocument, BsonDocument>.Create(stages);
                     var options = Document(b, "The options");
+                    if (stages is [.., var last] && last.ElementCount > 0 && last.GetElement(0).Name is "$out" or "$merge")
+                    {
+                        // A pipeline that writes is run as a tracked command, so it's recorded like every other write.
+                        var command = new BsonDocument
+                        {
+                            { "aggregate", collectionName.AsString() },
+                            { "pipeline", new BsonArray(stages) },
+                            { "cursor", new BsonDocument() },
+                        };
+                        command.AddRange(options.Where(o => o.Name is "allowDiskUse" or "hint" or "collation" or "let"));
+                        var tracked = Track(context, context.Database, tracking);
+                        open = async () =>
+                        {
+                            await tracked.RunCommandAsync(command, cancellationToken: _cancellation);
+                            return EmptyCursor.Instance;
+                        };
+                        break;
+                    }
+
                     var aggregateOptions = new AggregateOptions
                     {
                         AllowDiskUse = options.TryGetValue("allowDiskUse", out var allowDiskUse) ? allowDiskUse.ToBoolean() : null,
@@ -1012,6 +1074,21 @@ internal sealed class ScriptHost : IDisposable
         }
 
         return o;
+    }
+}
+
+internal sealed class EmptyCursor : IAsyncCursor<BsonDocument>
+{
+    public static readonly EmptyCursor Instance = new();
+
+    public IEnumerable<BsonDocument> Current => [];
+
+    public bool MoveNext(CancellationToken cancellationToken = default) => false;
+
+    public Task<bool> MoveNextAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    public void Dispose()
+    {
     }
 }
 

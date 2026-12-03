@@ -29,14 +29,14 @@ public sealed class ScriptMigrationTests : IDisposable
             _ => throw new NotSupportedException(method.Name),
         });
 
-    private MigrationContext Context(IMongoDatabase database, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null) =>
-        new(database, null, logger ?? NullLogger.Instance, null!, new MigrationRunInfo("run-7", 3, direction, false, "staging"), new MigrationResults());
+    private MigrationContext Context(IMongoDatabase database, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null) =>
+        new(database, session, logger ?? NullLogger.Instance, null!, new MigrationRunInfo("run-7", 3, direction, false, "staging"), new MigrationResults());
 
-    private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null)
+    private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null)
     {
         _folder.Write("migrations/20260101000000-test.js", code);
         var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
-        var context = Context(database ?? Shop(name => throw new NotSupportedException(name)), direction, logger);
+        var context = Context(database ?? Shop(name => throw new NotSupportedException(name)), direction, logger, session);
         var migration = descriptor.Create(null!);
         await (direction == MigrationDirection.Up
             ? migration.UpAsync(context, TestContext.Current.CancellationToken)
@@ -234,7 +234,7 @@ public sealed class ScriptMigrationTests : IDisposable
               const id = ObjectId.createFromTime(1700000000);
               context.results.set('values', {
                 id: ObjectId('65f000000000000000000001'),
-                hex: ObjectId('65f000000000000000000001').toHexString(),
+                hex: String(ObjectId('65f000000000000000000001')),
                 valid: ObjectId.isValid('65f000000000000000000001'),
                 invalid: ObjectId.isValid('nope'),
                 seconds: id.getTimestamp().getTime() / 1000,
@@ -383,6 +383,134 @@ public sealed class ScriptMigrationTests : IDisposable
         var delete = context.Results.Operations.Single(o => o.Kind == "deleteMany");
         delete.Label.ShouldBe("private");
         delete.Statement.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CommonJS_migrations_can_export_with_bracketed_properties()
+    {
+        var context = await Run("""
+            const { ObjectId } = require('@kevsoft/migrate-mongo');
+            exports['up'] = async (db, context) => { context.results.set('ran', String(ObjectId('65f000000000000000000001'))); };
+            exports['down'] = async () => {};
+            """);
+
+        context.Results["ran"].ShouldBe(new BsonString("65f000000000000000000001"));
+    }
+
+    [Theory]
+    [InlineData("await orders.updateMany(undefined, { $set: { a: 1 } });", "updateMany needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.updateOne(null, { $set: { a: 1 } });", "updateOne needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.deleteMany(null);", "deleteMany needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.replaceOne({ _id: 1 });", "replaceOne needs a replacement document.")]
+    [InlineData("await orders.replaceOne(undefined, { a: 1 });", "replaceOne needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.insertOne();", "insertOne needs a document.")]
+    [InlineData("await orders.bulkWrite([{ deleteMany: {} }]);", "bulkWrite deleteMany needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.bulkWrite([{ updateOne: { update: { $set: { a: 1 } } } }]);", "bulkWrite updateOne needs a filter; pass {} to match every document.")]
+    public async Task A_write_missing_its_filter_or_document_fails_instead_of_matching_everything(string write, string message)
+    {
+        var context = await Run($$"""
+            export async function up(db, context) {
+              const orders = db.collection('orders');
+              try { {{write}} } catch (e) { context.results.set('error', `${e.name}: ${e.message}`); }
+            }
+            """);
+
+        context.Results["error"].ShouldBe(new BsonString("TypeError: " + message));
+        context.Results.Operations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Regular_expressions_keep_only_the_flags_MongoDB_supports()
+    {
+        var database = Shop(name => name == "DeleteManyAsync"
+            ? Task.FromResult<DeleteResult>(new DeleteResult.Acknowledged(0))
+            : throw new NotSupportedException(name));
+
+        var context = await Run("export async function up(db) { await db.collection('orders').deleteMany({ code: /^a/gimsyu }); }", database);
+
+        context.Results.Operations.ShouldHaveSingleItem().Statement.ShouldBe(
+            new BsonDocument("filter", new BsonDocument("code", new BsonRegularExpression("^a", "ims"))));
+    }
+
+    [Fact]
+    public async Task An_estimated_count_in_a_transaction_counts_the_documents_instead()
+    {
+        var session = DriverFake.Of<IClientSessionHandle>(m => m.Name == "get_IsInTransaction" ? true : throw new NotSupportedException(m.Name));
+        var database = Shop(name => name == "CountDocumentsAsync" ? Task.FromResult(7L) : throw new NotSupportedException(name));
+
+        var context = await Run(
+            "export async function up(db, context) { context.results.set('count', await db.collection('orders').estimatedDocumentCount()); }",
+            database,
+            session: session);
+
+        context.Results["count"].ShouldBe(new BsonInt32(7));
+    }
+
+    [Fact]
+    public async Task Inserts_with_an_unacknowledged_write_concern_say_so()
+    {
+        var database = DriverFake.Of<IMongoDatabase>(method => method.Name switch
+        {
+            "get_DatabaseNamespace" => new DatabaseNamespace("shop"),
+            "GetCollection" => DriverFake.Of<IMongoCollection<BsonDocument>>(m => m.Name switch
+            {
+                "get_CollectionNamespace" => new CollectionNamespace("shop", "orders"),
+                "get_DocumentSerializer" => BsonDocumentSerializer.Instance,
+                "get_Settings" => new MongoCollectionSettings { WriteConcern = WriteConcern.Unacknowledged },
+                "InsertOneAsync" or "InsertManyAsync" => Task.CompletedTask,
+                var name => throw new NotSupportedException(name),
+            }),
+            _ => throw new NotSupportedException(method.Name),
+        });
+
+        var context = await Run("""
+            export async function up(db, context) {
+              context.results.set('one', (await db.collection('orders').insertOne({ _id: 1 })).acknowledged);
+              context.results.set('many', (await db.collection('orders').insertMany([{ _id: 2 }])).acknowledged);
+            }
+            """, database);
+
+        context.Results["one"].ShouldBe(BsonBoolean.False);
+        context.Results["many"].ShouldBe(BsonBoolean.False);
+    }
+
+    [Fact]
+    public async Task An_aggregation_that_writes_with_merge_runs_as_a_recorded_command()
+    {
+        var database = DriverFake.Of<IMongoDatabase>(method => method.Name switch
+        {
+            "get_DatabaseNamespace" => new DatabaseNamespace("shop"),
+            "GetCollection" => DriverFake.Of<IMongoCollection<BsonDocument>>(m => m.Name switch
+            {
+                "get_CollectionNamespace" => new CollectionNamespace("shop", "orders"),
+                "get_DocumentSerializer" => BsonDocumentSerializer.Instance,
+                "get_Settings" => new MongoCollectionSettings(),
+                var name => throw new NotSupportedException(name),
+            }),
+            "RunCommandAsync" => Task.FromResult(new BsonDocument("ok", 1)),
+            _ => throw new NotSupportedException(method.Name),
+        });
+
+        var context = await Run("""
+            export async function up(db, context) {
+              const rows = await db.collection('orders', { label: 'totals' })
+                .aggregate([{ $group: { _id: '$customerId', total: { $sum: '$total' } } }, { $merge: { into: 'totals' } }], { allowDiskUse: true })
+                .toArray();
+              context.results.set('rows', rows.length);
+            }
+            """, database);
+
+        context.Results["rows"].ShouldBe(new BsonInt32(0));
+        var operation = context.Results.Operations.ShouldHaveSingleItem();
+        (operation.Kind, operation.Collection, operation.Label).ShouldBe(("runCommand", "orders", "totals"));
+        operation.Statement.ShouldBe(new BsonDocument("command", BsonDocument.Parse("""
+            {
+              aggregate: 'orders',
+              pipeline: [{ $group: { _id: '$customerId', total: { $sum: '$total' } } }, { $merge: { into: 'totals' } }],
+              cursor: {},
+              allowDiskUse: true
+            }
+            """)));
     }
 
     private sealed class ListLogger : ILogger

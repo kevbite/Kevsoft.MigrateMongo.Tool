@@ -305,9 +305,10 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         var configDirectory = Path.GetDirectoryName(configPath)!;
+        var outputDirectory = Path.GetFullPath(invocation.Output ?? "bundle", workingDirectory);
+        var scriptsDirectory = BundledScriptsDirectory(configDirectory, config);
         var projectFile = ResolveProjectFile(configPath, config);
         var runtimeIdentifier = invocation.RuntimeIdentifier ?? RuntimeInformation.RuntimeIdentifier;
-        var outputDirectory = Path.GetFullPath(invocation.Output ?? "bundle", workingDirectory);
         var assemblyName = await GetProjectPropertyAsync(projectFile, "AssemblyName", configDirectory, cancellationToken);
 
         _progress.Muted($"Publishing {Relative(projectFile)} for {runtimeIdentifier}…");
@@ -340,6 +341,12 @@ internal sealed class ToolCommands(string workingDirectory)
             File.Copy(configPath, bundledConfig, overwrite: true);
         }
 
+        // A mixed project's JavaScript migrations run from source, so they go next to the config at the same relative path.
+        if (scriptsDirectory is not null && !SamePath(configDirectory, outputDirectory))
+        {
+            CopyScripts(scriptsDirectory, Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scriptsDirectory)), outputDirectory);
+        }
+
         var size = new FileInfo(executable).Length / 1024.0 / 1024.0;
         _progress.Muted($"Published in {stopwatch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s");
 
@@ -362,6 +369,59 @@ internal sealed class ToolCommands(string workingDirectory)
 
         return ExitCodes.Success;
     }
+
+    /// <summary>
+    /// The scripts directory a mixed project's bundle has to carry, or <c>null</c> without one. It must sit inside the
+    /// config file's directory so the bundled config's relative <c>scripts:</c> path still finds it.
+    /// </summary>
+    private static string? BundledScriptsDirectory(string configDirectory, ResolvedConfig config)
+    {
+        if (config.Scripts is null)
+        {
+            return null;
+        }
+
+        var scripts = Path.GetFullPath(config.Scripts, configDirectory);
+        var relative = Path.GetRelativePath(configDirectory, scripts);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new ConfigException(
+                $"scripts: {config.Scripts} is outside the folder of migrate-mongo.yaml, so a bundle can't carry it. " +
+                "Move the JavaScript migrations into that folder (or a subfolder) to bundle them.");
+        }
+
+        if (!Directory.Exists(scripts))
+        {
+            throw new ConfigException($"scripts: {config.Scripts} doesn't exist, so there are no JavaScript migrations to bundle.");
+        }
+
+        return scripts;
+    }
+
+    private static void CopyScripts(string source, string destination, string outputDirectory)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(source))
+        {
+            var name = Path.GetFileName(directory);
+            if (name is "node_modules" or "bin" or "obj" or ".git" || SamePath(directory, outputDirectory))
+            {
+                continue;
+            }
+
+            CopyScripts(directory, Path.Combine(destination, name), outputDirectory);
+        }
+    }
+
+    private static bool SamePath(string a, string b) => string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private async Task<int> RunInRunnerAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {

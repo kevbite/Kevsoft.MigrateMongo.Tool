@@ -97,9 +97,9 @@ stable or copy what an applied migration needs into the migration itself. See [S
 ## Limitations
 
 - No npm packages and no Node.js APIs (above).
-- [Running from your application](../guides/Running-from-Your-Application.md) and [bundles](../guides/Bundles.md) only
-  run C# migrations; a mixed project's bundle doesn't include its scripts. A JavaScript-only project needs neither: the
-  tool runs it anywhere.
+- [Running from your application](../guides/Running-from-Your-Application.md) only runs C# migrations. A mixed
+  project's [bundle](../guides/Bundles.md) carries a copy of its scripts and runs both. A JavaScript-only project needs
+  neither: the tool runs it anywhere.
 - [AWS IAM authentication](../guides/AWS-IAM-Authentication.md) needs a C# migrations project.
 - C#-only features have no JavaScript equivalent: [dependency injection](../guides/Dependency-Injection.md),
   [custom `create` templates](../guides/Custom-Templates.md) and typed (class-mapped) collection definitions.
