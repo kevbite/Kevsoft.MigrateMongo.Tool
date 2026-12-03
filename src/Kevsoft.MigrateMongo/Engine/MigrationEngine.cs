@@ -7,7 +7,7 @@ namespace Kevsoft.MigrateMongo.Engine;
 /// Plans and executes migrations. Never touches the MongoDB driver directly; all database access goes through
 /// <see cref="IMigrationStore"/> and <see cref="IMigrationExecutor"/>.
 /// </summary>
-public sealed partial class MigrationEngine
+internal sealed partial class MigrationEngine
 {
     private const int DefaultHistoryLimit = 50;
     private const int DefaultShowHistoryLimit = 10;
@@ -65,6 +65,11 @@ public sealed partial class MigrationEngine
 
     public Task<CommandResult> ExecuteAsync(string command, CommandArguments arguments, CancellationToken cancellationToken)
     {
+        if (_options.InvalidPolicyMessage() is { } invalidPolicy)
+        {
+            return Task.FromResult(new CommandResult { ExitCode = ExitCodes.Failure, Message = invalidPolicy });
+        }
+
         // A reused engine may hold a namespace listing cached by an earlier command; drop it so each command reads the
         // database as it is now, not as it was when a previous command ran.
         _executor.RefreshCollectionCache();
@@ -279,8 +284,18 @@ public sealed partial class MigrationEngine
         return holder;
     }
 
-    public Task<CommandResult> UpAsync(string? to, CancellationToken cancellationToken) =>
-        UpAsync(to, OutputOptionsFor(null), new CommandArguments(), cancellationToken);
+    public async Task<CommandResult> UpAsync(string? to, CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await UpAsync(to, OutputOptionsFor(null), new CommandArguments(), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new CommandResult { ExitCode = ExitCodes.Failure, Message = "Cancelled." };
+        }
+    }
 
     private async Task<CommandResult> UpAsync(string? to, OutputOptions outputOptions, CommandArguments arguments, CancellationToken cancellationToken)
     {
@@ -625,7 +640,7 @@ public sealed partial class MigrationEngine
     /// <param name="cancellationToken">Cancels the read.</param>
     public async Task<CommandResult> ShowAsync(string id, int? historyLimit, bool noStatements, CancellationToken cancellationToken)
     {
-        var states = await _store.GetStatesAsync(cancellationToken);
+        var states = await _store.GetStatesAsync(cancellationToken, includeOperations: true);
         if (!_byId.ContainsKey(id) && states.All(s => s.Id != id) &&
             (_collectionsByName.ContainsKey(id) || (await GetCollectionStatesAsync(cancellationToken)).ContainsKey(id)))
         {
@@ -921,10 +936,11 @@ public sealed partial class MigrationEngine
             {
                 output = null;
                 output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken), true);
+                var record = RecordingToken(scope, cancellationToken);
+                await EnsureLockFenceAsync(scope, record);
                 var state = NewState(migration, MigrationStates.Applied, batch, transactional);
                 state.DurationMs = stopwatch.ElapsedMilliseconds;
                 state.Output = output;
-                var record = RecordingToken(scope, cancellationToken);
                 await _store.SaveStateAsync(state, scope, record);
                 await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Applied, "up", batch, migration.Checksum, state.DurationMs, null, output), scope, record);
             }, cancellationToken);
@@ -986,6 +1002,7 @@ public sealed partial class MigrationEngine
                 output = null;
                 output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken), true);
                 var record = RecordingToken(scope, cancellationToken);
+                await EnsureLockFenceAsync(scope, record);
                 await _store.DeleteStateAsync(migration.Id, scope, record);
                 await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.RolledBack, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, null, output), scope, record);
             }, cancellationToken);
@@ -1010,6 +1027,14 @@ public sealed partial class MigrationEngine
 
         Emit(EventTypes.MigrationCompleted, migration, "down", transactional, stopwatch.ElapsedMilliseconds, null, output);
         return null;
+    }
+
+    private async Task EnsureLockFenceAsync(IExecutionScope scope, CancellationToken cancellationToken)
+    {
+        if (scope.Transactional && !await _store.FenceLockAsync(RunId, scope, cancellationToken))
+        {
+            throw new MigrationEngineException("The migration lock was lost; refusing to commit the transaction.");
+        }
     }
 
     private static MigrationOutputInfo? Committed(MigrationOutputInfo? output, bool? committed)
@@ -1326,4 +1351,4 @@ public sealed partial class MigrationEngine
         message.EndsWith("..", StringComparison.Ordinal) && !message.EndsWith("...", StringComparison.Ordinal) ? message[..^1] : message;
 }
 
-public sealed class MigrationEngineException(string message) : Exception(message);
+internal sealed class MigrationEngineException(string message) : Exception(message);

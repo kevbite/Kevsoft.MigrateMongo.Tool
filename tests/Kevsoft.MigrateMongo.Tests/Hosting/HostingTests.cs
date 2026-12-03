@@ -1,5 +1,7 @@
+using Kevsoft.MigrateMongo.Config;
 using Kevsoft.MigrateMongo.Hosting;
 using Kevsoft.MigrateMongo.Protocol;
+using Kevsoft.MigrateMongo.Tunnel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,7 +20,8 @@ public sealed class HostingTests
 
         using var provider = services.BuildServiceProvider();
         provider.GetService<IMongoMigrationRunner>().ShouldNotBeNull();
-        provider.GetServices<IHostedService>().ShouldBeEmpty();
+        provider.GetServices<IHostedService>().OfType<MongoMigrationStartupService>().ShouldBeEmpty();
+        provider.GetServices<IHostedService>().OfType<IHostedLifecycleService>().ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -30,7 +33,8 @@ public sealed class HostingTests
         services.AddMongoMigrations(o => o.LockTtl = TimeSpan.FromMinutes(1)).RunOnStartup();
 
         using var provider = services.BuildServiceProvider();
-        provider.GetServices<IHostedService>().ShouldHaveSingleItem().ShouldBeAssignableTo<IHostedLifecycleService>();
+        provider.GetServices<IHostedService>().OfType<MongoMigrationStartupService>().ShouldHaveSingleItem();
+        provider.GetServices<IHostedService>().OfType<IHostedLifecycleService>().Count().ShouldBe(2);
         services.Count(d => d.ServiceType == typeof(IMongoMigrationRunner)).ShouldBe(1);
     }
 
@@ -59,6 +63,49 @@ public sealed class HostingTests
     }
 
     [Fact]
+    public void Named_migrations_can_configure_distinct_databases_and_runners()
+    {
+        var services = new ServiceCollection();
+        var first = services.AddMongoMigrations("catalog", o => o.DatabaseName = "catalog-db");
+        var second = services.AddMongoMigrations("identity", o => o.DatabaseName = "identity-db");
+        first.AddSource(new EmptySource());
+        second.AddSource(new EmptySource());
+
+        using var provider = services.BuildServiceProvider();
+
+        first.Registration.CreateOptions(provider).DatabaseName.ShouldBe("catalog-db");
+        second.Registration.CreateOptions(provider).DatabaseName.ShouldBe("identity-db");
+        provider.GetRequiredKeyedService<IMongoMigrationRunner>("catalog").ShouldNotBeNull();
+        provider.GetRequiredKeyedService<IMongoMigrationRunner>("identity").ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void Service_provider_options_work_without_the_action_only_overload()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(new AppSettings("configured-from-service"));
+        var builder = services.AddMongoMigrations((provider, options) =>
+            options.DatabaseName = provider.GetRequiredService<AppSettings>().DatabaseName);
+
+        using var provider = services.BuildServiceProvider();
+
+        builder.Registration.CreateOptions(provider).DatabaseName.ShouldBe("configured-from-service");
+    }
+
+    [Fact]
+    public async Task Options_are_validated_at_host_start_without_running_migrations()
+    {
+        var services = new ServiceCollection();
+        services.AddMongoMigrations(_ => { });
+        using var provider = services.BuildServiceProvider();
+        var validator = provider.GetServices<IHostedService>().OfType<IHostedLifecycleService>().Single();
+
+        var error = Should.Throw<InvalidOperationException>(() => validator.StartingAsync(CancellationToken.None));
+
+        error.Message.ShouldBe("Invalid Kevsoft.MigrateMongo options: DatabaseName is required.");
+    }
+
+    [Fact]
     public async Task Missing_database_name_is_reported()
     {
         var runner = Runner(services => services.AddMongoMigrations(_ => { }).AddSource(new EmptySource()));
@@ -83,6 +130,43 @@ public sealed class HostingTests
         var error = await Should.ThrowAsync<InvalidOperationException>(() => runner.UpAsync());
 
         error.Message.ShouldBe("Invalid Kevsoft.MigrateMongo options: LockTtl must be positive. LockWaitTimeout can't be negative. TransactionRetryTimeout can't be negative. ResultsMaxBytes must be positive.");
+    }
+
+    [Theory]
+    [InlineData(2, 0, "Invalid migration configuration: indexes.onRebuild must be allow or fail.")]
+    [InlineData(0, -1, "Invalid migration configuration: validators.onInvalidDocuments must be warn or fail.")]
+    [InlineData(2, 2, "Invalid migration configuration: indexes.onRebuild must be allow or fail. validators.onInvalidDocuments must be warn or fail.")]
+    public async Task Invalid_collection_policies_return_failure_before_connecting(int rebuild, int invalidDocuments, string message)
+    {
+        var runner = Runner(services => services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.IndexRebuild = (IndexRebuild)rebuild;
+            o.OnInvalidDocuments = (InvalidDocuments)invalidDocuments;
+        }).AddSource(new EmptySource()));
+
+        var result = await runner.UpAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ExitCode.ShouldBe(1);
+        result.Message.ShouldBe(message);
+    }
+
+    [Fact]
+    public async Task Invalid_collection_policy_stops_startup_with_the_failure_result()
+    {
+        var services = new ServiceCollection();
+        services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.IndexRebuild = (IndexRebuild)2;
+        }).AddSource(new EmptySource()).RunOnStartup();
+        using var provider = services.BuildServiceProvider();
+        var service = provider.GetServices<IHostedService>().OfType<MongoMigrationStartupService>().Single();
+
+        var error = await Should.ThrowAsync<MongoMigrationException>(() => service.StartingAsync(TestContext.Current.CancellationToken));
+
+        error.Result.ExitCode.ShouldBe(1);
+        error.Result.Message.ShouldBe("Invalid migration configuration: indexes.onRebuild must be allow or fail.");
     }
 
     [Fact]
@@ -118,6 +202,39 @@ public sealed class HostingTests
         var error = await Should.ThrowAsync<InvalidOperationException>(() => runner.UpAsync());
 
         error.Message.ShouldBe("Set MongoMigrationOptions.ConnectionString or register an IMongoClient in the service collection.");
+    }
+
+    [Fact]
+    public async Task Invalid_connection_string_error_does_not_include_credentials()
+    {
+        var runner = Runner(services => services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.ConnectionString = "mongodb://deploy:sensitive-password/path@db.internal:27017";
+        }).AddSource(new EmptySource()));
+
+        var error = await Should.ThrowAsync<ConfigException>(() => runner.UpAsync());
+
+        error.Message.ShouldBe("'mongodb.url' is not a valid MongoDB connection string.");
+        error.Message.ShouldNotContain("sensitive-password");
+    }
+
+    [Fact]
+    public async Task Invalid_connection_string_error_from_a_local_tunnel_does_not_include_credentials()
+    {
+        var runner = Runner(services => services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.ConnectionString = "mongodb://deploy:sensitive-password/path@db.internal:27017";
+            o.Tunnel = new TunnelConfig { Host = "bastion", User = "user", Mode = TunnelConfig.LocalMode };
+            o.TunnelProvider = new InvalidPortTunnelProvider();
+        }).AddSource(new EmptySource()));
+
+        var error = await Should.ThrowAsync<ConfigException>(() => runner.UpAsync());
+
+        error.Message.ShouldBe("'mongodb.url' has an invalid port.");
+        error.Message.ShouldNotContain("sensitive-password");
+        error.Message.ShouldNotContain("deploy");
     }
 
     [Fact]
@@ -301,12 +418,12 @@ public sealed class HostingTests
         return services.BuildServiceProvider().GetRequiredService<IMongoMigrationRunner>();
     }
 
-    private static IHostedLifecycleService StartupService(IMongoMigrationRunner runner, Action<MongoMigrationStartupOptions>? configure = null)
+    private static MongoMigrationStartupService StartupService(IMongoMigrationRunner runner, Action<MongoMigrationStartupOptions>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddMongoMigrations(o => o.DatabaseName = "app").RunOnStartup(configure);
         services.AddSingleton(runner);
-        return (IHostedLifecycleService)services.BuildServiceProvider().GetServices<IHostedService>().Single();
+        return services.BuildServiceProvider().GetServices<IHostedService>().OfType<MongoMigrationStartupService>().Single();
     }
 
     private sealed record AppSettings(string DatabaseName);
@@ -314,6 +431,15 @@ public sealed class HostingTests
     private sealed class EmptySource : IMigrationSource
     {
         public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => [];
+    }
+
+    private sealed class InvalidPortTunnelProvider : IMongoTunnelProvider
+    {
+        public Task<IMongoTunnel> OpenAsync(TunnelConfig config, string mongoUrl, MongoTunnelOptions options, CancellationToken cancellationToken)
+        {
+            MongoUrlRewriter.ForLocal(mongoUrl, 5000);
+            throw new InvalidOperationException("The test connection string should have an invalid port.");
+        }
     }
 
     private sealed class FakeRunner(CommandResult result) : IMongoMigrationRunner

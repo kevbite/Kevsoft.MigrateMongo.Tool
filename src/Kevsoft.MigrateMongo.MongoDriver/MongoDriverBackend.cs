@@ -30,9 +30,18 @@ public sealed class MongoDriverBackend
         ?? typeof(MongoClient).Assembly.GetName().Version?.ToString()
         ?? "unknown";
 
-    public static MongoDriverBackend Create(ResolvedConfig config, IServiceProvider services, ILoggerFactory loggerFactory)
+    internal static MongoDriverBackend Create(ResolvedConfig config, IServiceProvider services, ILoggerFactory loggerFactory)
     {
-        var settings = MongoClientSettings.FromConnectionString(config.MongoUrl);
+        MongoClientSettings settings;
+        try
+        {
+            settings = MongoClientSettings.FromConnectionString(config.MongoUrl);
+        }
+        catch (MongoConfigurationException)
+        {
+            throw new ConfigException("'mongodb.url' is not a valid MongoDB connection string.");
+        }
+
         settings.ApplicationName ??= "Kevsoft.MigrateMongo";
         return Create(new MongoClient(settings), config.DatabaseName, config.StateCollection, services, loggerFactory);
     }

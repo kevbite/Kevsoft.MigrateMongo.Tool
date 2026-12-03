@@ -7,7 +7,7 @@ namespace Kevsoft.MigrateMongo.Config;
 /// <summary>
 /// Loads <c>migrate-mongo.yaml</c>. Uses the YAML representation model (no reflection) so it is Native AOT safe.
 /// </summary>
-public static class ConfigLoader
+internal static class ConfigLoader
 {
     public const string DefaultFileName = "migrate-mongo.yaml";
 
@@ -324,7 +324,7 @@ public static class ConfigLoader
             var end = value.IndexOf('}', start + 2);
             if (end < 0)
             {
-                throw new ConfigException($"Unterminated '${{' in config value '{value}'.");
+                throw new ConfigException("Unterminated environment variable expression in config value.");
             }
 
             builder.Append(value, index, start - index);
@@ -369,7 +369,7 @@ public static class ConfigLoader
     private static object? Convert(YamlNode node) => node switch
     {
         YamlMappingNode mapping => mapping.Children.ToDictionary(
-            kv => ((YamlScalarNode)kv.Key).Value ?? "",
+            kv => kv.Key is YamlScalarNode scalar ? scalar.Value ?? "" : throw new ConfigException("Config mapping keys must be scalars."),
             kv => Convert(kv.Value),
             StringComparer.Ordinal),
         YamlSequenceNode sequence => sequence.Children.Select(Convert).ToList(),

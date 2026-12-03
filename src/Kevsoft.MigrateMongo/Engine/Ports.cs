@@ -2,7 +2,7 @@ using Kevsoft.MigrateMongo.Protocol;
 
 namespace Kevsoft.MigrateMongo.Engine;
 
-public static class MigrationStates
+internal static class MigrationStates
 {
     public const string Applied = "applied";
     public const string Applying = "applying";
@@ -11,7 +11,7 @@ public static class MigrationStates
     public const string Pending = "pending";
 }
 
-public static class HistoryEvents
+internal static class HistoryEvents
 {
     public const string Applied = "applied";
     public const string RolledBack = "rolledBack";
@@ -137,7 +137,7 @@ public interface IMigrationStore
 {
     Task InitializeAsync(CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<StoredMigrationState>> GetStatesAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<StoredMigrationState>> GetStatesAsync(CancellationToken cancellationToken, bool includeOperations = false);
 
     Task<IReadOnlyList<StoredCollectionState>> GetCollectionStatesAsync(CancellationToken cancellationToken);
 
@@ -146,6 +146,9 @@ public interface IMigrationStore
 
     /// <summary>Inserts or replaces a state document. When <paramref name="scope"/> is transactional the write is part of it.</summary>
     Task SaveStateAsync(StoredMigrationState state, IExecutionScope? scope, CancellationToken cancellationToken);
+
+    /// <summary>Checks the lease and writes to the ownership fence within the transaction to prevent a stale owner from committing.</summary>
+    Task<bool> FenceLockAsync(string runId, IExecutionScope scope, CancellationToken cancellationToken);
 
     Task DeleteStateAsync(string id, IExecutionScope? scope, CancellationToken cancellationToken);
 
@@ -229,7 +232,7 @@ public interface IMigrationExecutor
     /// false and nothing changes). If a change fails, throws a <see cref="MigrationExecutionException"/> carrying what was
     /// recorded before it failed.
     /// </summary>
-    Task<CollectionApplyResult> ApplyCollectionAsync(CollectionDescriptor collection, CollectionPolicy policy, MigrationRunInfo run, OutputOptions options, CancellationToken cancellationToken);
+    Task<CollectionApplyResult> ApplyCollectionAsync(CollectionDescriptor collection, CollectionPolicy policy, MigrationRunInfo run, OutputOptions options, TimeProvider timeProvider, CancellationToken cancellationToken);
 
     /// <summary>
     /// Lists the collections and views in the database that aren't declared and what <see cref="UndeclaredPolicy.Prune"/>
@@ -413,13 +416,29 @@ public sealed class MigrationExecutionException(MigrationOutputInfo? output, Exc
     public MigrationOutputInfo? Output { get; } = output;
 }
 
-public interface IMigrationEventSink
+internal interface IMigrationEventSink
 {
     void OnEvent(RunnerEvent runnerEvent);
 }
 
-public sealed class EngineOptions
+internal sealed class EngineOptions
 {
+    public string? InvalidPolicyMessage()
+    {
+        var errors = new List<string>();
+        if (IndexesOnRebuild is not (IndexRebuild.Allow or IndexRebuild.Fail))
+        {
+            errors.Add("indexes.onRebuild must be allow or fail.");
+        }
+
+        if (ValidatorsOnInvalidDocuments is not (InvalidDocuments.Warn or InvalidDocuments.Fail))
+        {
+            errors.Add("validators.onInvalidDocuments must be warn or fail.");
+        }
+
+        return errors.Count == 0 ? null : "Invalid migration configuration: " + string.Join(" ", errors);
+    }
+
     public TimeSpan LockTtl { get; set; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan LockWaitTimeout { get; set; } = TimeSpan.FromMinutes(1);
@@ -464,7 +483,7 @@ public sealed class EngineOptions
     public TimeSpan SearchIndexesWaitTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary><c>allow</c> or <c>fail</c>: whether an index may be dropped and created again.</summary>
-    public string IndexesOnRebuild { get; set; } = "allow";
+    public IndexRebuild IndexesOnRebuild { get; set; } = IndexRebuild.Allow;
 
     /// <summary>With <c>prune: hide</c>, how long an undeclared index stays hidden before it's dropped.</summary>
     public TimeSpan IndexesDropHiddenAfter { get; set; } = TimeSpan.FromDays(7);
@@ -485,7 +504,7 @@ public sealed class EngineOptions
     public string ValidatorsPrune { get; set; } = "report";
 
     /// <summary><c>warn</c> or <c>fail</c>: what happens when existing documents fail a new or changed validator.</summary>
-    public string ValidatorsOnInvalidDocuments { get; set; } = "warn";
+    public InvalidDocuments ValidatorsOnInvalidDocuments { get; set; } = InvalidDocuments.Warn;
 
     /// <summary>Count existing documents that fail a new or changed validator before it's applied.</summary>
     public bool ValidatorsCountInvalidDocuments { get; set; } = true;

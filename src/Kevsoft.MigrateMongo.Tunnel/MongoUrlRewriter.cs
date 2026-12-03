@@ -77,6 +77,11 @@ internal static class MongoUrlRewriter
         if (hostAndPort.StartsWith('['))
         {
             var close = hostAndPort.IndexOf(']');
+            if (close <= 1 || (close + 1 < hostAndPort.Length && hostAndPort[close + 1] != ':'))
+            {
+                throw new ConfigException("'mongodb.url' has an invalid IPv6 host.");
+            }
+
             host = hostAndPort[1..close];
             port = close + 1 < hostAndPort.Length && hostAndPort[close + 1] == ':' ? hostAndPort[(close + 2)..] : null;
         }
@@ -94,7 +99,7 @@ internal static class MongoUrlRewriter
 
         return int.TryParse(port, out var number) && number is > 0 and <= 65535
             ? (host, number)
-            : throw new ConfigException($"'mongodb.url' has an invalid port in '{hostAndPort}'.");
+            : throw new ConfigException("'mongodb.url' has an invalid port.");
     }
 
     private static string[] Options(string query) => query.Split('&', StringSplitOptions.RemoveEmptyEntries);
