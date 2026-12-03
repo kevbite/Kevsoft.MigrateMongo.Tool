@@ -25,4 +25,6 @@ A config with only `scripts` (no `project`) has nothing to bundle: the tool runs
 [JavaScript migrations](../../guides/JavaScript-Migrations.md) itself, including in the `-bundle` Docker image. A
 [mixed project](../../guides/Mixed-CSharp-and-JavaScript-Projects.md)'s bundle also gets a copy of its `scripts`
 folder (without `node_modules`, `bin` and `obj`) at the same path relative to `migrate-mongo.yaml`, so it runs both
-kinds of migration. That folder has to be inside the config file's folder; `bundle` stops if it isn't.
+kinds of migration. Every environment's `scripts` folder is copied, since the bundled config keeps them all, and each
+copy replaces the one from the last bundle, so deleted scripts don't linger. `bundle` stops before publishing if a
+`scripts` setting is an absolute path, is the config file's own folder or outside it, or overlaps the output folder.

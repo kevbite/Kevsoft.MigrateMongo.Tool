@@ -46,6 +46,7 @@ internal sealed class ScriptHost : IDisposable
     private readonly JsValue _makeError;
     private readonly JsValue _makeDate;
     private readonly JsValue _setPrototype;
+    private readonly SnapshotModuleLoader _loader;
     private ObjectInstance? _runtime;
     private Task _last = Task.CompletedTask;
     private int _nextCursor;
@@ -55,9 +56,10 @@ internal sealed class ScriptHost : IDisposable
         _root = Path.GetFullPath(root);
         _context = context;
         _cancellation = cancellation;
+        _loader = new SnapshotModuleLoader(_root);
         _engine = new Engine(o =>
         {
-            o.EnableModules(_root, restrictToBasePath: true);
+            o.EnableModules(_loader);
             o.CancellationToken(cancellation);
         });
 
@@ -85,10 +87,13 @@ internal sealed class ScriptHost : IDisposable
 
     public ObjectInstance Runtime => _runtime ??= _engine.Modules.Import(ScriptModule.Name);
 
-    /// <summary>Imports a file under the root, given its path relative to the root with forward slashes.</summary>
-    public ObjectInstance Import(string file)
+    /// <summary>
+    /// Imports a file under the root, given its path relative to the root with forward slashes. With
+    /// <paramref name="source"/>, that code runs instead of what's on disk now; files it imports are still read from disk.
+    /// </summary>
+    public ObjectInstance Import(string file, string? source = null)
     {
-        var source = File.ReadAllText(Path.Combine(_root, file));
+        source ??= File.ReadAllText(Path.Combine(_root, file));
         return Run(file, () =>
         {
             if (ScriptSource.IsCommonJs(source, file))
@@ -98,6 +103,7 @@ internal sealed class ScriptHost : IDisposable
                 return _engine.Modules.Import(specifier);
             }
 
+            _loader.Snapshot(Path.Combine(_root, file), source);
             return _engine.Modules.Import("./" + file);
         });
     }
@@ -1075,6 +1081,19 @@ internal sealed class ScriptHost : IDisposable
 
         return o;
     }
+}
+
+/// <summary>Loads modules from under the root, except files given a snapshot of their source, which load that instead.</summary>
+internal sealed class SnapshotModuleLoader(string root) : Jint.Runtime.Modules.DefaultModuleLoader(root, restrictToBasePath: true)
+{
+    private readonly Dictionary<string, string> _snapshots = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    public void Snapshot(string path, string source) => _snapshots[Path.GetFullPath(path)] = source;
+
+    protected override string LoadModuleContents(Engine engine, Jint.Runtime.Modules.ResolvedSpecifier resolved) =>
+        resolved.Uri is { IsFile: true } uri && _snapshots.TryGetValue(Path.GetFullPath(uri.LocalPath), out var source)
+            ? source
+            : base.LoadModuleContents(engine, resolved);
 }
 
 internal sealed class EmptyCursor : IAsyncCursor<BsonDocument>

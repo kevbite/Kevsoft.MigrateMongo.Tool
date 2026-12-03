@@ -15,8 +15,8 @@ Created out/MyApp.Migrations (linux-x64, 78.3 MB) and out/migrate-mongo.yaml
 
 The bundle is named after the project, and `migrate-mongo.yaml` is copied next to it. A
 [mixed C# and JavaScript project](./Mixed-CSharp-and-JavaScript-Projects.md) also gets its `scripts` folder, at the
-same path relative to the config, so the bundle runs both; that folder must be inside the config file's folder. When
-the bundle is for the current platform, `bundle` checks it starts.
+same path relative to the config, so the bundle runs both; that folder must be a relative path to a subfolder of the
+config file's folder. When the bundle is for the current platform, `bundle` checks it starts.
 
 ## Running one
 

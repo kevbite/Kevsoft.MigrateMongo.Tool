@@ -89,6 +89,14 @@ internal static class ConfigLoader
         return Path.GetFullPath(path, directory);
     }
 
+    /// <summary>The names under <c>environments:</c>, in file order.</summary>
+    public static IReadOnlyList<string> EnvironmentNames(string yaml)
+    {
+        var root = Parse(yaml);
+        ValidateKeys(root, "");
+        return [.. Environments(root).Keys];
+    }
+
     public static ResolvedConfig Load(string yaml, string? environment, Func<string, string?>? getEnvironmentVariable = null, bool projectOnly = false)
     {
         getEnvironmentVariable ??= System.Environment.GetEnvironmentVariable;

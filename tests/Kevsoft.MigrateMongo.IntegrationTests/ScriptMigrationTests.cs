@@ -292,7 +292,7 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
-    public async Task A_mixed_project_bundle_carries_its_scripts()
+    public async Task A_mixed_project_bundle_carries_the_scripts_of_every_environment()
     {
         await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
         WriteScripts(workspace, "scripts",
@@ -302,16 +302,19 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
                 }
                 """),
             ("node_modules/ignored/index.js", "export {};"));
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}");
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}environments:{Environment.NewLine}  prod:{Environment.NewLine}    scripts: scripts{Environment.NewLine}");
+        // Left over from an earlier bundle of a script that's since been deleted.
+        WriteScripts(workspace, Path.Combine("out", "scripts"), ("migrations/20260101000005-deleted.js", "export async function up() { throw new Error('stale'); }"));
 
         var bundle = await workspace.RunAsync("bundle", "-o", "out");
 
         bundle.ExitCode.ShouldBe(0, bundle.ToString());
         File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000004-tag-admins.js")).ShouldBeTrue();
+        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000005-deleted.js")).ShouldBeFalse();
         Directory.Exists(workspace.PathOf("out", "scripts", "node_modules")).ShouldBeFalse();
 
         var executable = workspace.PathOf("out", OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations");
-        var up = await ProcessHelper.RunAsync(executable, ["up"], workspace.PathOf("out"), new Dictionary<string, string?> { ["NO_COLOR"] = "1" }, TimeSpan.FromMinutes(2));
+        var up = await ProcessHelper.RunAsync(executable, ["up", "--env", "prod"], workspace.PathOf("out"), new Dictionary<string, string?> { ["NO_COLOR"] = "1" }, TimeSpan.FromMinutes(2));
 
         up.ExitCode.ShouldBe(0, up.ToString());
         workspace.Find("_migrations").Select(s => (s["_id"].AsString, s["source"].AsString)).ShouldBe([
@@ -323,16 +326,27 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         workspace.Find("users").ShouldHaveSingleItem()["tagged"].AsBoolean.ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task Bundle_refuses_a_scripts_folder_outside_the_configs()
+    [Theory]
+    [InlineData("../elsewhere", "out", "is outside the folder of migrate-mongo.yaml, so a bundle can't carry it")]
+    [InlineData("ABSOLUTE", "out", "is an absolute path, which won't exist where the bundle is deployed")]
+    [InlineData("scripts", "scripts", "overlaps scripts: scripts, so the scripts would be copied into themselves")]
+    [InlineData(".", "out", "is the folder of migrate-mongo.yaml itself")]
+    public async Task Bundle_refuses_scripts_it_cant_carry(string scripts, string output, string message)
     {
         await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: ../elsewhere{Environment.NewLine}");
+        Directory.CreateDirectory(workspace.PathOf("scripts"));
+        if (scripts == "ABSOLUTE")
+        {
+            scripts = workspace.PathOf("scripts");
+        }
 
-        var bundle = await workspace.RunAsync("bundle", "-o", "out");
+        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: '{scripts}'{Environment.NewLine}");
+
+        var bundle = await workspace.RunAsync("bundle", "-o", output);
 
         bundle.ExitCode.ShouldNotBe(0);
-        (bundle.Output + bundle.Error).ShouldContain("is outside the folder of migrate-mongo.yaml, so a bundle can't carry it");
+        (bundle.Output + bundle.Error).ShouldContain(message);
+        File.Exists(workspace.PathOf(output, OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations")).ShouldBeFalse();
     }
 
     [Fact]

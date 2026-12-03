@@ -95,6 +95,9 @@ adding or removing semicolons isn't.
 Only the migration's own file is in the checksum. Changing a helper it imports doesn't change it, so keep helpers
 stable or copy what an applied migration needs into the migration itself. See [Safety](./Safety.md#checksums).
 
+A migration file is read once, when `up` or `down` starts: the code that runs is the code that was checksummed, even if
+the file is edited while the command waits for the lock or runs earlier migrations.
+
 ## Limitations
 
 - No npm packages and no Node.js APIs (above).

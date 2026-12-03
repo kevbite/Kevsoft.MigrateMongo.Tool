@@ -147,8 +147,8 @@ class Collection {
   updateOne(filter, update, options = {}) { return n.write('updateOne', this.#name, this.#track, filter, update, options); }
   updateMany(filter, update, options = {}) { return n.write('updateMany', this.#name, this.#track, filter, update, options); }
   replaceOne(filter, replacement, options = {}) { return n.write('replaceOne', this.#name, this.#track, filter, replacement, options); }
-  deleteOne(filter = {}, options = {}) { return n.write('deleteOne', this.#name, this.#track, filter, options); }
-  deleteMany(filter = {}, options = {}) { return n.write('deleteMany', this.#name, this.#track, filter, options); }
+  deleteOne(filter, options = {}) { return n.write('deleteOne', this.#name, this.#track, filter, options); }
+  deleteMany(filter, options = {}) { return n.write('deleteMany', this.#name, this.#track, filter, options); }
   bulkWrite(operations, options = {}) { return n.write('bulkWrite', this.#name, this.#track, operations, options); }
 
   find(filter = {}, options = {}) { return new FindCursor(o => n.openCursor('find', this.#name, filter, o), options); }

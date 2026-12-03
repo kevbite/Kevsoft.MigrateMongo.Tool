@@ -398,9 +398,26 @@ public sealed class ScriptMigrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("export async function up(db, context) { context.results.set('ran', 'discovered'); }", "export async function up(db, context) { context.results.set('ran', 'edited'); }")]
+    [InlineData("module.exports = { async up(db, context) { context.results.set('ran', 'discovered'); } };", "module.exports = { async up(db, context) { context.results.set('ran', 'edited'); } };")]
+    public async Task A_migration_edited_after_discovery_runs_the_code_that_was_checksummed(string discovered, string edited)
+    {
+        _folder.Write("migrations/20260101000000-test.js", discovered);
+        var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
+        _folder.Write("migrations/20260101000000-test.js", edited);
+        var context = Context(Shop(name => throw new NotSupportedException(name)));
+
+        await descriptor.Create(null!).UpAsync(context, TestContext.Current.CancellationToken);
+
+        context.Results["ran"].ShouldBe(new BsonString("discovered"));
+    }
+
+    [Theory]
     [InlineData("await orders.updateMany(undefined, { $set: { a: 1 } });", "updateMany needs a filter; pass {} to match every document.")]
     [InlineData("await orders.updateOne(null, { $set: { a: 1 } });", "updateOne needs a filter; pass {} to match every document.")]
     [InlineData("await orders.deleteMany(null);", "deleteMany needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.deleteMany();", "deleteMany needs a filter; pass {} to match every document.")]
+    [InlineData("await orders.deleteOne(undefined);", "deleteOne needs a filter; pass {} to match every document.")]
     [InlineData("await orders.replaceOne({ _id: 1 });", "replaceOne needs a replacement document.")]
     [InlineData("await orders.replaceOne(undefined, { a: 1 });", "replaceOne needs a filter; pass {} to match every document.")]
     [InlineData("await orders.insertOne();", "insertOne needs a document.")]

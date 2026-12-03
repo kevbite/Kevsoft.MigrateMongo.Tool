@@ -306,7 +306,7 @@ internal sealed class ToolCommands(string workingDirectory)
 
         var configDirectory = Path.GetDirectoryName(configPath)!;
         var outputDirectory = Path.GetFullPath(invocation.Output ?? "bundle", workingDirectory);
-        var scriptsDirectory = BundledScriptsDirectory(configDirectory, config);
+        var scriptsDirectories = BundledScriptsDirectories(configPath, outputDirectory);
         var projectFile = ResolveProjectFile(configPath, config);
         var runtimeIdentifier = invocation.RuntimeIdentifier ?? RuntimeInformation.RuntimeIdentifier;
         var assemblyName = await GetProjectPropertyAsync(projectFile, "AssemblyName", configDirectory, cancellationToken);
@@ -342,9 +342,19 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         // A mixed project's JavaScript migrations run from source, so they go next to the config at the same relative path.
-        if (scriptsDirectory is not null && !SamePath(configDirectory, outputDirectory))
+        // Each copy replaces the last, so scripts deleted or renamed since can't linger and run.
+        if (!SamePath(configDirectory, outputDirectory))
         {
-            CopyScripts(scriptsDirectory, Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scriptsDirectory)), outputDirectory);
+            foreach (var scripts in scriptsDirectories)
+            {
+                var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scripts));
+                if (Directory.Exists(destination))
+                {
+                    Directory.Delete(destination, recursive: true);
+                }
+
+                CopyScripts(scripts, destination, outputDirectory);
+            }
         }
 
         var size = new FileInfo(executable).Length / 1024.0 / 1024.0;
@@ -371,31 +381,66 @@ internal sealed class ToolCommands(string workingDirectory)
     }
 
     /// <summary>
-    /// The scripts directory a mixed project's bundle has to carry, or <c>null</c> without one. It must sit inside the
-    /// config file's directory so the bundled config's relative <c>scripts:</c> path still finds it.
+    /// The scripts folders a mixed project's bundle has to carry: the base config's and every environment's, since the
+    /// bundled config keeps them all. Each must be a relative path to a folder inside the config file's directory, so the
+    /// bundled config still finds it wherever the bundle is deployed, and the output mustn't overlap it.
     /// </summary>
-    private static string? BundledScriptsDirectory(string configDirectory, ResolvedConfig config)
+    private static List<string> BundledScriptsDirectories(string configPath, string outputDirectory)
     {
-        if (config.Scripts is null)
+        var configDirectory = Path.GetDirectoryName(configPath)!;
+        var yaml = File.ReadAllText(configPath);
+        var directories = new List<string>();
+        foreach (var environment in ConfigLoader.EnvironmentNames(yaml).Prepend(null))
         {
-            return null;
+            var setting = ConfigLoader.Load(yaml, environment, projectOnly: true).Scripts;
+            if (setting is null)
+            {
+                continue;
+            }
+
+            var where = environment is null ? "scripts" : $"scripts (environment {environment})";
+            if (Path.IsPathRooted(setting) || setting == "~" || setting.StartsWith("~/", StringComparison.Ordinal) || setting.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                throw new ConfigException(
+                    $"{where}: {setting} is an absolute path, which won't exist where the bundle is deployed. " +
+                    "Use a path relative to migrate-mongo.yaml to bundle the JavaScript migrations.");
+            }
+
+            var scripts = Path.GetFullPath(setting, configDirectory);
+            if (SamePath(scripts, configDirectory))
+            {
+                throw new ConfigException(
+                    $"{where}: {setting} is the folder of migrate-mongo.yaml itself, so a bundle would copy the whole project. " +
+                    "Move the JavaScript migrations into a subfolder (e.g. scripts: scripts) to bundle them.");
+            }
+
+            if (!IsWithin(scripts, configDirectory))
+            {
+                throw new ConfigException(
+                    $"{where}: {setting} is outside the folder of migrate-mongo.yaml, so a bundle can't carry it. " +
+                    "Move the JavaScript migrations into that folder (or a subfolder) to bundle them.");
+            }
+
+            if (!Directory.Exists(scripts))
+            {
+                throw new ConfigException($"{where}: {setting} doesn't exist, so there are no JavaScript migrations to bundle.");
+            }
+
+            var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scripts));
+            var outputInsideScripts = IsWithin(outputDirectory, scripts) && !SamePath(outputDirectory, scripts);
+            if (!SamePath(configDirectory, outputDirectory)
+                && (IsWithin(scripts, destination) || (IsWithin(destination, scripts) && !outputInsideScripts)))
+            {
+                throw new ConfigException(
+                    $"The output folder {outputDirectory} overlaps {where}: {setting}, so the scripts would be copied into " +
+                    "themselves. Choose another output folder with -o.");
+            }
+
+            directories.Add(scripts);
         }
 
-        var scripts = Path.GetFullPath(config.Scripts, configDirectory);
-        var relative = Path.GetRelativePath(configDirectory, scripts);
-        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            throw new ConfigException(
-                $"scripts: {config.Scripts} is outside the folder of migrate-mongo.yaml, so a bundle can't carry it. " +
-                "Move the JavaScript migrations into that folder (or a subfolder) to bundle them.");
-        }
-
-        if (!Directory.Exists(scripts))
-        {
-            throw new ConfigException($"scripts: {config.Scripts} doesn't exist, so there are no JavaScript migrations to bundle.");
-        }
-
-        return scripts;
+        // Parents first, so a nested environment's folder is copied after (not deleted by) the one around it.
+        return [.. directories.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).OrderBy(d => d.Length)];
     }
 
     private static void CopyScripts(string source, string destination, string outputDirectory)
@@ -422,6 +467,13 @@ internal sealed class ToolCommands(string workingDirectory)
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> or somewhere under it.</summary>
+    private static bool IsWithin(string path, string directory)
+    {
+        var relative = Path.GetRelativePath(directory, path);
+        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
 
     private async Task<int> RunInRunnerAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {

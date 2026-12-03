@@ -51,7 +51,7 @@ The project still has to build, so run a mixed project where there's a .NET SDK,
 ## Bundles and running from your application
 
 - A [bundle](./Bundles.md) runs both: `bundle` copies the `scripts` folder next to the bundled `migrate-mongo.yaml`.
-  Keep that folder inside the config file's folder so it can.
+  Keep that folder (and any environment's) as a relative path to a subfolder of the config file's folder so it can.
 - [Running from your application](./Running-from-Your-Application.md) only runs C# migrations. If you deploy that way,
   keep every migration in C#, or run the tool against the project (`migrate-mongo up`) so the scripts run as well.
 
