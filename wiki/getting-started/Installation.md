@@ -60,7 +60,8 @@ Both scripts also read these environment variables:
 | `MIGRATE_MONGO_INSTALL_DIR` | Where to install it. |
 | `MIGRATE_MONGO_NO_PATH=1` | Stop `install.ps1` changing your user `PATH`. |
 
-You still need a .NET SDK to *build* a migrations project. Without one, run a pre-built [bundle](../guides/Bundles.md).
+You still need a .NET SDK to *build* a C# migrations project. Without one, run a pre-built
+[bundle](../guides/Bundles.md), or write your migrations in [JavaScript](./Getting-Started-JavaScript.md).
 
 ## Docker
 
@@ -69,5 +70,6 @@ without .NET (to run bundles). See [Docker](../guides/Docker.md).
 
 ## Next
 
-- [Getting Started](./Getting-Started.md) walks through your first migration.
+- [Getting Started](./Getting-Started.md) walks through your first C# migration, and
+  [Getting Started with JavaScript](./Getting-Started-JavaScript.md) your first JavaScript one.
 - [Project Setup](./Project-Setup.md) covers `init`, the `dotnet new` templates and existing projects.

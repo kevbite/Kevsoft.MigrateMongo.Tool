@@ -7,6 +7,8 @@ be set at creation (time series, clustered) would be missed. An existing collect
 
 ## Example
 
+**C#**
+
 ```csharp
 [ManagedCollection("readings")]
 public sealed class Readings : ICollectionDefinition<Reading>
@@ -22,16 +24,30 @@ public sealed class Readings : ICollectionDefinition<Reading>
 }
 ```
 
+**JavaScript**
+
+```js
+export const readings = collection('readings', c => {
+  c.options
+    .timeSeries('timestamp', { meta: 'sensor', granularity: 'minutes' })
+    .expireAfter('90d');
+
+  c.indexes.add({ 'sensor.site': 1, timestamp: -1 });
+});
+```
+
 ## Options
 
-| Option | On an existing collection |
-|---|---|
-| `Capped(maxSize, maxDocuments)` | `size` and `max` change in place with `collMod` (6.0+). `size` is rounded up to a multiple of 256, as MongoDB does. A collection that isn't capped is [converted](#converting-to-capped) only when allowed. |
-| `TimeSeries(time, meta:, granularity:)` or `TimeSeries(time, meta, bucketMaxSpan, bucketRounding)` | Coarser granularity or bucketing changes in place. Finer, a different `timeField` or `metaField`, or switching to or from time series [can't change](#changes-mongodb-cant-make). Without a granularity, MongoDB uses `seconds`. Custom bucketing needs 6.3+. |
-| `ExpireAfter(TimeSpan)` | A time series collection's `expireAfterSeconds`. Changes in place, and removing it turns expiry off. |
-| `Clustered(name, expireAfter)` | Clustered on `{ _id: 1 }`. `expireAfter` changes in place, and only expires documents whose `_id` is a date. Switching to or from clustered can't change. |
-| `Collation(Collation)` | The default collation, compared once the server has filled in its defaults. Can't change. |
-| `ChangeStreamPreAndPostImages(enabled)` | Changes in place (6.0+). |
+| C# | JavaScript | On an existing collection |
+|---|---|---|
+| `Capped(maxSize, maxDocuments)` | `capped({ maxSize, maxDocuments })` | `size` and `max` change in place with `collMod` (6.0+). `size` is rounded up to a multiple of 256, as MongoDB does. A collection that isn't capped is [converted](#converting-to-capped) only when allowed. |
+| `TimeSeries(time, meta:, granularity:)` or `TimeSeries(time, meta, bucketMaxSpan, bucketRounding)` | `timeSeries(time, { meta, granularity })` or `timeSeries(time, { meta, bucketMaxSpan, bucketRounding })` | Coarser granularity or bucketing changes in place. Finer, a different `timeField` or `metaField`, or switching to or from time series [can't change](#changes-mongodb-cant-make). Without a granularity, MongoDB uses `seconds`. Custom bucketing needs 6.3+. |
+| `ExpireAfter(TimeSpan)` | `expireAfter(duration)` | A time series collection's `expireAfterSeconds`. Changes in place, and removing it turns expiry off. |
+| `Clustered(name, expireAfter)` | `clustered({ name, expireAfter })` | Clustered on `{ _id: 1 }`. `expireAfter` changes in place, and only expires documents whose `_id` is a date. Switching to or from clustered can't change. |
+| `Collation(Collation)` | `collation({ locale, ... })` | The default collation, compared once the server has filled in its defaults. Can't change. |
+| `ChangeStreamPreAndPostImages(enabled)` | `changeStreamPreAndPostImages(enabled)` | Changes in place (6.0+). |
+
+JavaScript durations are seconds or strings such as `'90d'` or `'1h'`.
 
 - Only declared options are compared. An option you don't declare, e.g. pre- and post-images turned on by a platform
   team, is left alone.
@@ -50,8 +66,8 @@ To allow it:
 - set [`collections.onConvertToCapped: allow`](../reference/Configuration.md#collections), or
 - approve one collection for one run with `--allow-convert-to-capped audit_log`.
 
-`up` then recreates the declared indexes straight after. `collection.Options.OnConvertToCapped` can make a collection
-stricter than the config, not looser.
+`up` then recreates the declared indexes straight after. `collection.Options.OnConvertToCapped` (JavaScript:
+`c.options.onConvertToCapped`) can make a collection stricter than the config, not looser.
 
 ## Changes MongoDB can't make
 
@@ -70,8 +86,8 @@ You can:
 - **Skip the change.** Skipping leaves the option as it is, applies the rest of the definition and warns on every run
   until it's resolved. From narrowest to widest:
   - `--skip-unchangeable readings` for one run;
-  - `collection.Options.OnUnchangeable = UnchangeableOption.Skip` in the definition, when the new options are for new
-    databases only;
+  - `collection.Options.OnUnchangeable = UnchangeableOption.Skip` (JavaScript: `c.options.onUnchangeable = 'skip'`)
+    in the definition, when the new options are for new databases only;
   - [`collections.onUnchangeable: skip`](../reference/Configuration.md#collections) in the config, usually per
     environment.
 

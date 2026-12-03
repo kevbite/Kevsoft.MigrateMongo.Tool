@@ -41,7 +41,7 @@ The tool builds the migrations project, then prints the runner's versions before
 
 ```
 Built src/MyApp.Migrations/MyApp.Migrations.csproj (3.6s)
-Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.12.0 · .NET 10.0.12 · protocol 1
+Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.12.0 · .NET 10.0.12 · protocol 2
 ```
 
 The build output is only shown when the build fails (exit code `6`).
