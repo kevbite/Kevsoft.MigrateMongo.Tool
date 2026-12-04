@@ -1,6 +1,6 @@
-A C# migrations project can also have [JavaScript migrations](./JavaScript-Migrations.md) and collection
-definitions. That's useful when you're moving from the Node.js migrate-mongo tool and want to keep its migrations, or
-when some of the team would rather write a data fix in JavaScript.
+A C# migrations project can also have [JavaScript or TypeScript migrations](./JavaScript-Migrations.md) and collection
+definitions. That's useful when some of the team would rather write a data fix in JavaScript, or a front-end team
+wants to own its collections' indexes.
 
 ## Setting it up
 
@@ -14,27 +14,30 @@ mongodb:
   databaseName: myapp
 ```
 
-To get the folders and editor types too, point `init --js` at the scripts folder with a throw-away config file, then
-delete it:
+To get the folders and editor types too, point `init --js` (or `--ts`) at the scripts folder with a throw-away config
+file, then delete it:
 
 ```
 $ migrate-mongo init --js --project scripts --file scratch.yaml
 Created scratch.yaml
-Created scripts/types/migrate-mongo.d.ts
 Created scripts/jsconfig.json
 Created scripts/package.json
 $ rm scratch.yaml
+$ cd scripts && npm install
 ```
 
-That creates `scripts/migrations/` and `scripts/collections/` as well. From then on, `create` keeps the types up to
-date. See [Type checking](../reference/JavaScript-API.md#type-checking).
+That creates `scripts/migrations/` and `scripts/collections/` as well. `package.json` brings the types (in the
+`@kevsoft/migrate-mongo` npm package, at the tool's version) and TypeScript, for `npm run typecheck`. Keep the
+package's version in step with the tool when you update it. See
+[Type checking](../reference/JavaScript-API.md#type-checking).
 
 ## One timeline
 
 The C# and JavaScript migrations form one timeline, ordered by id, and run in one batch. `status`, `plan`, `up`,
 `down`, `show` and every other command treat them the same; `show` gives each migration's `Source`.
 
-- `create` makes a C# migration and `create --js` a JavaScript one. Each picks an id that neither kind has used.
+- `create` makes a C# migration, and `create --js` or `create --ts` a script one. Each picks an id that no migration
+  has used.
 - An id defined in both C# and JavaScript is an error, and so is a collection or view defined in both.
 - JavaScript collection definitions are applied with the C# ones, after the migrations.
 

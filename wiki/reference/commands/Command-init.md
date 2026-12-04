@@ -1,8 +1,9 @@
-Creates `migrate-mongo.yaml` and a migrations project, or with `--js` a folder for
-[JavaScript migrations](../../guides/JavaScript-Migrations.md). Tool only.
+Creates `migrate-mongo.yaml` and a migrations project, or with `--js` or `--ts` a folder for
+[JavaScript](../../guides/JavaScript-Migrations.md) or [TypeScript](../../guides/TypeScript-Migrations.md) migrations.
+Tool only.
 
 ```
-migrate-mongo init [--project <path>] [--js] [--auth aws] [--file <path>]
+migrate-mongo init [--project <path>] [--js | --ts] [--auth aws] [--file <path>]
 ```
 
 ```
@@ -18,9 +19,10 @@ Next: set MONGODB_URL, then run `migrate-mongo create <Name>` and `migrate-mongo
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-p`, `--project` | `Migrations` | Where to create the project. If it already has a `.csproj`, that project is used instead and only the config is written. With `--js`, the scripts folder (default: the config file's directory). |
-| `--js` | | Set up JavaScript migrations instead of a C# project. No .NET SDK needed. |
-| `--auth aws` | | Also reference `Kevsoft.MigrateMongo.Aws` for [AWS IAM authentication](../../guides/AWS-IAM-Authentication.md). Not with `--js`. |
+| `-p`, `--project` | `Migrations` | Where to create the project. If it already has a `.csproj`, that project is used instead and only the config is written. With `--js` or `--ts`, the scripts folder (default: the config file's directory). |
+| `--js` | | Set up JavaScript migrations instead of a C# project. No .NET needed. |
+| `--ts` | | Set up TypeScript migrations instead of a C# project. No .NET needed. |
+| `--auth aws` | | Also reference `Kevsoft.MigrateMongo.Aws` for [AWS IAM authentication](../../guides/AWS-IAM-Authentication.md). Not with `--js` or `--ts`. |
 | `-f`, `--file` | `migrate-mongo.yaml` | Where to write the config file. |
 
 ## What it creates
@@ -34,9 +36,27 @@ Next: set MONGODB_URL, then run `migrate-mongo create <Name>` and `migrate-mongo
   first part of the project name, lower-cased) and the main settings with their defaults. With `--auth aws`, a comment
   shows an AWS IAM connection string.
 
-With `--js`, it creates `migrations/`, `collections/`, `types/migrate-mongo.d.ts`, `jsconfig.json` and
-`package.json` (the last two only if they don't exist), and a `migrate-mongo.yaml` with `scripts:` instead of
-`project:`. See [Getting Started with JavaScript](../../getting-started/Getting-Started-JavaScript.md) and
+With `--js` or `--ts`, it creates:
+
+- **`migrations/`** and **`collections/`** in the scripts folder.
+- **`jsconfig.json`** (`--js`) or **`tsconfig.json`** (`--ts`), if it doesn't exist, to type check the scripts against
+  the types in the `@kevsoft/migrate-mongo` npm package. See
+  [Type checking](../JavaScript-API.md#type-checking).
+- **`package.json`**, or adds to the existing one without changing anything already in it: the dev dependencies
+  `@kevsoft/migrate-mongo` (at the tool's version) and `typescript`, and the scripts `typecheck` and, when the config
+  file is in the same folder, `migrate:status`, `migrate:up` and `migrate:down`. A new one is `"private": true` and
+  `"type": "module"`.
+- **`migrate-mongo.yaml`** with `scripts:` instead of `project:`.
+
+```
+$ npx @kevsoft/migrate-mongo init --ts
+Created migrate-mongo.yaml
+Created tsconfig.json
+Updated package.json
+Next: run `npm install`, set MONGODB_URL, then run `npx migrate-mongo create <name>` and `npx migrate-mongo status`. `npm run typecheck` checks the migrations' types.
+```
+
+See [Getting Started with JavaScript](../../getting-started/Getting-Started-JavaScript.md) and
 [Mixed C# and JavaScript Projects](../../guides/Mixed-CSharp-and-JavaScript-Projects.md).
 
 ## See also
