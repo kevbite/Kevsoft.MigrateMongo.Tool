@@ -1,23 +1,7 @@
 // Types for the @kevsoft/migrate-mongo module that migrations import (https://github.com/kevbite/Kevsoft.MigrateMongo.Tool).
 // The module only exists inside migrate-mongo's script runtime; these are the types editors and `tsc` check against.
 // Documents are open objects with field names as they're stored, the JavaScript equivalent of a BsonDocument.
-
-declare global {
-  /** Writes to the migration's log. */
-  interface Console {
-    log(...data: any[]): void;
-    info(...data: any[]): void;
-    debug(...data: any[]): void;
-    warn(...data: any[]): void;
-    error(...data: any[]): void;
-  }
-  var console: Console;
-
-  /** CommonJS migrations (module.exports = { up, down }) can require the runtime module, and nothing else. */
-  function require(id: '@kevsoft/migrate-mongo'): typeof import('./index.js');
-  var module: { exports: any };
-  var exports: any;
-}
+// The runtime's globals (console, and require for CommonJS migrations) are in ./globals.d.ts.
 
 /** A MongoDB document, filter, update, projection or pipeline stage: field names as they're stored. */
 export type Document = Record<string, any>;

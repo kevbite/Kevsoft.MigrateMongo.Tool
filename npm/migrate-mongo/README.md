@@ -28,7 +28,9 @@ export default defineMigration({
 ```
 
 The package also has the types for `@kevsoft/migrate-mongo`, which editors and `tsc` use. The module itself only
-exists when `migrate-mongo` runs your migrations; it can't be imported from Node.
+exists when `migrate-mongo` runs your migrations; it can't be imported from Node. The runtime's globals (`console`, and
+`require` for CommonJS migrations) are separate, in `@kevsoft/migrate-mongo/globals`: list that in your migrations'
+`tsconfig.json` or `jsconfig.json` `types` (`init` does this), so they don't clash with `@types/node` elsewhere.
 
 The command is also installed as `kevsoft-migrate-mongo`, for projects that have another package's `migrate-mongo`.
 

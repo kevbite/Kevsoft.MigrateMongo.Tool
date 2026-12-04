@@ -228,16 +228,18 @@ leaves it alone. These are the settings that give you the types:
     "moduleResolution": "bundler",
     "target": "es2022",
     "lib": ["es2022"],
-    "types": ["@kevsoft/migrate-mongo"]
+    "types": ["@kevsoft/migrate-mongo/globals"]
   },
   "include": ["migrations/**/*.js", "collections/**/*.js"]
 }
 ```
 
-`"types": ["@kevsoft/migrate-mongo"]` and `"lib": ["es2022"]` bring in the tool's API (including the `console`,
-`require` and `module` globals scripts have) and keep Node.js and browser types out, so using an API scripts don't have
-(`fs`, `setTimeout`, ...) is flagged. Add your helper folders to `include` to check them too. The `tsconfig.json` for
-TypeScript is in [TypeScript Migrations](../guides/TypeScript-Migrations.md#type-checking).
+`"types": ["@kevsoft/migrate-mongo/globals"]` and `"lib": ["es2022"]` give scripts the globals they have (`console`,
+and `require` and `module` for CommonJS) and keep Node.js and browser types out, so using an API scripts don't have
+(`fs`, `setTimeout`, ...) is flagged. The API itself comes from importing `@kevsoft/migrate-mongo`, which doesn't add
+these globals, so code that runs in Node.js can import the package's types without clashing with `@types/node`. Add
+your helper folders to `include` to check them too. The `tsconfig.json` for TypeScript is in
+[TypeScript Migrations](../guides/TypeScript-Migrations.md#type-checking).
 
 ## See also
 

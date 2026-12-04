@@ -165,7 +165,7 @@ test('the build makes a package per platform found and points the main package a
     '@kevsoft/migrate-mongo-win32-x64': '1.2.3-beta.1',
   });
   assert.deepEqual(main.bin, { 'migrate-mongo': 'bin/migrate-mongo.js', 'kevsoft-migrate-mongo': 'bin/migrate-mongo.js' });
-  assert.deepEqual(readdirSync(join(out, 'migrate-mongo')).sort(), ['LICENSE', 'README.md', 'bin', 'index.d.ts', 'index.js', 'lib', 'package.json']);
+  assert.deepEqual(readdirSync(join(out, 'migrate-mongo')).sort(), ['LICENSE', 'README.md', 'bin', 'globals.d.ts', 'index.d.ts', 'index.js', 'lib', 'package.json']);
 });
 
 test('the build refuses a version that npm would not accept', (t) => {

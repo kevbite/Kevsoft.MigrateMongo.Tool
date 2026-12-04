@@ -29,14 +29,18 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./globals": {
+      "types": "./globals.d.ts"
+    }
   },
   "types": "./index.d.ts",
   "files": [
     "bin",
     "lib",
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "globals.d.ts"
   ],
   "engines": {
     "node": ">=18"

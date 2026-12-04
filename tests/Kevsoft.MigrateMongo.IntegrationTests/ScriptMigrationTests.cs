@@ -190,7 +190,7 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         config.ShouldNotContain("project:");
         Directory.Exists(workspace.PathOf("db", "migrations")).ShouldBeTrue();
         Directory.Exists(workspace.PathOf("db", "collections")).ShouldBeTrue();
-        File.ReadAllText(workspace.PathOf("db", "jsconfig.json")).ShouldContain("\"types\": [\"@kevsoft/migrate-mongo\"]");
+        File.ReadAllText(workspace.PathOf("db", "jsconfig.json")).ShouldContain("\"types\": [\"@kevsoft/migrate-mongo/globals\"]");
         var packageJson = File.ReadAllText(workspace.PathOf("db", "package.json"));
         packageJson.ShouldContain("\"typecheck\": \"tsc -p jsconfig.json\"");
         packageJson.ShouldContain("\"@kevsoft/migrate-mongo\": \"^");

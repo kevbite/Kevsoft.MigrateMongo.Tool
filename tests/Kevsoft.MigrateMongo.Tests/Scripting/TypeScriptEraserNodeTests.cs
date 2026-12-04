@@ -19,6 +19,8 @@ public sealed class TypeScriptEraserNodeTests
         process.stdin.setEncoding('utf8');
         process.stdin.on('data', d => input += d);
         process.stdin.on('end', () => {
+          // Node.js before 22.13 has no type stripping: exit with an error so the test is skipped rather than failing.
+          if (typeof stripTypeScriptTypes !== 'function') process.exit(2);
           const results = JSON.parse(input).map(source => {
             try { return { output: stripTypeScriptTypes(source) }; } catch (e) { return { error: String(e.message) }; }
           });

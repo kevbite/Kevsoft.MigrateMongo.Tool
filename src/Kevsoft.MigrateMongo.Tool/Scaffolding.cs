@@ -268,7 +268,7 @@ internal static class Scaffolding
             "moduleResolution": "bundler",
             "target": "es2022",
             "lib": ["es2022"],
-            "types": ["@kevsoft/migrate-mongo"]
+            "types": ["@kevsoft/migrate-mongo/globals"]
           },
           "include": ["migrations/**/*.js", "collections/**/*.js"]
         }
@@ -291,7 +291,7 @@ internal static class Scaffolding
             "moduleResolution": "bundler",
             "target": "es2022",
             "lib": ["es2022"],
-            "types": ["@kevsoft/migrate-mongo"]
+            "types": ["@kevsoft/migrate-mongo/globals"]
           },
           "include": ["migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.ts", "collections/**/*.mts"]
         }
