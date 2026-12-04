@@ -1,6 +1,27 @@
-`migrate-mongo` is a command-line tool. Install it as a .NET tool, with an install script, or use the Docker image.
+`migrate-mongo` is a command-line tool. Install it from npm or as a .NET tool, with an install script, or use the Docker
+image. They're all the same tool: pick the one that fits your project.
 
-## As a .NET tool (recommended)
+## With npm (JavaScript and TypeScript projects)
+
+Add it as a dev dependency, so everyone on the team and your CI use the same version:
+
+```bash
+npm install --save-dev @kevsoft/migrate-mongo
+npx migrate-mongo version
+```
+
+`migrate-mongo init --js` (or `--ts`) adds this to `package.json` for you; see
+[Getting Started with JavaScript](./Getting-Started-JavaScript.md). The package installs a native binary for your
+platform (Windows, Linux with glibc or musl, and macOS, on x64 and arm64), so you don't need .NET. It also has the
+types for the [JavaScript API](../reference/JavaScript-API.md). As well as `migrate-mongo`, it adds the command
+`kevsoft-migrate-mongo`, in case another package in your project already has a `migrate-mongo` command.
+
+npm picks the binary through optional dependencies, so don't install with `--no-optional` (or `--omit=optional`). If
+your platform isn't covered, set `MIGRATE_MONGO_BINARY_PATH` to a binary installed another way.
+
+To update: `npm install --save-dev @kevsoft/migrate-mongo@latest`.
+
+## As a .NET tool
 
 Pin the tool in a local tool manifest, so everyone on the team and your CI use the same version:
 
@@ -61,7 +82,7 @@ Both scripts also read these environment variables:
 | `MIGRATE_MONGO_NO_PATH=1` | Stop `install.ps1` changing your user `PATH`. |
 
 You still need a .NET SDK to *build* a C# migrations project. Without one, run a pre-built
-[bundle](../guides/Bundles.md), or write your migrations in [JavaScript](./Getting-Started-JavaScript.md).
+[bundle](../guides/Bundles.md), or write your migrations in [JavaScript or TypeScript](./Getting-Started-JavaScript.md).
 
 ## Docker
 

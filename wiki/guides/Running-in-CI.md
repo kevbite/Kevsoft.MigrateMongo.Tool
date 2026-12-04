@@ -3,7 +3,7 @@ Run migrations from your pipeline, gate pull requests and deployments on them, a
 ## GitHub Actions
 
 Install the tool as a [local tool](../getting-started/Installation.md) so CI uses the version in
-`.config/dotnet-tools.json`:
+`.config/dotnet-tools.json` (for a JavaScript or TypeScript project, see [below](#javascript-and-typescript-projects)):
 
 ```yaml
 jobs:
@@ -27,6 +27,47 @@ jobs:
   [Environments and Secrets](./Environments-and-Secrets.md).
 - `validate` checks nothing was edited, removed or added out of order before anything runs.
 - `up` exits non-zero on any failure, failing the job. See [Exit Codes](../reference/Exit-Codes.md).
+
+## JavaScript and TypeScript projects
+
+A project set up with `init --js` or `--ts` gets the tool from npm, at the version in `package-lock.json`, and needs no
+.NET:
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+
+  migrate:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      PROD_MONGODB_URL: ${{ secrets.PROD_MONGODB_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx migrate-mongo validate --env prod
+      - run: npx migrate-mongo up --env prod
+```
+
+`npm ci` must include optional dependencies (the default), as that's how npm installs the binary for the runner's
+platform. There's nothing to build or bundle: deploy agents run the same scripts, either with `npm ci` or with the
+[`-bundle` Docker image](./Docker.md), which has the tool and no .NET:
+
+```bash
+docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod
+```
+
+Use the same version as in `package.json`, so what you type checked is what runs.
 
 ## Pull request gate
 
@@ -95,7 +136,8 @@ annotate a build or post a summary. See [Commands](../reference/Commands.md#json
 ## Other CI systems
 
 Nothing is GitHub-specific: install the .NET SDK, `dotnet tool restore`, set the connection variables, and run the
-same commands. Or use the [Docker images](./Docker.md), or a bundle where there's no .NET. For a Bitbucket Pipelines
+same commands (or, for a JavaScript or TypeScript project, Node.js and `npm ci`). Or use the
+[Docker images](./Docker.md), or a bundle where there's no .NET. For a Bitbucket Pipelines
 example, see [AWS IAM Authentication](./AWS-IAM-Authentication.md#bitbucket-pipelines).
 
 ## Many app instances

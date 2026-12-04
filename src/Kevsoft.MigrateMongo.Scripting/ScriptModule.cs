@@ -3,8 +3,8 @@ using System.Collections.Concurrent;
 namespace Kevsoft.MigrateMongo.Scripting;
 
 /// <summary>
-/// The <c>@kevsoft/migrate-mongo</c> module that scripts import, and its TypeScript declarations for editors and
-/// type checking (<c>migrate-mongo init --js</c> writes them to <c>types/migrate-mongo.d.ts</c>).
+/// The <c>@kevsoft/migrate-mongo</c> module that scripts import. Its types for editors and type checking are in the
+/// npm package of the same name.
 /// </summary>
 public static class ScriptModule
 {
@@ -12,9 +12,6 @@ public static class ScriptModule
     public const string Name = "@kevsoft/migrate-mongo";
 
     private static readonly ConcurrentDictionary<string, string> Resources = new();
-
-    /// <summary>The TypeScript declarations (<c>.d.ts</c>) for <see cref="Name"/>.</summary>
-    public static string Declarations => Read("migrate-mongo.d.ts");
 
     internal static string Runtime => Read("migrate-mongo.js");
 

@@ -32,9 +32,9 @@ public sealed class ScriptMigrationTests : IDisposable
     private MigrationContext Context(IMongoDatabase database, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null) =>
         new(database, session, logger ?? NullLogger.Instance, null!, new MigrationRunInfo("run-7", 3, direction, false, "staging"), new MigrationResults());
 
-    private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null)
+    private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null, string file = "migrations/20260101000000-test.js")
     {
-        _folder.Write("migrations/20260101000000-test.js", code);
+        _folder.Write(file, code);
         var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
         var context = Context(database ?? Shop(name => throw new NotSupportedException(name)), direction, logger, session);
         var migration = descriptor.Create(null!);
@@ -166,6 +166,35 @@ public sealed class ScriptMigrationTests : IDisposable
 
         error.Message.ShouldStartWith("migrations/20260101000000-test.js: RangeError: out of range");
         error.Message.ShouldContain("migrations/20260101000000-test.js:2");
+    }
+
+    [Fact]
+    public async Task TypeScript_migrations_run_and_their_errors_point_at_the_ts_file()
+    {
+        _folder.Write("lib/greet.ts", "export const greet = (name: string): string => `hello ${name}`;");
+
+        var context = await Run("""
+            import { greet } from '../lib/greet.ts';
+            import type { Db } from 'mongodb';
+            export async function up(db: Db, context: any): Promise<void> {
+              context.results.set('greeting', greet('ts') as string);
+            }
+            """, file: "migrations/20260101000000-test.ts");
+
+        context.Results["greeting"].ShouldBe(new BsonString("hello ts"));
+
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("""
+            interface Options {
+              limit: number;
+            }
+            export async function up(): Promise<void> {
+              const options: Options = { limit: 1 };
+              throw new RangeError(`limit ${options.limit}`);
+            }
+            """, file: "migrations/20260101000000-test.ts"));
+
+        error.Message.ShouldStartWith("migrations/20260101000000-test.ts: RangeError: limit 1");
+        error.Message.ShouldContain("migrations/20260101000000-test.ts:6");
     }
 
     [Fact]

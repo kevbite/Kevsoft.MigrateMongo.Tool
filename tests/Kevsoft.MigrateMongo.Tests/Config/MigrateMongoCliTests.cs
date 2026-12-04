@@ -59,6 +59,20 @@ public sealed class MigrateMongoCliTests
         invocation.Js.ShouldBe(js);
     }
 
+    [Theory]
+    [InlineData(false, "init")]
+    [InlineData(true, "init", "--ts")]
+    [InlineData(false, "create", "AddProducts", "--js")]
+    [InlineData(true, "create", "AddProducts", "--ts")]
+    public async Task Init_and_create_accept_ts(bool ts, params string[] args)
+    {
+        var (exitCode, invocation) = await Parse(true, args);
+
+        exitCode.ShouldBe(0);
+        invocation.ShouldNotBeNull();
+        invocation.Ts.ShouldBe(ts);
+    }
+
     [Fact]
     public async Task Init_leaves_the_project_unset_so_js_can_default_to_the_config_directory()
     {

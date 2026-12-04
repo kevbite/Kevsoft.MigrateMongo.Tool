@@ -66,8 +66,48 @@ jobs:
               --skip-duplicate
           done
 
-  # The GitHub release and the images wait for the NuGet job (and its environment's approval), so a rejected or failed
-  # NuGet publish doesn't leave a public release or images for a version that isn't on NuGet.
+  # The GitHub release, the images and the npm packages wait for the NuGet job (and its environment's approval), so a
+  # rejected or failed NuGet publish doesn't leave a public release, images or packages for a version that isn't on NuGet.
+  npm:
+    name: Publish to npm
+    needs: [ci, nuget]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm
+    permissions:
+      id-token: write # npm trusted publishing (OIDC), which also adds provenance; no long-lived token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: tarballs
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # npm 11.5.1+ for trusted publishing
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish
+        # The platform packages must exist before the package that depends on them, so it goes last. Versions that are
+        # already published (a re-run) are skipped.
+        run: |
+          tag=latest
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then tag=next; fi
+          publish() {
+            # shellcheck disable=SC2016 # a JavaScript template literal
+            id=$(tar -xOzf "$1" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0)); `${p.name}@${p.version}`')
+            if npm view "$id" version > /dev/null 2>&1; then
+              echo "$id is already published"
+            else
+              npm publish "$1" --access public --tag "$tag"
+            fi
+          }
+          main=(tarballs/kevsoft-migrate-mongo-[0-9]*.tgz)
+          for tarball in tarballs/*.tgz; do
+            if [[ "$tarball" != "${main[0]}" ]]; then publish "$tarball"; fi
+          done
+          publish "${main[0]}"
+
   github-release:
     name: GitHub release
     needs: [ci, nuget]
