@@ -44,7 +44,9 @@ With `--js` or `--ts`, it creates:
   [Type checking](../JavaScript-API.md#type-checking).
 - **`package.json`**, or adds to the existing one without changing anything already in it: the dev dependencies
   `@kevsoft/migrate-mongo` (at the tool's version) and `typescript`, and the scripts `typecheck` and, when the config
-  file is in the same folder, `migrate:status`, `migrate:up` and `migrate:down`. A new one is `"private": true` and
+  file is in the same folder, `migrate:status`, `migrate:up` and `migrate:down` (they pass `--file` for a config
+  that isn't `migrate-mongo.yaml`, and are left out if its name has `"`, `$`, `` ` ``, `\`, `%` or `!`, which can't be
+  passed safely to both sh and cmd). A new one is `"private": true` and
   `"type": "module"`.
 - **`migrate-mongo.yaml`** with `scripts:` instead of `project:`.
 

@@ -182,7 +182,7 @@ internal sealed class ToolCommands(string workingDirectory)
 
         // npm runs scripts in package.json's folder, which is only where the tool looks for the config if they're together.
         var configArgument = Path.GetFullPath(scriptsDirectory) == Path.GetFullPath(configDirectory)
-            ? Path.GetFileName(configPath) == ConfigLoader.DefaultFileName ? "" : $" --file {Path.GetFileName(configPath)}"
+            ? Scaffolding.ConfigArgument(Path.GetFileName(configPath))
             : null;
         var directoryName = Path.GetFileName(scriptsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         var packageJsonPath = Path.Combine(scriptsDirectory, "package.json");

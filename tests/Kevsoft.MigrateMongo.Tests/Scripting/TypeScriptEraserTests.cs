@@ -109,6 +109,18 @@ public sealed class TypeScriptEraserTests
     [InlineData("class C { x = 1\n private [k] = 2 }", "class C { x = 1\n ;       [k] = 2 }")]
     [InlineData("class C { x\n [k: string]: any\n *g() {} }", "class C { x\n ;               \n *g() {} }")]
     [InlineData("if (a) type B = 1\nelse f()", "if (a) ;         \nelse f()")]
+    // But not after a statement that ends with its own }, where JavaScript has a ';' it doesn't need.
+    [InlineData("function f() {}\ninterface O {}\n(f)()", "function f() {}\n              \n(f)()")]
+    [InlineData("export default async function () {}\ntype A = 1\n[1].map(f)", "export default async function () {}\n          \n[1].map(f)")]
+    [InlineData("class C {}\ntype A = 1\n(f)()", "class C {}\n          \n(f)()")]
+    [InlineData("{}\ntype A = 1\n(f)()", "{}\n          \n(f)()")]
+    [InlineData("if (a) {} else {}\ntype A = 1\n(f)()", "if (a) {} else {}\n          \n(f)()")]
+    [InlineData("try {} finally {}\ntype A = 1\n(f)()", "try {} finally {}\n          \n(f)()")]
+    [InlineData("switch (a) {}\ntype A = 1\n(f)()", "switch (a) {}\n          \n(f)()")]
+    // Expressions that end with } still need it.
+    [InlineData("a = function () {}\ntype A = 1\n(f)()", "a = function () {}\n;         \n(f)()")]
+    [InlineData("a = class {}\ntype A = 1\n(f)()", "a = class {}\n;         \n(f)()")]
+    [InlineData("if (a) b = {}\ntype A = 1\n(f)()", "if (a) b = {}\n;         \n(f)()")]
     public void Keeps_statements_apart(string source, string expected) =>
         TypeScriptEraser.Erase(source, "test.ts").ShouldBe(expected);
 

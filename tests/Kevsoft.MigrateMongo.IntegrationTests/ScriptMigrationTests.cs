@@ -306,8 +306,8 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         up.ExitCode.ShouldBe(0, up.ToString());
         workspace.Find("products").ShouldHaveSingleItem()["_id"].AsString.ShouldBe("widget");
 
-        // TypeScript that the tool can't run by removing types is a type check error too.
-        WriteScripts(workspace, ".", ("migrations/20990101000000-status.ts", """
+        // TypeScript that the tool can't run by removing types is a type check error too, in .mts files as well.
+        WriteScripts(workspace, ".", ("migrations/20990101000000-status.mts", """
             enum Status { Active }
             export async function up() {}
             """));
@@ -316,7 +316,7 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         enumCheck.Output.ShouldContain("This syntax is not allowed when 'erasableSyntaxOnly' is enabled.");
         var enumUp = await workspace.RunAsync(["up"], new Dictionary<string, string?> { ["MONGODB_URL"] = environment.MongoUrl });
         enumUp.ExitCode.ShouldNotBe(0);
-        enumUp.Output.ShouldContain("migrations/20990101000000-status.ts:1:1:");
+        enumUp.Output.ShouldContain("migrations/20990101000000-status.mts:1:1:");
     }
 
     /// <summary>Points package.json at the npm package in this repository, as this version isn't published.</summary>

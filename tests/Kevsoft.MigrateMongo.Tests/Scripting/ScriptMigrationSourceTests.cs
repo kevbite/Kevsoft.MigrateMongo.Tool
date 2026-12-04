@@ -187,6 +187,31 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
+    public void Adding_a_type_import_or_a_type_after_a_function_keeps_a_migrations_checksum()
+    {
+        static string Checksum(string file, string code)
+        {
+            using var folder = new ScriptFolder().Write(file, code);
+            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+        }
+
+        var js = Checksum("migrations/1-a.js", """
+            import { defineMigration } from '@kevsoft/migrate-mongo';
+            function name() { return 'a'; }
+            (name)();
+            export default defineMigration({ async up(db) { await db.collection(name()).deleteMany({}); } });
+            """);
+
+        Checksum("migrations/1-a.ts", """
+            import { defineMigration, type Db } from '@kevsoft/migrate-mongo';
+            function name(): string { return 'a'; }
+            interface Unused {}
+            (name)();
+            export default defineMigration({ async up(db: Db) { await db.collection(name()).deleteMany({}); } });
+            """).ShouldBe(js);
+    }
+
+    [Fact]
     public void A_migration_id_used_by_a_js_and_a_ts_file_is_an_error()
     {
         _folder

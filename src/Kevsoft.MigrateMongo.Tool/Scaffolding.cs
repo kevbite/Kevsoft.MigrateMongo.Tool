@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Kevsoft.MigrateMongo.Config;
 using Kevsoft.MigrateMongo.Protocol;
 using Kevsoft.MigrateMongo.Scripting;
 
@@ -292,12 +293,32 @@ internal static class Scaffolding
             "lib": ["es2022"],
             "types": ["@kevsoft/migrate-mongo"]
           },
-          "include": ["migrations/**/*.ts", "collections/**/*.ts"]
+          "include": ["migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.ts", "collections/**/*.mts"]
         }
 
         """;
 
     public const string TypeScriptVersion = "^5.9.0";
+
+    /// <summary>
+    /// The <c> --file</c> argument for the npm scripts, which npm runs with sh, or cmd on Windows. Plain names go as they
+    /// are and others in double quotes, which both shells take literally unless the name has a character either one
+    /// treats specially inside them; then there's no safe way to write it, so it's null and the scripts are left out.
+    /// </summary>
+    public static string? ConfigArgument(string fileName)
+    {
+        if (fileName == ConfigLoader.DefaultFileName)
+        {
+            return "";
+        }
+
+        if (fileName.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+        {
+            return $" --file {fileName}";
+        }
+
+        return fileName.Any(c => c is '"' or '$' or '`' or '\\' or '%' or '!' || char.IsControl(c)) ? null : $" --file \"{fileName}\"";
+    }
 
     /// <summary>
     /// The package.json for a scripts folder: <paramref name="existing"/> with anything missing added, or a new one.
@@ -308,8 +329,8 @@ internal static class Scaffolding
     /// <param name="toolVersion">The version of <c>@kevsoft/migrate-mongo</c> to depend on.</param>
     /// <param name="typeCheckConfig">jsconfig.json or tsconfig.json.</param>
     /// <param name="configArgument">
-    /// How the npm scripts find the config file (empty for the default file, or e.g. <c> --file db.yaml</c>), or null
-    /// to leave out the <c>migrate:*</c> scripts because the config isn't next to package.json.
+    /// How the npm scripts find the config file (<see cref="ConfigArgument"/>), or null to leave out the <c>migrate:*</c>
+    /// scripts because the config isn't next to package.json or its name can't be passed safely.
     /// </param>
     public static string? PackageJson(string? existing, string name, string toolVersion, string typeCheckConfig, string? configArgument)
     {

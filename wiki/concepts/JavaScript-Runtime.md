@@ -94,7 +94,7 @@ like a C# migration's `CancellationToken`. There's nothing to pass around.
 A migration's checksum is taken from its tokens, so reformatting an applied migration or changing its comments doesn't
 trip [`onChecksumMismatch`](../reference/Configuration.md#migrations). Line breaks count only where JavaScript treats
 them as the end of a statement: `return` and its value on separate lines returns nothing, so that's a change, but
-adding or removing semicolons isn't.
+adding or removing semicolons or trailing commas isn't.
 
 Only the migration's own file is in the checksum. Changing a helper it imports doesn't change it, so keep helpers
 stable or copy what an applied migration needs into the migration itself. See [Safety](./Safety.md#checksums).

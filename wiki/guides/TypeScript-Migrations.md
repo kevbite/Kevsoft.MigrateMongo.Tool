@@ -104,7 +104,7 @@ The tool doesn't type check: it removes the types and runs the code. Check them 
     "lib": ["es2022"],
     "types": ["@kevsoft/migrate-mongo"]
   },
-  "include": ["migrations/**/*.ts", "collections/**/*.ts"]
+  "include": ["migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.ts", "collections/**/*.mts"]
 }
 ```
 

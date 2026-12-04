@@ -73,12 +73,21 @@ internal static class TypeScriptEraser
 
         private static readonly HashSet<string> ParameterModifiers = ["public", "private", "protected", "readonly", "override"];
 
+        private static readonly HashSet<string> KeywordTypes =
+        [
+            "any", "unknown", "number", "bigint", "boolean", "string", "symbol", "object", "never", "undefined", "void", "null",
+        ];
+
         private readonly string _src = source;
         private readonly string _file = file;
         private readonly List<Edit> _edits = [];
         private Token _tok;
         private Token _prev;
         private int _ambient;
+
+        // Where the last statement that ends with its own } (a block, function or class declaration, try, switch) ended:
+        // nothing after it can continue it, so erasing what follows needs no ;.
+        private int _closedAt = -1;
 
         public string Run()
         {
@@ -142,7 +151,7 @@ internal static class TypeScriptEraser
                 else
                 {
                     allErased = false;
-                    unterminated = !(_prev.Kind == Kind.Punctuator && Is(_prev, ";"));
+                    unterminated = !(_prev.Kind == Kind.Punctuator && (Is(_prev, ";") || Is(_prev, "}") && _closedAt == _prev.End));
                 }
             }
 
@@ -179,6 +188,7 @@ internal static class TypeScriptEraser
                 if (At("{"))
                 {
                     Block();
+                    _closedAt = _prev.End;
                     return false;
                 }
 
@@ -216,15 +226,14 @@ internal static class TypeScriptEraser
                     VariableStatement();
                     return false;
                 case "function":
-                    return Function(declaration: true);
                 case "async" when IsId(peek, "function") && !peek.NewlineBefore:
-                    return Function(declaration: true);
+                    return FunctionDeclaration();
                 case "class":
-                    Class();
+                    ClassDeclaration();
                     return false;
                 case "abstract" when IsId(peek, "class") && !peek.NewlineBefore:
                     EraseToken();
-                    Class();
+                    ClassDeclaration();
                     return false;
                 case "interface" when IsTypeName(peek):
                     Interface();
@@ -311,9 +320,11 @@ internal static class TypeScriptEraser
                     return false;
                 case "try":
                     Try();
+                    _closedAt = _prev.End;
                     return false;
                 case "switch":
                     Switch();
+                    _closedAt = _prev.End;
                     return false;
             }
 
@@ -327,6 +338,23 @@ internal static class TypeScriptEraser
 
             ExpressionStatement();
             return false;
+        }
+
+        private bool FunctionDeclaration()
+        {
+            var erased = Function(declaration: true);
+            if (!erased)
+            {
+                _closedAt = _prev.End;
+            }
+
+            return erased;
+        }
+
+        private void ClassDeclaration()
+        {
+            Class();
+            _closedAt = _prev.End;
         }
 
         private void ExpressionStatement()
@@ -800,18 +828,18 @@ internal static class TypeScriptEraser
                 if (AtId("abstract") && IsId(peek, "class") && !peek.NewlineBefore)
                 {
                     EraseToken();
-                    Class();
+                    ClassDeclaration();
                     return false;
                 }
 
                 if (AtId("function") || AtId("async") && IsId(peek, "function") && !peek.NewlineBefore)
                 {
-                    return Function(declaration: true);
+                    return FunctionDeclaration();
                 }
 
                 if (AtId("class"))
                 {
-                    Class();
+                    ClassDeclaration();
                     return false;
                 }
 
@@ -1343,8 +1371,8 @@ internal static class TypeScriptEraser
                 }
 
                 Erase(start, end);
-                // A line break in the return type would separate `)` from `=>`, which JavaScript doesn't allow.
-                if (ContainsLineTerminator(start, end))
+                // A line break after `)` or in the return type would separate `)` from `=>`, which JavaScript doesn't allow.
+                if (ContainsLineTerminator(closeParen, end))
                 {
                     Put(closeParen, ' ');
                     Put(end - 1, ')');
@@ -2071,6 +2099,13 @@ internal static class TypeScriptEraser
                     if (AtId("import"))
                     {
                         ImportType();
+                        return;
+                    }
+
+                    // Keyword types take no type arguments, so `x as number < 10` is a comparison.
+                    if (KeywordTypes.Contains(Text(_tok)) && !Is(Peek(), "."))
+                    {
+                        Next();
                         return;
                     }
 

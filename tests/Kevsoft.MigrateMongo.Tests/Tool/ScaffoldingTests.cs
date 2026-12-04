@@ -100,6 +100,19 @@ public sealed class ScaffoldingTests
 
                 """.ReplaceLineEndings("\n"));
 
+    [Theory]
+    [InlineData("migrate-mongo.yaml", "")]
+    [InlineData("db.prod_1.yaml", " --file db.prod_1.yaml")]
+    [InlineData("db config.yaml", " --file \"db config.yaml\"")]
+    [InlineData("db&(1);'x'.yaml", " --file \"db&(1);'x'.yaml\"")]
+    [InlineData("db$HOME.yaml", null)]
+    [InlineData("db%PATH%.yaml", null)]
+    [InlineData("db\"x\".yaml", null)]
+    [InlineData("db!.yaml", null)]
+    [InlineData("db`x`.yaml", null)]
+    public void ConfigArgument_quotes_names_the_npm_script_shells_would_split(string fileName, string? expected) =>
+        Scaffolding.ConfigArgument(fileName).ShouldBe(expected);
+
     [Fact]
     public void PackageJson_adds_what_is_missing_to_an_existing_package_and_leaves_the_rest()
     {

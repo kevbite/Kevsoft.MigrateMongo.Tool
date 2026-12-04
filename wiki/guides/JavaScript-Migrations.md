@@ -169,7 +169,7 @@ JavaScript examples for each part.
 
 ## Don't edit applied migrations
 
-A migration's checksum is taken from its code, ignoring whitespace, comments and semicolon style. If an applied
+A migration's checksum is taken from its code, ignoring whitespace, comments, semicolon style and trailing commas. If an applied
 migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and
 stop, depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead.
 See [Safety](../concepts/Safety.md#checksums).
