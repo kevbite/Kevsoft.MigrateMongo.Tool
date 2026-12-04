@@ -1,5 +1,10 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Kevsoft.MigrateMongo.Protocol;
+using Kevsoft.MigrateMongo.Scripting;
 
 namespace Kevsoft.MigrateMongo.Tool;
 
@@ -211,7 +216,7 @@ internal static class Scaffolding
 
         """;
 
-    public static string ScriptMigrationFile => """
+    public static string ScriptMigrationFile(bool typeScript) => WithoutTsCheck(typeScript, """
         // @ts-check
         import { defineMigration } from '@kevsoft/migrate-mongo';
 
@@ -228,9 +233,9 @@ internal static class Scaffolding
           },
         });
 
-        """;
+        """);
 
-    public static string MinimalScriptMigrationFile => """
+    public static string MinimalScriptMigrationFile(bool typeScript) => WithoutTsCheck(typeScript, """
         // @ts-check
         import { defineMigration } from '@kevsoft/migrate-mongo';
 
@@ -244,9 +249,13 @@ internal static class Scaffolding
           },
         });
 
-        """;
+        """);
 
-    /// <summary>Type checks the scripts against the bundled declarations, with no npm packages needed for editors.</summary>
+    /// <summary>TypeScript files are always type checked, so they don't need the <c>// @ts-check</c> line.</summary>
+    private static string WithoutTsCheck(bool typeScript, string template) =>
+        typeScript ? template[(template.IndexOf('\n') + 1)..] : template;
+
+    /// <summary>Type checks JavaScript migrations against the types in the <c>@kevsoft/migrate-mongo</c> package.</summary>
     public static string JsConfigFile => """
         {
           "compilerOptions": {
@@ -254,31 +263,141 @@ internal static class Scaffolding
             "noEmit": true,
             "strict": true,
             "noImplicitAny": false,
-            "module": "esnext",
+            "module": "preserve",
             "moduleResolution": "bundler",
             "target": "es2022",
             "lib": ["es2022"],
-            "types": []
+            "types": ["@kevsoft/migrate-mongo"]
           },
-          "include": ["migrations/**/*.js", "collections/**/*.js", "types/**/*.d.ts"]
+          "include": ["migrations/**/*.js", "collections/**/*.js"]
         }
 
         """;
 
-    public static string PackageJsonFile(string name) => $$"""
+    /// <summary>
+    /// Type checks TypeScript migrations, allowing only the TypeScript that the tool runs: types that can be erased
+    /// (<c>erasableSyntaxOnly</c>) and imports with their <c>.ts</c> extension.
+    /// </summary>
+    public static string TsConfigFile => """
         {
-          "name": "{{name}}",
-          "private": true,
-          "type": "module",
-          "scripts": {
-            "typecheck": "tsc -p jsconfig.json"
+          "compilerOptions": {
+            "noEmit": true,
+            "strict": true,
+            "erasableSyntaxOnly": true,
+            "verbatimModuleSyntax": true,
+            "allowImportingTsExtensions": true,
+            "module": "preserve",
+            "moduleResolution": "bundler",
+            "target": "es2022",
+            "lib": ["es2022"],
+            "types": ["@kevsoft/migrate-mongo"]
           },
-          "devDependencies": {
-            "typescript": "^5.9.0"
-          }
+          "include": ["migrations/**/*.ts", "collections/**/*.ts"]
         }
 
         """;
+
+    public const string TypeScriptVersion = "^5.9.0";
+
+    /// <summary>
+    /// The package.json for a scripts folder: <paramref name="existing"/> with anything missing added, or a new one.
+    /// Keys that are already there are left as they are. Returns null when there's nothing to add.
+    /// </summary>
+    /// <param name="existing">The current package.json, or null if there isn't one.</param>
+    /// <param name="name">The package name for a new package.json.</param>
+    /// <param name="toolVersion">The version of <c>@kevsoft/migrate-mongo</c> to depend on.</param>
+    /// <param name="typeCheckConfig">jsconfig.json or tsconfig.json.</param>
+    /// <param name="configArgument">
+    /// How the npm scripts find the config file (empty for the default file, or e.g. <c> --file db.yaml</c>), or null
+    /// to leave out the <c>migrate:*</c> scripts because the config isn't next to package.json.
+    /// </param>
+    public static string? PackageJson(string? existing, string name, string toolVersion, string typeCheckConfig, string? configArgument)
+    {
+        JsonObject package;
+        if (existing is null)
+        {
+            package = new JsonObject { ["name"] = name, ["private"] = true, ["type"] = "module" };
+        }
+        else
+        {
+            try
+            {
+                package = JsonNode.Parse(existing) as JsonObject ?? throw new JsonException("It isn't a JSON object.");
+            }
+            catch (JsonException e)
+            {
+                throw new ToolException(ExitCodes.Failure, $"Couldn't read package.json: {e.Message}");
+            }
+        }
+
+        var changed = existing is null;
+        var scripts = Section(package, "scripts");
+        if (configArgument is not null)
+        {
+            changed |= Add(scripts, "migrate:status", "migrate-mongo status" + configArgument);
+            changed |= Add(scripts, "migrate:up", "migrate-mongo up" + configArgument);
+            changed |= Add(scripts, "migrate:down", "migrate-mongo down" + configArgument);
+        }
+
+        changed |= Add(scripts, "typecheck", $"tsc -p {typeCheckConfig}");
+
+        var devDependencies = Section(package, "devDependencies");
+        foreach (var (dependency, version) in new[] { (ScriptModule.Name, "^" + toolVersion), ("typescript", TypeScriptVersion) })
+        {
+            if (package["dependencies"] is not JsonObject dependencies || !dependencies.ContainsKey(dependency))
+            {
+                changed |= Add(devDependencies, dependency, version);
+            }
+        }
+
+        if (!changed)
+        {
+            return null;
+        }
+
+        var newLine = existing?.Contains("\r\n", StringComparison.Ordinal) == true ? "\r\n" : "\n";
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions
+        {
+            Indented = true,
+            IndentSize = 2,
+            NewLine = newLine,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }))
+        {
+            package.WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray()) + newLine;
+
+        static JsonObject Section(JsonObject package, string key)
+        {
+            if (package[key] is JsonObject section)
+            {
+                return section;
+            }
+
+            if (package.ContainsKey(key))
+            {
+                throw new ToolException(ExitCodes.Failure, $"Couldn't update package.json: '{key}' isn't an object.");
+            }
+
+            section = new JsonObject();
+            package[key] = section;
+            return section;
+        }
+
+        static bool Add(JsonObject section, string key, string value)
+        {
+            if (section.ContainsKey(key))
+            {
+                return false;
+            }
+
+            section[key] = value;
+            return true;
+        }
+    }
 
     /// <summary>A lower-case npm package name made from a directory name.</summary>
     public static string ToPackageName(string directoryName)

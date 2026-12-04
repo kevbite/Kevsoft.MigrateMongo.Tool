@@ -76,7 +76,12 @@ internal sealed class ToolCommands(string workingDirectory)
             throw new ToolException(ExitCodes.Failure, $"{Relative(configPath)} already exists.");
         }
 
-        if (invocation.Js)
+        if (invocation.Js && invocation.Ts)
+        {
+            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
+        }
+
+        if (invocation.Js || invocation.Ts)
         {
             return await InitScriptsAsync(invocation, configPath, cancellationToken);
         }
@@ -140,19 +145,22 @@ internal sealed class ToolCommands(string workingDirectory)
     }
 
     /// <summary>
-    /// <c>init --js</c>: a config with <c>scripts</c> and no project, the scripts folders, and the typings with a jsconfig
-    /// and package.json so editors show types and <c>npm run typecheck</c> checks the scripts.
+    /// <c>init --js</c> / <c>init --ts</c>: a config with <c>scripts</c> and no project, the scripts folders, and a
+    /// jsconfig or tsconfig with a package.json that brings in the <c>@kevsoft/migrate-mongo</c> package (the command
+    /// and the types) and TypeScript, so editors show types and <c>npm run typecheck</c> checks the scripts.
     /// </summary>
     private async Task<int> InitScriptsAsync(CliInvocation invocation, string configPath, CancellationToken cancellationToken)
     {
+        var language = invocation.Ts ? "--ts" : "--js";
         if (invocation.Auth == "aws")
         {
-            throw new ToolException(ExitCodes.Failure, "--auth aws needs a C# migrations project (it adds the AWS authentication package); leave out --js.");
+            throw new ToolException(ExitCodes.Failure, $"--auth aws needs a C# migrations project (it adds the AWS authentication package); leave out {language}.");
         }
 
         var configDirectory = Path.GetDirectoryName(configPath)!;
         var scriptsDirectory = Path.GetFullPath(invocation.Project ?? configDirectory, workingDirectory);
         var created = new List<string> { configPath };
+        var updated = new List<string>();
 
         Directory.CreateDirectory(configDirectory);
         foreach (var folder in new[] { ScriptMigrationSource.MigrationsFolder, ScriptMigrationSource.CollectionsFolder })
@@ -160,23 +168,30 @@ internal sealed class ToolCommands(string workingDirectory)
             Directory.CreateDirectory(Path.Combine(scriptsDirectory, folder));
         }
 
-        created.Add(await WriteTypesAsync(scriptsDirectory, cancellationToken) ?? Path.Combine(scriptsDirectory, TypesFile));
-        var directoryName = Path.GetFileName(scriptsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        foreach (var (file, content) in new[]
-                 {
-                     ("jsconfig.json", Scaffolding.JsConfigFile),
-                     ("package.json", Scaffolding.PackageJsonFile(Scaffolding.ToPackageName(directoryName))),
-                 })
+        var typeCheckConfig = invocation.Ts ? "tsconfig.json" : "jsconfig.json";
+        var typeCheckConfigPath = Path.Combine(scriptsDirectory, typeCheckConfig);
+        if (File.Exists(typeCheckConfigPath))
         {
-            var path = Path.Combine(scriptsDirectory, file);
-            if (File.Exists(path))
-            {
-                _progress.Muted($"Left the existing {Relative(path)} alone; see the JavaScript migrations guide for the settings that give you types.");
-                continue;
-            }
+            _progress.Muted($"Left the existing {Relative(typeCheckConfigPath)} alone; see the type checking settings in the JavaScript API docs.");
+        }
+        else
+        {
+            await File.WriteAllTextAsync(typeCheckConfigPath, invocation.Ts ? Scaffolding.TsConfigFile : Scaffolding.JsConfigFile, cancellationToken);
+            created.Add(typeCheckConfigPath);
+        }
 
-            await File.WriteAllTextAsync(path, content, cancellationToken);
-            created.Add(path);
+        // npm runs scripts in package.json's folder, which is only where the tool looks for the config if they're together.
+        var configArgument = Path.GetFullPath(scriptsDirectory) == Path.GetFullPath(configDirectory)
+            ? Path.GetFileName(configPath) == ConfigLoader.DefaultFileName ? "" : $" --file {Path.GetFileName(configPath)}"
+            : null;
+        var directoryName = Path.GetFileName(scriptsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var packageJsonPath = Path.Combine(scriptsDirectory, "package.json");
+        var existingPackageJson = File.Exists(packageJsonPath) ? await File.ReadAllTextAsync(packageJsonPath, cancellationToken) : null;
+        var packageJson = Scaffolding.PackageJson(existingPackageJson, Scaffolding.ToPackageName(directoryName), ToolInfo.Version, typeCheckConfig, configArgument);
+        if (packageJson is not null)
+        {
+            await File.WriteAllTextAsync(packageJsonPath, packageJson, cancellationToken);
+            (existingPackageJson is null ? created : updated).Add(packageJsonPath);
         }
 
         var databaseName = Scaffolding.ToPackageName(directoryName).Split('.', '-')[0];
@@ -188,8 +203,13 @@ internal sealed class ToolCommands(string workingDirectory)
             _out.Info($"Created {Relative(file)}");
         }
 
-        var next = "Next: set MONGODB_URL, then run `migrate-mongo create <name>` and `migrate-mongo status`. " +
-                   "For type checking, run `npm install` then `npm run typecheck`.";
+        foreach (var file in updated)
+        {
+            _out.Info($"Updated {Relative(file)}");
+        }
+
+        var next = "Next: run `npm install`, set MONGODB_URL, then run `npx migrate-mongo create <name>` and `npx migrate-mongo status`. " +
+                   "`npm run typecheck` checks the migrations' types.";
         if (invocation.Json)
         {
             WriteJsonResult(new CommandResult { ExitCode = 0, Message = next });
@@ -202,28 +222,17 @@ internal sealed class ToolCommands(string workingDirectory)
         return ExitCodes.Success;
     }
 
-    private const string TypesFile = "types/migrate-mongo.d.ts";
-
-    /// <summary>Writes the typings for this version of the tool, returning the path if they were missing or out of date.</summary>
-    private static async Task<string?> WriteTypesAsync(string scriptsDirectory, CancellationToken cancellationToken)
-    {
-        var path = Path.Combine(scriptsDirectory, TypesFile);
-        if (File.Exists(path) && await File.ReadAllTextAsync(path, cancellationToken) == ScriptModule.Declarations)
-        {
-            return null;
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, ScriptModule.Declarations, cancellationToken);
-        return path;
-    }
-
     private async Task<int> CreateAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
         var className = Scaffolding.ToClassName(invocation.Name ?? "")
                         ?? throw new ToolException(ExitCodes.Failure, $"'{invocation.Name}' isn't a valid migration name; use something like AddEmailIndexToUsers.");
         var (configPath, config) = LoadConfig(invocation, projectOnly: true);
-        if (invocation.Js || (config.Project is null && config.Scripts is not null))
+        if (invocation.Js && invocation.Ts)
+        {
+            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
+        }
+
+        if (invocation.Js || invocation.Ts || (config.Project is null && config.Scripts is not null))
         {
             return await CreateScriptAsync(invocation, configPath, config, className, cancellationToken);
         }
@@ -272,12 +281,9 @@ internal sealed class ToolCommands(string workingDirectory)
 
         var id = NewMigrationId(configPath, config);
 
-        var path = Path.Combine(migrationsDirectory, $"{id}-{Scaffolding.ToKebabCase(className)}.js");
-        await File.WriteAllTextAsync(path, invocation.Minimal ? Scaffolding.MinimalScriptMigrationFile : Scaffolding.ScriptMigrationFile, cancellationToken);
-
-        // Typings written by an older tool are refreshed, but they're never added to a project that didn't ask for them.
-        var types = Path.Combine(scripts, TypesFile);
-        var refreshed = File.Exists(types) ? await WriteTypesAsync(scripts, cancellationToken) : null;
+        var typeScript = invocation.Ts || (!invocation.Js && IsTypeScriptProject(scripts, migrationsDirectory));
+        var path = Path.Combine(migrationsDirectory, $"{id}-{Scaffolding.ToKebabCase(className)}{(typeScript ? ".ts" : ".js")}");
+        await File.WriteAllTextAsync(path, invocation.Minimal ? Scaffolding.MinimalScriptMigrationFile(typeScript) : Scaffolding.ScriptMigrationFile(typeScript), cancellationToken);
 
         if (invocation.Json)
         {
@@ -286,13 +292,21 @@ internal sealed class ToolCommands(string workingDirectory)
         else
         {
             _out.Info($"Created {Relative(path)}");
-            if (refreshed is not null)
-            {
-                _out.Info($"Updated {Relative(refreshed)} for this version of the tool");
-            }
         }
 
         return ExitCodes.Success;
+    }
+
+    /// <summary>New migrations are in the language of the newest one, or TypeScript in a new project with a tsconfig.json.</summary>
+    private static bool IsTypeScriptProject(string scripts, string migrationsDirectory)
+    {
+        var newest = Directory.EnumerateFiles(migrationsDirectory)
+            .Select(Path.GetFileName)
+            .Where(name => name is not null && ScriptMigrationSource.IsScriptFile(name))
+            .Max(StringComparer.Ordinal);
+        return newest is not null
+            ? ScriptMigrationSource.IsTypeScriptFile(newest)
+            : File.Exists(Path.Combine(scripts, "tsconfig.json"));
     }
 
     private async Task<int> BundleAsync(CliInvocation invocation, CancellationToken cancellationToken)
@@ -794,7 +808,7 @@ internal sealed class ToolCommands(string workingDirectory)
         while (true)
         {
             var id = Scaffolding.NewId(time);
-            if (!Exists(csharpDirectory, $"M{id}_*.cs") && !Exists(scriptsDirectory, $"{id}-*.js") && !Exists(scriptsDirectory, $"{id}_*.js"))
+            if (!Exists(csharpDirectory, $"M{id}_*.cs") && !ScriptExists(scriptsDirectory, id))
             {
                 return id;
             }
@@ -803,6 +817,12 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         static bool Exists(string? directory, string pattern) => directory is not null && Directory.Exists(directory) && Directory.GetFiles(directory, pattern).Length > 0;
+
+        static bool ScriptExists(string? directory, string id) =>
+            directory is not null && Directory.Exists(directory) &&
+            Directory.EnumerateFiles(directory, $"{id}*")
+                .Select(Path.GetFileName)
+                .Any(name => name is not null && ScriptMigrationSource.IsScriptFile(name) && name.Length > id.Length && name[id.Length] is '-' or '_');
     }
 
     private static string ResolveProjectFile(string configPath, ResolvedConfig config)

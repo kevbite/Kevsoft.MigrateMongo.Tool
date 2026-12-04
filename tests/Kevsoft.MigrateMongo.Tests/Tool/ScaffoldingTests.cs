@@ -55,4 +55,86 @@ public sealed class ScaffoldingTests
         Scaffolding.ConfigFile(".", "shop").ShouldNotContain("MONGODB-AWS");
         Scaffolding.ConfigFile(".", "shop", aws: true).ShouldContain("authSource=%24external&authMechanism=MONGODB-AWS");
     }
+
+    [Fact]
+    public void PackageJson_makes_a_new_package_with_the_tool_typescript_and_the_migrate_scripts() =>
+        Scaffolding.PackageJson(null, "shop", "1.2.3", "tsconfig.json", "")
+            .ShouldBe("""
+                {
+                  "name": "shop",
+                  "private": true,
+                  "type": "module",
+                  "scripts": {
+                    "migrate:status": "migrate-mongo status",
+                    "migrate:up": "migrate-mongo up",
+                    "migrate:down": "migrate-mongo down",
+                    "typecheck": "tsc -p tsconfig.json"
+                  },
+                  "devDependencies": {
+                    "@kevsoft/migrate-mongo": "^1.2.3",
+                    "typescript": "^5.9.0"
+                  }
+                }
+
+                """.ReplaceLineEndings("\n"));
+
+    [Fact]
+    public void PackageJson_passes_a_config_file_with_another_name_to_the_migrate_scripts() =>
+        Scaffolding.PackageJson(null, "shop", "1.2.3-beta.1", "jsconfig.json", " --file db.yaml")
+            .ShouldBe("""
+                {
+                  "name": "shop",
+                  "private": true,
+                  "type": "module",
+                  "scripts": {
+                    "migrate:status": "migrate-mongo status --file db.yaml",
+                    "migrate:up": "migrate-mongo up --file db.yaml",
+                    "migrate:down": "migrate-mongo down --file db.yaml",
+                    "typecheck": "tsc -p jsconfig.json"
+                  },
+                  "devDependencies": {
+                    "@kevsoft/migrate-mongo": "^1.2.3-beta.1",
+                    "typescript": "^5.9.0"
+                  }
+                }
+
+                """.ReplaceLineEndings("\n"));
+
+    [Fact]
+    public void PackageJson_adds_what_is_missing_to_an_existing_package_and_leaves_the_rest()
+    {
+        const string existing = "{\r\n  \"name\": \"api\",\r\n  \"version\": \"2.0.0\",\r\n  \"scripts\": {\r\n    \"build\": \"tsc && node dist/index.js\",\r\n    \"typecheck\": \"tsc --noEmit\"\r\n  },\r\n  \"dependencies\": {\r\n    \"typescript\": \"5.8.3\"\r\n  }\r\n}\r\n";
+
+        Scaffolding.PackageJson(existing, "unused", "1.2.3", "tsconfig.json", null)
+            .ShouldBe("{\r\n  \"name\": \"api\",\r\n  \"version\": \"2.0.0\",\r\n  \"scripts\": {\r\n    \"build\": \"tsc && node dist/index.js\",\r\n    \"typecheck\": \"tsc --noEmit\"\r\n  },\r\n  \"dependencies\": {\r\n    \"typescript\": \"5.8.3\"\r\n  },\r\n  \"devDependencies\": {\r\n    \"@kevsoft/migrate-mongo\": \"^1.2.3\"\r\n  }\r\n}\r\n");
+    }
+
+    [Fact]
+    public void PackageJson_leaves_a_package_that_has_everything_alone()
+    {
+        const string existing = """
+            {
+              "scripts": { "migrate:status": "x", "migrate:up": "x", "migrate:down": "x", "typecheck": "x" },
+              "devDependencies": { "@kevsoft/migrate-mongo": "file:../npm", "typescript": "^6.0.0" }
+            }
+            """;
+
+        Scaffolding.PackageJson(existing, "unused", "1.2.3", "jsconfig.json", "").ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("[]", "Couldn't read package.json: It isn't a JSON object.")]
+    [InlineData("""{ "scripts": [] }""", "Couldn't update package.json: 'scripts' isn't an object.")]
+    public void PackageJson_explains_a_package_it_cannot_update(string existing, string message) =>
+        Should.Throw<ToolException>(() => Scaffolding.PackageJson(existing, "unused", "1.2.3", "jsconfig.json", ""))
+            .Message.ShouldBe(message);
+
+    [Fact]
+    public void Script_migration_templates_check_javascript_and_leave_typescript_to_tsc()
+    {
+        Scaffolding.ScriptMigrationFile(typeScript: false).ShouldStartWith("// @ts-check");
+        Scaffolding.MinimalScriptMigrationFile(typeScript: false).ShouldStartWith("// @ts-check");
+        Scaffolding.ScriptMigrationFile(typeScript: true).ShouldStartWith("import { defineMigration } from '@kevsoft/migrate-mongo';");
+        Scaffolding.MinimalScriptMigrationFile(typeScript: true).ShouldStartWith("import { defineMigration } from '@kevsoft/migrate-mongo';");
+    }
 }
