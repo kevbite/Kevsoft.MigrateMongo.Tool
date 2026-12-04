@@ -34,6 +34,8 @@ export function build({ version, binaries, out, pack = true }) {
     throw new Error(`--version must be a semantic version such as 1.2.3 or 1.2.3-beta.1, not '${version}'.`);
   }
 
+  // npm pack runs in each package's directory, so relative paths must not reach it.
+  out = resolve(out);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const main = JSON.parse(readFileSync(join(root, 'migrate-mongo', 'package.json'), 'utf8'));
