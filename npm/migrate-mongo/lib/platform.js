@@ -3,6 +3,7 @@
 
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 
 const require = createRequire(import.meta.url);
 
@@ -29,8 +30,8 @@ export function platformKey(platform = process.platform, arch = process.arch, mu
 }
 
 /**
- * The path of the binary to run: MIGRATE_MONGO_BINARY_PATH if it's set, otherwise the one in this platform's package.
- * Throws an error with a message for the user when there isn't one.
+ * The absolute path of the binary to run: MIGRATE_MONGO_BINARY_PATH if it's set (relative to the current directory),
+ * otherwise the one in this platform's package. Throws an error with a message for the user when there isn't one.
  */
 export function binaryPath({
   env = process.env,
@@ -38,13 +39,16 @@ export function binaryPath({
   arch = process.arch,
   key = platformKey(platform, arch),
   resolve = (id) => require.resolve(id),
+  cwd = process.cwd(),
 } = {}) {
   if (env.MIGRATE_MONGO_BINARY_PATH) {
-    if (!existsSync(env.MIGRATE_MONGO_BINARY_PATH)) {
+    // Absolute, so spawn runs this file rather than searching PATH for a bare name.
+    const file = resolvePath(cwd, env.MIGRATE_MONGO_BINARY_PATH);
+    if (!existsSync(file)) {
       throw new Error(`MIGRATE_MONGO_BINARY_PATH is set to ${env.MIGRATE_MONGO_BINARY_PATH}, which doesn't exist.`);
     }
 
-    return env.MIGRATE_MONGO_BINARY_PATH;
+    return file;
   }
 
   if (!key) {

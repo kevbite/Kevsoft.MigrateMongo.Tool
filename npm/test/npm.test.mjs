@@ -77,6 +77,16 @@ test('MIGRATE_MONGO_BINARY_PATH overrides the platform package', (t) => {
     /MIGRATE_MONGO_BINARY_PATH is set to .*migrate-mongo-missing, which doesn't exist\./);
 });
 
+test('a relative MIGRATE_MONGO_BINARY_PATH is the file in the current directory, not one on PATH', (t) => {
+  const directory = temporaryDirectory(t);
+  writeFileSync(join(directory, 'custom-binary'), '');
+
+  assert.equal(binaryPath({ env: { MIGRATE_MONGO_BINARY_PATH: 'custom-binary' }, key: undefined, cwd: directory }),
+    join(directory, 'custom-binary'));
+  assert.throws(() => binaryPath({ env: { MIGRATE_MONGO_BINARY_PATH: 'custom-binary' }, cwd: tmpdir() + '-elsewhere' }),
+    /MIGRATE_MONGO_BINARY_PATH is set to custom-binary, which doesn't exist\./);
+});
+
 // Node stands in for the binary: the launcher runs `node <args>`, so `-e` scripts show what the binary received.
 function runLauncher(args) {
   return spawnSync(process.execPath, [launcher, ...args], {

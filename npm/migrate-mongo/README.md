@@ -36,7 +36,7 @@ The command is also installed as `kevsoft-migrate-mongo`, for projects that have
 
 Linux (x64 and arm64, glibc and musl), macOS (x64 and arm64) and Windows (x64 and arm64). npm installs the binary for
 your machine from one of the `@kevsoft/migrate-mongo-<platform>` packages, so don't install with `--omit=optional`.
-To run a binary from somewhere else, set `MIGRATE_MONGO_BINARY_PATH`.
+To run a binary from somewhere else, set `MIGRATE_MONGO_BINARY_PATH` to its path (a relative path is from the current directory).
 
 ## Documentation
 
