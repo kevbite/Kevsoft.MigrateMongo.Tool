@@ -491,3 +491,6 @@ artifacts/
 
 # Prebuilt binaries copied in to build the Docker images
 docker/bin/
+
+# The npm launcher's command, not build output
+!npm/migrate-mongo/bin/
