@@ -118,6 +118,114 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         new ScriptMigrationSource(_folder.Root).GetMigrations().Single().Transaction.ShouldBe(TransactionMode.Never);
     }
 
+    [Fact]
+    public void TypeScript_migrations_and_helpers_run_with_their_types_erased()
+    {
+        _folder
+            .Write("lib/modes.ts", """
+                export type Mode = 'auto' | 'always' | 'never';
+                export const never: Mode = 'never';
+                """)
+            .Write("lib/types.d.ts", "this isn't code")
+            .Write("migrations/20260101000000-typed.ts", """
+                import type { Db } from 'mongodb';
+                import { never, type Mode } from '../lib/modes.ts';
+                interface Options { mode: Mode }
+                const options: Options = { mode: never };
+                export const transaction = options.mode as Mode;
+                export async function up(db: Db): Promise<void> {}
+                """)
+            .Write("migrations/20260102000000-module.mts", "export async function up(db: unknown) {}")
+            .Write("migrations/20260103000000-skipped.d.ts", "export declare function up(): void;");
+
+        var migrations = new ScriptMigrationSource(_folder.Root).GetMigrations();
+
+        migrations.Select(m => (m.Id, m.Name, m.Origin, m.Transaction)).ShouldBe([
+            ("20260101000000", "typed", "migrations/20260101000000-typed.ts", TransactionMode.Never),
+            ("20260102000000", "module", "migrations/20260102000000-module.mts", TransactionMode.Auto),
+        ]);
+    }
+
+    [Fact]
+    public void TypeScript_collection_definitions_are_loaded()
+    {
+        _folder.Write("collections/users.ts", """
+            import { collection } from '@kevsoft/migrate-mongo';
+            const unique: { unique: boolean } = { unique: true };
+            export default collection('users', c => c.indexes.add({ email: 1 }, unique));
+            """);
+
+        var descriptor = new ScriptMigrationSource(_folder.Root).GetCollections().ShouldHaveSingleItem();
+
+        (descriptor.Name, descriptor.Origin).ShouldBe(("users", "collections/users.ts"));
+    }
+
+    [Fact]
+    public void Adding_types_to_a_migration_keeps_its_checksum()
+    {
+        static string Checksum(string file, string code)
+        {
+            using var folder = new ScriptFolder().Write(file, code);
+            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+        }
+
+        var js = Checksum("migrations/1-a.js", """
+            const name = 'a';
+            export async function up(db) { await db.collection(name).deleteMany({}); }
+            """);
+
+        Checksum("migrations/1-a.ts", """
+            import type { Db } from 'mongodb';
+            type Name = string;
+            const name: Name = 'a' as const;
+            export async function up(db: Db): Promise<void> { await db.collection(name)!.deleteMany({}); }
+            """).ShouldBe(js);
+        Checksum("migrations/1-a.ts", """
+            const name: string = 'b';
+            export async function up(db: Db): Promise<void> { await db.collection(name).deleteMany({}); }
+            """).ShouldNotBe(js);
+    }
+
+    [Fact]
+    public void A_migration_id_used_by_a_js_and_a_ts_file_is_an_error()
+    {
+        _folder
+            .Write("migrations/20260101000000-a.js", "export async function up() {}")
+            .Write("migrations/20260101000000-a.ts", "export async function up() {}");
+
+        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+
+        error.Message.ShouldStartWith(
+            "Migration id '20260101000000' is used by more than one file (migrations/20260101000000-a.js, migrations/20260101000000-a.ts).");
+    }
+
+    [Theory]
+    [InlineData("migrations/1-enum.ts", "export async function up() {}\n\nenum Color { Red }",
+        "migrations/1-enum.ts:3:1: TypeScript enums aren't supported")]
+    [InlineData("migrations/1-syntax.ts", "export async function up(db: Db) {\n  let x: number = ;\n}", "migrations/1-syntax.ts:2:19: ")]
+    [InlineData("migrations/1-imports-enum.ts", "import { x } from '../lib/bad.ts';\nexport async function up() {}",
+        "lib/bad.ts:2:3: TypeScript enums aren't supported")]
+    public void TypeScript_errors_point_at_the_ts_file(string file, string code, string message)
+    {
+        _folder
+            .Write("lib/bad.ts", "export const x = 1;\n  enum E { A }")
+            .Write(file, code);
+
+        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+
+        error.Message.ShouldContain(message);
+    }
+
+    [Fact]
+    public void Columns_in_syntax_errors_count_from_one()
+    {
+        _folder.Write("migrations/1-syntax.js", "export async function up() {\n  let = ;\n}");
+
+        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+
+        error.Message.ShouldStartWith("migrations/1-syntax.js:2:3: ");
+    }
+
     [Theory]
     [InlineData("migrations/add-users.js", "export async function up() {}", "migrations/add-users.js: a migration's file name must be its id")]
     [InlineData("migrations/1-no-up.js", "export async function down() {}", "migrations/1-no-up.js doesn't export an up function")]
