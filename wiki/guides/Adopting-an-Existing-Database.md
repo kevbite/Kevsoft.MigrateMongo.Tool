@@ -24,7 +24,8 @@ migrate-mongo create AddCustomerIndexes
 migrate-mongo create BackfillOrderTotals
 ```
 
-Then record them as applied on the existing database, **without running them**, with
+They can be C#, JavaScript or TypeScript migrations; `baseline` and `mark` work the same for each. Then record them
+as applied on the existing database, **without running them**, with
 [`baseline`](../reference/commands/Command-baseline.md):
 
 ```
@@ -42,7 +43,8 @@ To record a single migration as applied, use [`mark <id> --applied`](../referenc
 [Collection definitions](./Managing-Collections.md) adopt existing collections and indexes as they are: a declared index
 matches an existing one with the same keys, collation and partial filter, whatever either is called.
 
-1. Declare the indexes that exist today. `migrate-mongo show <collection>` lists what's on the server.
+1. Declare the indexes that exist today, in C# or in a [JavaScript or TypeScript](../reference/JavaScript-API.md#collection-and-view-definitions)
+   `collections/` file. `migrate-mongo show <collection>` lists what's on the server.
 2. Run [`plan`](../reference/commands/Command-plan.md). Each declared index that matches shows no change; anything
    listed as `create` or `modify` differs from the server.
 3. Fix the definition until the plan shows only the changes you intend.

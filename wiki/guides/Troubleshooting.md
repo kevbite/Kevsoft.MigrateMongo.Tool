@@ -12,6 +12,20 @@ Exit code `1`. The output shows the exception with its stack trace. With `--json
   stop until you resolve it, as for a [crash](#a-migration-crashed-part-way-without-a-transaction): undo what it did (or
   make sure it's safe to repeat), fix it, run `mark <id> --unapplied`, then `up` again.
 
+## A JavaScript or TypeScript migration fails
+
+A script's error shows its file, line and column. Some errors are particular to scripts:
+
+- **`TypeScript enums aren't supported`** (or namespaces, parameter properties, `import x =`, decorators): the tool
+  only removes types, so syntax that generates code can't run. See
+  [what isn't supported](./TypeScript-Migrations.md#what-isnt-supported) for what to write instead.
+- **`The script is waiting for something that will never finish`**: it awaited something other than a database call,
+  e.g. a timer or a promise nothing resolves. Only `db` calls can be awaited.
+- **`a promise was rejected and nothing handled it (is a call missing an await?)`**: a `db` call failed without being
+  awaited. Add the `await`, so the error fails the migration where it happened.
+- **`Cannot run 'listCollections' in a multi-document transaction`** (or another command MongoDB refuses in a
+  transaction): add `export const transaction = 'never';`. See [Transactions](./Transactions.md).
+
 ## An applied migration was edited
 
 Exit code `4`:
@@ -93,11 +107,19 @@ Exit code `5`. Update the tool:
 dotnet tool update Kevsoft.MigrateMongo.Tool
 ```
 
+JavaScript and TypeScript projects run migrations in the tool itself, so this can't happen there. To update the npm
+package:
+
+```
+npm i -D @kevsoft/migrate-mongo@latest
+```
+
 See [How It Works](../concepts/How-It-Works.md).
 
 ## Stopping a run
 
 Ctrl+C and `SIGTERM` cancel the running migration through its `CancellationToken`, so pass it to every driver call.
+A JavaScript or TypeScript migration is stopped at its next statement or database call, with nothing to pass.
 The lock is kept until the migration's code returns, even if it ignores the token, and is then released. A transactional
 migration is rolled back. One outside a transaction that ran to the end is recorded as applied, so a cancel doesn't
 leave a finished migration marked `failed`.

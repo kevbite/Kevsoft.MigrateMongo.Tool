@@ -41,6 +41,30 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
+    public void A_migrations_globals_dont_change_what_a_later_migration_exports()
+    {
+        _folder
+            .Write("migrations/1-a.js", "globalThis.mode = 'never'; export async function up() {}")
+            .Write("migrations/2-b.js", "export async function up() {} export const transaction = globalThis.mode ?? 'always';");
+
+        var migrations = new ScriptMigrationSource(_folder.Root).GetMigrations();
+
+        migrations.Select(m => (m.Id, m.Transaction)).ShouldBe([("1", TransactionMode.Auto), ("2", TransactionMode.Always)]);
+    }
+
+    [Fact]
+    public void A_collection_files_globals_dont_change_what_a_later_file_exports()
+    {
+        _folder
+            .Write("collections/a.js", "import { collection } from '@kevsoft/migrate-mongo'; globalThis.name = 'leaked'; export default collection('customers', c => {});")
+            .Write("collections/b.js", "import { collection } from '@kevsoft/migrate-mongo'; export default collection(globalThis.name ?? 'orders', c => {});");
+
+        var collections = new ScriptMigrationSource(_folder.Root).GetCollections();
+
+        collections.Select(c => c.Name).ShouldBe(["customers", "orders"]);
+    }
+
+    [Fact]
     public void No_folders_means_no_migrations_or_collections()
     {
         var source = new ScriptMigrationSource(_folder.Root);

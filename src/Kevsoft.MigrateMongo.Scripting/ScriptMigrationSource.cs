@@ -92,7 +92,6 @@ public sealed class ScriptMigrationSource : IMigrationSource
                 "Each migration needs its own id; delete or rename one of them.");
         }
 
-        using var host = new ScriptHost(_root, null, _cancellation);
         var migrations = new List<MigrationDescriptor>();
         foreach (var file in files)
         {
@@ -101,6 +100,9 @@ public sealed class ScriptMigrationSource : IMigrationSource
             // made after discovery (e.g. while waiting for the lock) can't run under the old checksum. TypeScript is
             // snapshotted with its types erased, so the checksum only covers code that runs.
             var source = ScriptSource.Read(_root, file);
+
+            // Each file gets its own engine, as it does when it runs, so one file's globals can't change another's exports.
+            using var host = new ScriptHost(_root, null, _cancellation);
             var exports = ScriptMigration.Exports(host, file, source);
             var root = _root;
             migrations.Add(new MigrationDescriptor(
@@ -124,11 +126,12 @@ public sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
-        using var host = new ScriptHost(_root, null, _cancellation);
-        var isDefinition = host.Runtime.Get("isDefinition");
         var collections = new List<CollectionDescriptor>();
         foreach (var file in files)
         {
+            // Each file gets its own engine, so one file's globals can't change what another exports.
+            using var host = new ScriptHost(_root, null, _cancellation);
+            var isDefinition = host.Runtime.Get("isDefinition");
             var module = host.Import(file);
             var definitions = new List<JsValue>();
             foreach (var key in module.GetOwnPropertyKeys())

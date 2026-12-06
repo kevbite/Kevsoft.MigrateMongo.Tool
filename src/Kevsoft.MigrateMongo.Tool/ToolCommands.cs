@@ -181,7 +181,7 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         // npm runs scripts in package.json's folder, which is only where the tool looks for the config if they're together.
-        var configArgument = Path.GetFullPath(scriptsDirectory) == Path.GetFullPath(configDirectory)
+        var configArgument = SamePath(scriptsDirectory, configDirectory)
             ? Scaffolding.ConfigArgument(Path.GetFileName(configPath))
             : null;
         var directoryName = Path.GetFileName(scriptsDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -281,11 +281,33 @@ internal sealed class ToolCommands(string workingDirectory)
         var migrationsDirectory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
         Directory.CreateDirectory(migrationsDirectory);
 
+        string? template = null;
+        bool? templateIsTypeScript = null;
+        if (!invocation.Minimal && config.MigrationTemplate is { } templatePath)
+        {
+            templateIsTypeScript = ScriptTemplateLanguage(templatePath) ?? throw new ConfigException(
+                $"Migration template '{templatePath}' (migrationTemplate in {configPath}) isn't a JavaScript or TypeScript template; " +
+                "name it like migration.js.template or migration.ts.template.");
+            template = File.Exists(templatePath)
+                ? await File.ReadAllTextAsync(templatePath, cancellationToken)
+                : throw new ConfigException($"Migration template '{templatePath}' (migrationTemplate in {configPath}) was not found.");
+            if ((invocation.Js && templateIsTypeScript.Value) || (invocation.Ts && !templateIsTypeScript.Value))
+            {
+                throw new ToolException(ExitCodes.Failure,
+                    $"{flag} doesn't match the {(templateIsTypeScript.Value ? "TypeScript" : "JavaScript")} migrationTemplate; leave out {flag}, or add --minimal to skip the template.");
+            }
+        }
+
         var id = NewMigrationId(configPath, config);
 
-        var typeScript = invocation.Ts || (!invocation.Js && IsTypeScriptProject(scripts, migrationsDirectory));
-        var path = Path.Combine(migrationsDirectory, $"{id}-{Scaffolding.ToKebabCase(className)}{(typeScript ? ".ts" : ".js")}");
-        await File.WriteAllTextAsync(path, invocation.Minimal ? Scaffolding.MinimalScriptMigrationFile(typeScript) : Scaffolding.ScriptMigrationFile(typeScript), cancellationToken);
+        var typeScript = templateIsTypeScript ?? (invocation.Ts || (!invocation.Js && IsTypeScriptProject(scripts, migrationsDirectory)));
+        var name = Scaffolding.ToKebabCase(className);
+        var path = Path.Combine(migrationsDirectory, $"{id}-{name}{(typeScript ? ".ts" : ".js")}");
+        await File.WriteAllTextAsync(path, template is not null
+            ? Scaffolding.RenderScriptMigrationTemplate(template, id, className, name)
+            : invocation.Minimal
+                ? Scaffolding.MinimalScriptMigrationFile(typeScript)
+                : Scaffolding.ScriptMigrationFile(typeScript), cancellationToken);
 
         if (invocation.Json)
         {
@@ -297,6 +319,21 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Whether a script template is TypeScript, from its extension with any trailing <c>.template</c> dropped
+    /// (<c>migration.ts.template</c>); null when it's neither JavaScript nor TypeScript.
+    /// </summary>
+    private static bool? ScriptTemplateLanguage(string templatePath)
+    {
+        var name = Path.GetFileName(templatePath);
+        if (name.EndsWith(".template", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^".template".Length];
+        }
+
+        return ScriptMigrationSource.IsScriptFile(name) ? ScriptMigrationSource.IsTypeScriptFile(name) : null;
     }
 
     /// <summary>New migrations are in the language of the newest one, or TypeScript in a new project with a tsconfig.json.</summary>

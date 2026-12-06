@@ -1,5 +1,6 @@
-Migrations and collection definitions can take constructor dependencies, e.g. a clock, your own repository classes, or
-configuration. The source generator writes the factory, so no reflection is used.
+C# migrations and collection definitions can take constructor dependencies, e.g. a clock, your own repository classes, or
+configuration. The source generator writes the factory, so no reflection is used. JavaScript and TypeScript migrations
+import what they need instead.
 
 ## Registering services
 

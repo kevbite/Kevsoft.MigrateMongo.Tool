@@ -227,6 +227,12 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         mistakes.ExitCode.ShouldNotBe(0);
         mistakes.Output.ShouldContain("Property 'sett' does not exist on type 'MigrationResults'");
         mistakes.Output.ShouldContain("Property 'toUpperCase' does not exist on type 'number'");
+
+        // A TypeScript migration added to a JavaScript project is checked too.
+        WriteScripts(workspace, ".", ("migrations/20990101000001-typed.ts", "export const count: number = 'one';"));
+        var mixed = await ProcessHelper.RunAsync(npm, ["run", "typecheck"], workspace.Directory, null, TimeSpan.FromMinutes(2));
+        mixed.Output.ShouldContain("migrations/20990101000001-typed.ts");
+        mixed.Output.ShouldContain("Type 'string' is not assignable to type 'number'");
     }
 
     [Fact]
@@ -284,6 +290,15 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         var enumUp = await workspace.RunAsync(["up"], new Dictionary<string, string?> { ["MONGODB_URL"] = environment.MongoUrl });
         enumUp.ExitCode.ShouldNotBe(0);
         enumUp.Output.ShouldContain("migrations/20990101000000-status.mts:1:1:");
+
+        // A JavaScript migration added to a TypeScript project is checked too.
+        WriteScripts(workspace, ".", ("migrations/20990101000001-untyped.js", """
+            import { defineMigration } from '@kevsoft/migrate-mongo';
+            export default defineMigration({ async up(db, context) { context.results.sett('x', 1); } });
+            """));
+        var mixed = await ProcessHelper.RunAsync(npm, ["run", "typecheck"], workspace.Directory, null, TimeSpan.FromMinutes(2));
+        mixed.Output.ShouldContain("migrations/20990101000001-untyped.js");
+        mixed.Output.ShouldContain("Property 'sett' does not exist on type 'MigrationResults'");
     }
 
     /// <summary>Points package.json at the npm package in this repository, as this version isn't published.</summary>
@@ -352,6 +367,40 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task A_script_sees_bulk_write_ids_and_collection_names()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScripts(workspace, "scripts", ("migrations/20260301000001-seed.js", """
+            export const transaction = 'never';
+            export async function up(db, context) {
+              const products = db.collection('products');
+              const result = await products.bulkWrite([
+                { insertOne: { document: { _id: 'widget' } } },
+                { updateOne: { filter: { _id: 'gadget' }, update: { $set: { n: 1 } }, upsert: true } },
+                { insertOne: { document: { _id: 'gizmo' } } },
+              ]);
+              context.results.set('insertedIds', result.insertedIds);
+              context.results.set('upsertedIds', result.upsertedIds);
+              context.results.set('dbName', products.dbName);
+              context.results.set('names', await db.listCollections({ name: 'products' }, { nameOnly: true }).toArray());
+              try { await db.listCollections({}, { authorizedCollections: true }).toArray(); }
+              catch (e) { context.results.set('error', `${e.name}: ${e.message}`); }
+            }
+            """));
+        WriteScriptConfig(workspace, "scripts");
+
+        var up = await workspace.RunAsync("up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        var results = workspace.Find("_migrations").ShouldHaveSingleItem()["results"].AsBsonDocument;
+        results["insertedIds"].ShouldBe(new BsonDocument { { "0", "widget" }, { "2", "gizmo" } });
+        results["upsertedIds"].ShouldBe(new BsonDocument("1", "gadget"));
+        results["dbName"].AsString.ShouldBe(workspace.DatabaseName);
+        results["names"].ShouldBe(new BsonArray { new BsonDocument { { "name", "products" }, { "type", "collection" } } });
+        results["error"].AsString.ShouldBe("TypeError: Unknown listCollections option(s): authorizedCollections. Use nameOnly or batchSize.");
+    }
+
+    [Fact]
     public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
     {
         await using var workspace = Workspace.Empty(environment);
@@ -377,6 +426,46 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         create.ExitCode.ShouldBe(0, create.ToString());
         var id = Path.GetFileName(Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-audit.js").Single())[..14];
         taken.ShouldNotContain(id);
+    }
+
+
+    [Fact]
+    public async Task Create_uses_a_script_migration_template()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScriptConfig(workspace, "scripts");
+        File.AppendAllText(workspace.ConfigPath, "\nmigrationTemplate: templates/migration.cs.template\n");
+
+        var csharp = await workspace.RunAsync("create", "AddAudit");
+        csharp.ExitCode.ShouldNotBe(0);
+        (csharp.Output + csharp.Error).ShouldContain("isn't a JavaScript or TypeScript template; name it like migration.js.template or migration.ts.template.");
+
+        File.WriteAllText(workspace.ConfigPath, File.ReadAllText(workspace.ConfigPath).Replace("migration.cs.template", "migration.ts.template"));
+        WriteScripts(workspace, ".", ("templates/migration.ts.template", """
+            // {{className}} ({{id}})
+            export const name = '{{name}}';
+            export async function up(): Promise<void> {}
+            """));
+
+        var mismatch = await workspace.RunAsync("create", "AddAudit", "--js");
+        mismatch.ExitCode.ShouldNotBe(0);
+        (mismatch.Output + mismatch.Error).ShouldContain("--js doesn't match the TypeScript migrationTemplate");
+
+        var create = await workspace.RunAsync("create", "AddAudit");
+
+        create.ExitCode.ShouldBe(0, create.ToString());
+        var file = Directory.GetFiles(workspace.PathOf("scripts", "migrations")).ShouldHaveSingleItem();
+        var id = Path.GetFileName(file)[..14];
+        Path.GetFileName(file).ShouldBe($"{id}-add-audit.ts");
+        File.ReadAllText(file).ShouldBe($$"""
+            // AddAudit ({{id}})
+            export const name = 'add-audit';
+            export async function up(): Promise<void> {}
+            """);
+
+        var minimal = await workspace.RunAsync("create", "AddMore", "--js", "--minimal");
+        minimal.ExitCode.ShouldBe(0, minimal.ToString());
+        Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-more.js").ShouldHaveSingleItem();
     }
 
 

@@ -73,7 +73,7 @@ jobs:
       BASTION_SSH_KEY: ${{ secrets.BASTION_SSH_KEY }}
     steps:
       # ...
-      - run: dotnet tool run migrate-mongo up --env prod
+      - run: dotnet tool run migrate-mongo up --env prod   # or, with npm: npx migrate-mongo up --env prod
 ```
 
 Every command that connects needs the variables, `validate` included. See [Running in CI](./Running-in-CI.md).

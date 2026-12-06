@@ -11,7 +11,7 @@ internal sealed class CancelRequests(TimeSpan duplicateWindow, Func<TimeSpan> cl
     private TimeSpan _lastCounted;
 
     public CancelRequests()
-        : this(TimeSpan.FromMilliseconds(500), static () => TimeSpan.FromTicks(System.Diagnostics.Stopwatch.GetTimestamp() * TimeSpan.TicksPerSecond / System.Diagnostics.Stopwatch.Frequency))
+        : this(TimeSpan.FromMilliseconds(500), static () => System.Diagnostics.Stopwatch.GetElapsedTime(0))
     {
     }
 

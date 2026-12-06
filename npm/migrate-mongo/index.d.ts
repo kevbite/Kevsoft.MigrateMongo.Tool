@@ -33,8 +33,10 @@ export const Decimal128: {
 /** A 64-bit integer kept as one when stored. Numbers read back from the database are plain numbers. */
 export interface Long { toString(): string; toJSON(): string; toNumber(): number; equals(other: unknown): boolean }
 export const Long: {
+  /** A whole number, bigint or integer string within 64 bits; anything else throws. */
   (value: number | bigint | string): Long;
   new (value: number | bigint | string): Long;
+  /** Drops any fraction; throws a RangeError outside 64 bits. */
   fromNumber(value: number): Long;
   fromString(value: string): Long;
 };
@@ -43,6 +45,7 @@ export interface UUID { toString(): string; toJSON(): string; equals(other: unkn
 export const UUID: { (value?: string): UUID; new (value?: string): UUID };
 
 export interface Timestamp { toString(): string; toJSON(): string; equals(other: unknown): boolean }
+/** `t` (seconds) and `i` (increment) are each whole numbers from 0 to 4294967295. */
 export const Timestamp: { (value: { t: number; i: number }): Timestamp; new (value: { t: number; i: number }): Timestamp };
 
 export interface TrackingOptions {
@@ -63,6 +66,10 @@ export interface BulkWriteResult {
   modifiedCount: number;
   deletedCount: number;
   upsertedCount: number;
+  /** The `_id` of each inserted document, keyed by its operation's index. */
+  insertedIds: Record<number, any>;
+  /** The `_id` of each upserted document, keyed by its operation's index. */
+  upsertedIds: Record<number, any>;
 }
 
 export interface WriteOptions { hint?: string | Document; collation?: Document }
@@ -106,10 +113,13 @@ export interface FindCursor<T = Document> extends Cursor<T> {
   project(projection: Document): this;
   batchSize(size: number): this;
 }
-export interface AggregationCursor<T = Document> extends Cursor<T> {}
+export interface AggregationCursor<T = Document> extends Cursor<T> {
+  batchSize(size: number): this;
+}
 
 export interface Collection {
   readonly collectionName: string;
+  readonly dbName: string;
   insertOne(document: Document): Promise<InsertOneResult>;
   insertMany(documents: Document[], options?: { ordered?: boolean }): Promise<InsertManyResult>;
   updateOne(filter: Document, update: Document | Document[], options?: UpdateOptions): Promise<UpdateResult>;
@@ -125,8 +135,8 @@ export interface Collection {
   estimatedDocumentCount(): Promise<number>;
   distinct(field: string, filter?: Document): Promise<any[]>;
   createIndex(keys: Document, options?: Document & { name?: string }): Promise<string>;
-  dropIndex(name: string): Promise<void>;
-  dropIndexes(): Promise<void>;
+  dropIndex(name: string): Promise<boolean>;
+  dropIndexes(): Promise<boolean>;
   listIndexes(): Cursor;
   indexExists(name: string | string[]): Promise<boolean>;
   /** Resolves false when the collection doesn't exist. */
@@ -143,7 +153,8 @@ export interface Db {
   /** Resolves false when the collection doesn't exist. */
   dropCollection(name: string): Promise<boolean>;
   renameCollection(from: string, to: string, options?: { dropTarget?: boolean }): Promise<Collection>;
-  listCollections(filter?: Document): Cursor;
+  /** Can't run inside a transaction; use it in a migration with `transaction = 'never'`. */
+  listCollections(filter?: Document, options?: { nameOnly?: boolean; batchSize?: number }): Cursor;
 }
 
 export interface Logger {
@@ -274,5 +285,5 @@ export type Definition = CollectionDefinition | ViewDefinition;
 /** Declares how a collection should be; `apply` makes the database match. */
 export function collection(name: string, define?: (c: CollectionBuilder) => void): CollectionDefinition;
 /** Declares a view on a collection (or another view). */
-export function view(name: string, options: { on: string }, define: (v: ViewBuilder) => void): ViewDefinition;
+export function view(name: string, options: { on: string }, define?: (v: ViewBuilder) => void): ViewDefinition;
 export function isDefinition(value: unknown): value is Definition;

@@ -40,7 +40,7 @@ migration's session and transaction for you.
 | `createCollection(name, options?)` | `Promise<Collection>`. `options` are the `create` command's, e.g. `{ capped: true, size: 4096 }`. |
 | `dropCollection(name)` | `Promise<boolean>`: `false` if it didn't exist. |
 | `renameCollection(from, to, options?)` | `Promise<Collection>`. `options`: `{ dropTarget }`. |
-| `listCollections(filter?)` | A [cursor](#cursors). |
+| `listCollections(filter?, options?)` | A [cursor](#cursors). Options: `nameOnly` (just each collection's `name` and `type`), `batchSize`. MongoDB doesn't allow it in a transaction, so use it in a migration with `transaction = 'never'`. |
 
 ### `Collection`
 
@@ -51,7 +51,7 @@ migration's session and transaction for you.
 | `updateOne` / `updateMany(filter, update, options?)` | `{ acknowledged, matchedCount, modifiedCount, upsertedCount, upsertedId }`. `update` can be a pipeline (an array). Options: `upsert`, `arrayFilters`, `hint`, `collation`. |
 | `replaceOne(filter, replacement, options?)` | As `updateOne`. Options: `upsert`, `hint`, `collation`. |
 | `deleteOne` / `deleteMany(filter, options?)` | `{ acknowledged, deletedCount }`. Options: `hint`, `collation`. |
-| `bulkWrite(operations, { ordered }?)` | `{ acknowledged, insertedCount, matchedCount, modifiedCount, deletedCount, upsertedCount }`. Operations are the Node.js driver's: `{ insertOne: { document } }`, `{ updateOne: { filter, update } }`, ... |
+| `bulkWrite(operations, { ordered }?)` | `{ acknowledged, insertedCount, matchedCount, modifiedCount, deletedCount, upsertedCount, insertedIds, upsertedIds }`, where `insertedIds` and `upsertedIds` map each operation's index to its document's `_id`. Operations are the Node.js driver's: `{ insertOne: { document } }`, `{ updateOne: { filter, update } }`, ... |
 
 Update, replace and delete filters are required: a missing (`undefined` or `null`) filter throws a `TypeError` rather than matching every document, so pass `{}` to mean "all". The same goes for a `bulkWrite` operation's `filter`. `acknowledged` is `false` under an unacknowledged (`w: 0`) write concern. A failed write rejects with an `Error` carrying the server's `code` and `codeName` (e.g. `11000` for a duplicate key).
 
@@ -63,11 +63,11 @@ Update, replace and delete filters are required: a missing (`undefined` or `null
 | `countDocuments(filter?, options?)` / `estimatedDocumentCount()` | A number. In a transaction `estimatedDocumentCount` counts the documents instead, since the `count` command can't run there. |
 | `distinct(field, filter?)` | An array of values. |
 | `createIndex(keys, options?)` | The index's name. Options are the `createIndexes` command's (`name`, `unique`, `expireAfterSeconds`, ...). |
-| `dropIndex(name)` / `dropIndexes()` | |
+| `dropIndex(name)` / `dropIndexes()` | `true` |
 | `listIndexes()` / `indexExists(name or names)` | A cursor / a boolean. |
 | `drop()` | `false` if the collection didn't exist. |
 | `rename(newName, { dropTarget }?)` | The renamed collection, with the same tracking options. |
-| `collectionName` | The collection's name. |
+| `collectionName` / `dbName` | The collection's name / its database's name. |
 
 ### Cursors
 
@@ -83,6 +83,7 @@ const recent = await db.collection('orders').find().sort({ createdAt: -1 }).limi
 |---|---|
 | All cursors | `for await`, `toArray()`, `next()`, `tryNext()`, `hasNext()`, `forEach(callback)`, `close()` |
 | `find` cursors | `sort(sort)`, `skip(n)`, `limit(n)`, `project(projection)`, `batchSize(n)`, which return the cursor |
+| `aggregate` cursors | `batchSize(n)`, which returns the cursor |
 
 ### Tracking options
 
@@ -150,8 +151,14 @@ BSON values all have `toString()`, `toJSON()` and `equals(other)`; an `ObjectId`
 | `UUID` | `new UUID()` (a random one), `new UUID('2f1c6a7e-...')` |
 | `Timestamp` | `new Timestamp({ t: seconds, i: increment })` |
 
+`Long` takes a whole number, a `bigint` or an integer string that fits in 64 bits, and throws otherwise; `Long.fromNumber`
+drops any fraction first. A `Timestamp`'s `t` and `i` are each whole numbers from 0 to 4294967295.
+
 Each can be called with or without `new`. `createFromTime` gives the smallest id for that second (the rest is zeros),
 for range queries such as `{ _id: { $gte: ObjectId.createFromTime(cutoff) } }`.
+
+JavaScript puts an object's integer-like keys (`'1'`, `'2024'`) first, in numeric order, ahead of the rest. Where order
+matters, such as index keys and `$sort`, don't use field names that are integers.
 
 ## Collection and view definitions
 
@@ -163,7 +170,7 @@ export const orders = collection('orders', c => { /* c.indexes, c.searchIndexes,
 export const openOrders = view('open_orders', { on: 'orders' }, v => v.pipeline([{ $match: { status: 'open' } }]));
 ```
 
-`collection(name, define?)` declares a collection; with no `define` it only has to exist. `view(name, { on }, define)`
+`collection(name, define?)` declares a collection; with no `define` it only has to exist. `view(name, { on }, define?)`
 declares a view on a collection or another view. `isDefinition(value)` tells whether a value is either.
 
 | Builder | Members | C# equivalent |
@@ -220,25 +227,30 @@ leaves it alone. These are the settings that give you the types:
 ```json
 {
   "compilerOptions": {
+    "allowJs": true,
     "checkJs": true,
     "noEmit": true,
     "strict": true,
     "noImplicitAny": false,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "module": "preserve",
     "moduleResolution": "bundler",
     "target": "es2022",
     "lib": ["es2022"],
     "types": ["@kevsoft/migrate-mongo/globals"]
   },
-  "include": ["migrations/**/*.js", "collections/**/*.js"]
+  "include": ["migrations/**/*.js", "migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.js", "collections/**/*.ts", "collections/**/*.mts"]
 }
 ```
 
 `"types": ["@kevsoft/migrate-mongo/globals"]` and `"lib": ["es2022"]` give scripts the globals they have (`console`,
 and `require` and `module` for CommonJS) and keep Node.js and browser types out, so using an API scripts don't have
 (`fs`, `setTimeout`, ...) is flagged. The API itself comes from importing `@kevsoft/migrate-mongo`, which doesn't add
-these globals, so code that runs in Node.js can import the package's types without clashing with `@types/node`. Add
-your helper folders to `include` to check them too. The `tsconfig.json` for TypeScript is in
+these globals, so code that runs in Node.js can import the package's types without clashing with `@types/node`. Any
+TypeScript files are checked too, with the same limits as in a TypeScript project, so JavaScript and TypeScript
+migrations can be mixed. Add your helper folders to `include` to check them too. The `tsconfig.json` for TypeScript is in
 [TypeScript Migrations](../guides/TypeScript-Migrations.md#type-checking).
 
 ## See also
