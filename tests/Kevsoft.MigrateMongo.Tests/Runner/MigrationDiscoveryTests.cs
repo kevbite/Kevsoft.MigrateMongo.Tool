@@ -30,7 +30,7 @@ public sealed class MigrationDiscoveryTests
         MigrationDiscovery.IsSkipped(name).ShouldBeFalse();
 
     [Fact]
-    public void Migrations_in_a_referenced_project_named_like_the_driver_are_found()
+    public async Task Migrations_in_a_referenced_project_named_like_the_driver_are_found()
     {
         var shop = Compile("MongoDBShop.Migrations_" + Guid.NewGuid().ToString("N"), """
             using System.Threading;
@@ -53,7 +53,7 @@ public sealed class MigrationDiscoveryTests
             }
             """, shop.Reference);
 
-        var (migrations, _) = MigrationDiscovery.Discover(new MigrateMongoRunnerOptions(), entry.Assembly);
+        var (migrations, _) = await MigrationDiscovery.DiscoverAsync(new MigrateMongoRunnerOptions(), entry.Assembly, TestContext.Current.CancellationToken);
 
         migrations.Select(m => m.Origin).ShouldBe(["MongoDBShop.Migrations.AddOrders"]);
     }

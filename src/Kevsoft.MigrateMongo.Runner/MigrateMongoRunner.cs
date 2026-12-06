@@ -47,8 +47,8 @@ public sealed class MigrateMongoRunnerOptions
 /// <summary>Loads the migrations and collection definitions in a config's <c>scripts</c> folder.</summary>
 internal sealed class ScriptsLoader
 {
-    /// <summary>Creates the source for a scripts folder; throws <see cref="MigrationSourceException"/> if it can't.</summary>
-    public required Func<string, CancellationToken, IMigrationSource> CreateSource { get; init; }
+    /// <summary>Creates the source for a scripts folder.</summary>
+    public required Func<string, IMigrationSource> CreateSource { get; init; }
 
     /// <summary>The warning shown when a scripts folder has no migrations or collection definitions.</summary>
     public required Func<string, string> NothingFoundMessage { get; init; }
@@ -302,8 +302,8 @@ public static class MigrateMongoRunner
 
             // A scripts project has only its scripts: no compiled migrations are looked for.
             var (migrations, collections) = config.Scripts is not null
-                ? Load(options.ScriptsLoader!.CreateSource(config.Scripts, cancellationToken))
-                : MigrationDiscovery.Discover(options, entryAssembly);
+                ? await LoadAsync(options.ScriptsLoader!.CreateSource(config.Scripts), cancellationToken).ConfigureAwait(false)
+                : await MigrationDiscovery.DiscoverAsync(options, entryAssembly, cancellationToken).ConfigureAwait(false);
             if (migrations.Count == 0 && collections.Count == 0 && command is not ("unlock" or "history" or "show"))
             {
                 // Silence here would hide a build that skipped the source generator: `up` would report nothing to do.
@@ -361,8 +361,12 @@ public static class MigrateMongoRunner
         }
     }
 
-    private static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Load(IMigrationSource source) =>
-        (source.GetMigrations().ToList(), source.GetCollections().ToList());
+    private static async Task<(List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections)> LoadAsync(
+        IMigrationSource source, CancellationToken cancellationToken)
+    {
+        var contents = await source.LoadAsync(cancellationToken).ConfigureAwait(false);
+        return ([.. contents.Migrations], [.. contents.Collections]);
+    }
 
     private static EngineOptions CreateEngineOptions(ResolvedConfig config, string? tool) => new()
     {

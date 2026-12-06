@@ -35,7 +35,7 @@ public sealed class ScriptMigrationTests : IDisposable
     private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null, string file = "migrations/20260101000000-test.js")
     {
         _folder.Write(file, code);
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
+        var descriptor = (await _folder.LoadAsync()).Migrations.Single();
         var context = Context(database ?? Shop(name => throw new NotSupportedException(name)), direction, logger, session);
         var migration = descriptor.Create(null!);
         await (direction == MigrationDirection.Up
@@ -216,7 +216,7 @@ public sealed class ScriptMigrationTests : IDisposable
 
         _folder.Dispose();
         using var other = new ScriptFolder().Write("migrations/1-x.js", "export async function up(db) { await db.collection('orders').deleteMany({}); }");
-        var migration = new ScriptMigrationSource(other.Root).GetMigrations().Single().Create(null!);
+        var migration = (await other.LoadAsync()).Migrations.Single().Create(null!);
         var thrown = await Should.ThrowAsync<MongoException>(() => migration.UpAsync(Context(database), TestContext.Current.CancellationToken));
         thrown.ShouldBeSameAs(failure);
     }
@@ -247,7 +247,7 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task A_cancelled_run_stops_the_script()
     {
         _folder.Write("migrations/1-forever.js", "export async function up() { while (true) {} }");
-        var migration = new ScriptMigrationSource(_folder.Root).GetMigrations().Single().Create(null!);
+        var migration = (await _folder.LoadAsync()).Migrations.Single().Create(null!);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 
         await Should.ThrowAsync<OperationCanceledException>(() => migration.UpAsync(Context(Shop(n => throw new NotSupportedException(n))), cancellation.Token));
@@ -471,7 +471,7 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task A_migration_edited_after_discovery_runs_the_code_that_was_checksummed(string discovered, string edited)
     {
         _folder.Write("migrations/20260101000000-test.js", discovered);
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
+        var descriptor = (await _folder.LoadAsync()).Migrations.Single();
         _folder.Write("migrations/20260101000000-test.js", edited);
         var context = Context(Shop(name => throw new NotSupportedException(name)));
 

@@ -13,24 +13,12 @@ namespace Kevsoft.MigrateMongo.Scripting;
 internal sealed class ScriptMigrationSource : IMigrationSource
 {
     private readonly string _root;
-    private readonly CancellationToken _cancellation;
-    private IReadOnlyCollection<MigrationDescriptor>? _migrations;
-    private IReadOnlyCollection<CollectionDescriptor>? _collections;
 
     /// <param name="root">The folder holding <c>migrations/</c> and <c>collections/</c>. Scripts can only import files under it.</param>
-    /// <param name="cancellationToken">Stops loading the scripts, which runs their top-level code.</param>
-    /// <exception cref="ScriptException">The root folder doesn't exist.</exception>
-    public ScriptMigrationSource(string root, CancellationToken cancellationToken = default)
+    public ScriptMigrationSource(string root)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         _root = Path.GetFullPath(root);
-        _cancellation = cancellationToken;
-
-        // A mistyped folder would otherwise look like one with no scripts, and `up` would quietly skip them all.
-        if (!Directory.Exists(_root))
-        {
-            throw new ScriptException($"The scripts folder '{_root}' was not found.");
-        }
     }
 
     /// <summary>The root folder, as a full path.</summary>
@@ -41,22 +29,27 @@ internal sealed class ScriptMigrationSource : IMigrationSource
         $"No migrations or collection definitions were found in {root}. Add scripts to its {ScriptFiles.MigrationsFolder}/ and " +
         $"{ScriptFiles.CollectionsFolder}/ folders, e.g. with 'migrate-mongo create <name>'.";
 
-    /// <inheritdoc/>
-    /// <exception cref="ScriptException">A script can't be loaded or doesn't export a migration.</exception>
-    public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => _migrations ??= LoadMigrations();
-
-    /// <inheritdoc/>
-    /// <exception cref="ScriptException">A script can't be loaded or doesn't export definitions.</exception>
-    public IReadOnlyCollection<CollectionDescriptor> GetCollections() => _collections ??= LoadCollections();
-
-    private List<MigrationDescriptor> LoadMigrations()
+    /// <summary>
+    /// Reads every migration and collection definition, running each file's top-level code (in an engine of its own) to
+    /// see what it exports. Each call reads the files afresh.
+    /// </summary>
+    /// <exception cref="ScriptException">The root folder doesn't exist, or a script can't be loaded or doesn't export a migration or definition.</exception>
+    public async ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken)
     {
-        var files = Files(ScriptFiles.MigrationsFolder);
-        if (files.Count == 0)
+        // A mistyped folder would otherwise look like one with no scripts, and `up` would quietly skip them all.
+        if (!Directory.Exists(_root))
         {
-            return [];
+            throw new ScriptException($"The scripts folder '{_root}' was not found.");
         }
 
+        var migrations = await LoadMigrationsAsync(cancellationToken);
+        var collections = await LoadCollectionsAsync(cancellationToken);
+        return new MigrationSourceContents(migrations, collections);
+    }
+
+    private async Task<List<MigrationDescriptor>> LoadMigrationsAsync(CancellationToken cancellationToken)
+    {
+        var files = Files(ScriptFiles.MigrationsFolder);
         var ids = files.Select(f => (File: f, ParseFileName(f).Id)).ToList();
         var duplicate = ids.GroupBy(f => f.Id, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
@@ -73,10 +66,10 @@ internal sealed class ScriptMigrationSource : IMigrationSource
             // Read once: the checksum, the transaction mode and the code that runs all come from this snapshot, so an edit
             // made after discovery (e.g. while waiting for the lock) can't run under the old checksum. TypeScript is
             // snapshotted with its types erased, so the checksum only covers code that runs.
-            var source = ScriptSource.Read(_root, file);
+            var source = await ScriptSource.ReadAsync(_root, file, cancellationToken);
 
             // Each file gets its own engine, as it does when it runs, so one file's globals can't change another's exports.
-            using var host = new ScriptHost(_root, null, _cancellation);
+            using var host = new ScriptHost(_root, null, cancellationToken);
             var exports = ScriptMigration.Exports(host, file, source);
             var root = _root;
             migrations.Add(new MigrationDescriptor(
@@ -92,21 +85,17 @@ internal sealed class ScriptMigrationSource : IMigrationSource
         return migrations;
     }
 
-    private List<CollectionDescriptor> LoadCollections()
+    private async Task<List<CollectionDescriptor>> LoadCollectionsAsync(CancellationToken cancellationToken)
     {
-        var files = Files(ScriptFiles.CollectionsFolder);
-        if (files.Count == 0)
-        {
-            return [];
-        }
-
         var collections = new List<CollectionDescriptor>();
-        foreach (var file in files)
+        foreach (var file in Files(ScriptFiles.CollectionsFolder))
         {
+            var source = await ScriptSource.ReadAsync(_root, file, cancellationToken);
+
             // Each file gets its own engine, so one file's globals can't change what another exports.
-            using var host = new ScriptHost(_root, null, _cancellation);
+            using var host = new ScriptHost(_root, null, cancellationToken);
             var isDefinition = host.Runtime.Get("isDefinition");
-            var module = host.Import(file);
+            var module = host.Import(file, source);
             var definitions = new List<JsValue>();
             foreach (var key in module.GetOwnPropertyKeys())
             {

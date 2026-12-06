@@ -50,7 +50,7 @@ public sealed class RunnerConfigTests
         {
             ScriptsLoader = new ScriptsLoader
             {
-                CreateSource = (folder, _) => throw new MigrationSourceException($"Can't load {folder}."),
+                CreateSource = folder => throw new MigrationSourceException($"Can't load {folder}."),
                 NothingFoundMessage = folder => $"Nothing in {folder}.",
             },
         };
@@ -71,7 +71,7 @@ public sealed class RunnerConfigTests
         {
             ScriptsLoader = new ScriptsLoader
             {
-                CreateSource = (_, _) => new EmptySource(),
+                CreateSource = _ => new EmptySource(),
                 NothingFoundMessage = folder => $"Nothing in {folder}.",
             },
         };
@@ -83,6 +83,6 @@ public sealed class RunnerConfigTests
 
     private sealed class EmptySource : IMigrationSource
     {
-        public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => [];
+        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => new(MigrationSourceContents.Empty);
     }
 }

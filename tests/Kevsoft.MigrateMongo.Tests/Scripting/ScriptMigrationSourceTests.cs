@@ -13,7 +13,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     public void Dispose() => _folder.Dispose();
 
     [Fact]
-    public void Migrations_are_read_from_named_exports_define_migration_and_common_js()
+    public async Task Migrations_are_read_from_named_exports_define_migration_and_common_js()
     {
         _folder
             .Write("migrations/20260101000000-add-users.js", """
@@ -31,7 +31,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
                 """)
             .Write("migrations/README.md", "not a script");
 
-        var migrations = new ScriptMigrationSource(_folder.Root).GetMigrations();
+        var migrations = (await _folder.LoadAsync()).Migrations;
 
         migrations.Select(m => (m.Id, m.Name, m.Source, m.Origin, m.Transaction)).ShouldBe([
             ("20260101000000", "add-users", "js", "migrations/20260101000000-add-users.js", TransactionMode.Never),
@@ -41,95 +41,96 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
-    public void A_migrations_globals_dont_change_what_a_later_migration_exports()
+    public async Task A_migrations_globals_dont_change_what_a_later_migration_exports()
     {
         _folder
             .Write("migrations/1-a.js", "globalThis.mode = 'never'; export async function up() {}")
             .Write("migrations/2-b.js", "export async function up() {} export const transaction = globalThis.mode ?? 'always';");
 
-        var migrations = new ScriptMigrationSource(_folder.Root).GetMigrations();
+        var migrations = (await _folder.LoadAsync()).Migrations;
 
         migrations.Select(m => (m.Id, m.Transaction)).ShouldBe([("1", TransactionMode.Auto), ("2", TransactionMode.Always)]);
     }
 
     [Fact]
-    public void A_collection_files_globals_dont_change_what_a_later_file_exports()
+    public async Task A_collection_files_globals_dont_change_what_a_later_file_exports()
     {
         _folder
             .Write("collections/a.js", "import { collection } from '@kevsoft/migrate-mongo'; globalThis.name = 'leaked'; export default collection('customers', c => {});")
             .Write("collections/b.js", "import { collection } from '@kevsoft/migrate-mongo'; export default collection(globalThis.name ?? 'orders', c => {});");
 
-        var collections = new ScriptMigrationSource(_folder.Root).GetCollections();
+        var collections = (await _folder.LoadAsync()).Collections;
 
         collections.Select(c => c.Name).ShouldBe(["customers", "orders"]);
     }
 
     [Fact]
-    public void No_folders_means_no_migrations_or_collections()
+    public async Task No_folders_means_no_migrations_or_collections()
     {
-        var source = new ScriptMigrationSource(_folder.Root);
+        var (migrations, collections) = await _folder.LoadAsync();
 
-        source.GetMigrations().ShouldBeEmpty();
-        source.GetCollections().ShouldBeEmpty();
+        migrations.ShouldBeEmpty();
+        collections.ShouldBeEmpty();
     }
 
     [Fact]
-    public void The_checksum_ignores_whitespace_and_comments_but_not_code()
+    public async Task The_checksum_ignores_whitespace_and_comments_but_not_code()
     {
-        static string Checksum(string code)
+        static async Task<string> Checksum(string code)
         {
             using var folder = new ScriptFolder().Write("migrations/1-a.js", code);
-            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
         }
 
-        var original = Checksum("export async function up(db) { await db.collection('a').deleteMany({}); }");
+        var original = await Checksum("export async function up(db) { await db.collection('a').deleteMany({}); }");
 
         original.ShouldStartWith("sha256:");
-        Checksum("""
+        (await Checksum("""
             // Clears out a
             export async function up(db) {
                 /* everything */
                 await db.collection('a').deleteMany({});
             }
-            """).ShouldBe(original);
-        Checksum("export async function up(db) { await db.collection('b').deleteMany({}); }").ShouldNotBe(original);
+            """)).ShouldBe(original);
+        (await Checksum("export async function up(db) { await db.collection('b').deleteMany({}); }")).ShouldNotBe(original);
     }
 
     [Fact]
-    public void The_checksum_sees_line_breaks_that_change_what_runs_but_not_semicolon_style()
+    public async Task The_checksum_sees_line_breaks_that_change_what_runs_but_not_semicolon_style()
     {
-        static string Checksum(string code)
+        static async Task<string> Checksum(string code)
         {
             using var folder = new ScriptFolder().Write("migrations/1-a.js", code);
-            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
         }
 
-        var deletes = Checksum("export async function up(db) { return db.collection('a').deleteMany({}); }");
+        var deletes = await Checksum("export async function up(db) { return db.collection('a').deleteMany({}); }");
 
-        Checksum("export async function up(db) { return\ndb.collection('a').deleteMany({}); }").ShouldNotBe(deletes);
-        Checksum("const a = 1;\nconst b = 2;\nexport async function up() {}").ShouldBe(Checksum("const a = 1\nconst b = 2\nexport async function up() {}"));
+        (await Checksum("export async function up(db) { return\ndb.collection('a').deleteMany({}); }")).ShouldNotBe(deletes);
+        (await Checksum("const a = 1;\nconst b = 2;\nexport async function up() {}")).ShouldBe(await Checksum("const a = 1\nconst b = 2\nexport async function up() {}"));
     }
 
     [Fact]
-    public void A_missing_root_is_an_error_rather_than_no_scripts()
+    public async Task A_missing_root_is_an_error_rather_than_no_scripts()
     {
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(Path.Combine(_folder.Root, "missing")));
+        var error = await Should.ThrowAsync<ScriptException>(
+            () => new ScriptMigrationSource(Path.Combine(_folder.Root, "missing")).LoadAsync(TestContext.Current.CancellationToken).AsTask());
 
         error.Message.ShouldContain("The scripts folder");
         error.Message.ShouldContain("missing");
     }
 
     [Fact]
-    public void Loading_scripts_can_be_cancelled()
+    public async Task Loading_scripts_can_be_cancelled()
     {
         _folder.Write("migrations/1-forever.js", "while (true) {} export async function up() {}");
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 
-        Should.Throw<OperationCanceledException>(() => new ScriptMigrationSource(_folder.Root, cancellation.Token).GetMigrations());
+        await Should.ThrowAsync<OperationCanceledException>(() => new ScriptMigrationSource(_folder.Root).LoadAsync(cancellation.Token).AsTask());
     }
 
     [Fact]
-    public void Helpers_can_be_imported_from_inside_the_root()
+    public async Task Helpers_can_be_imported_from_inside_the_root()
     {
         _folder
             .Write("lib/names.js", "export const transaction = 'never';")
@@ -139,11 +140,11 @@ public sealed class ScriptMigrationSourceTests : IDisposable
                 export async function up() {}
                 """);
 
-        new ScriptMigrationSource(_folder.Root).GetMigrations().Single().Transaction.ShouldBe(TransactionMode.Never);
+        (await _folder.LoadAsync()).Migrations.Single().Transaction.ShouldBe(TransactionMode.Never);
     }
 
     [Fact]
-    public void TypeScript_migrations_and_helpers_run_with_their_types_erased()
+    public async Task TypeScript_migrations_and_helpers_run_with_their_types_erased()
     {
         _folder
             .Write("lib/modes.ts", """
@@ -162,7 +163,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
             .Write("migrations/20260102000000-module.mts", "export async function up(db: unknown) {}")
             .Write("migrations/20260103000000-skipped.d.ts", "export declare function up(): void;");
 
-        var migrations = new ScriptMigrationSource(_folder.Root).GetMigrations();
+        var migrations = (await _folder.LoadAsync()).Migrations;
 
         migrations.Select(m => (m.Id, m.Name, m.Origin, m.Transaction)).ShouldBe([
             ("20260101000000", "typed", "migrations/20260101000000-typed.ts", TransactionMode.Never),
@@ -171,7 +172,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
-    public void TypeScript_collection_definitions_are_loaded()
+    public async Task TypeScript_collection_definitions_are_loaded()
     {
         _folder.Write("collections/users.ts", """
             import { collection } from '@kevsoft/migrate-mongo';
@@ -179,70 +180,70 @@ public sealed class ScriptMigrationSourceTests : IDisposable
             export default collection('users', c => c.indexes.add({ email: 1 }, unique));
             """);
 
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetCollections().ShouldHaveSingleItem();
+        var descriptor = (await _folder.LoadAsync()).Collections.ShouldHaveSingleItem();
 
         (descriptor.Name, descriptor.Origin).ShouldBe(("users", "collections/users.ts"));
     }
 
     [Fact]
-    public void Adding_types_to_a_migration_keeps_its_checksum()
+    public async Task Adding_types_to_a_migration_keeps_its_checksum()
     {
-        static string Checksum(string file, string code)
+        static async Task<string> Checksum(string file, string code)
         {
             using var folder = new ScriptFolder().Write(file, code);
-            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
         }
 
-        var js = Checksum("migrations/1-a.js", """
+        var js = await Checksum("migrations/1-a.js", """
             const name = 'a';
             export async function up(db) { await db.collection(name).deleteMany({}); }
             """);
 
-        Checksum("migrations/1-a.ts", """
+        (await Checksum("migrations/1-a.ts", """
             import type { Db } from 'mongodb';
             type Name = string;
             const name: Name = 'a' as const;
             export async function up(db: Db): Promise<void> { await db.collection(name)!.deleteMany({}); }
-            """).ShouldBe(js);
-        Checksum("migrations/1-a.ts", """
+            """)).ShouldBe(js);
+        (await Checksum("migrations/1-a.ts", """
             const name: string = 'b';
             export async function up(db: Db): Promise<void> { await db.collection(name).deleteMany({}); }
-            """).ShouldNotBe(js);
+            """)).ShouldNotBe(js);
     }
 
     [Fact]
-    public void Adding_a_type_import_or_a_type_after_a_function_keeps_a_migrations_checksum()
+    public async Task Adding_a_type_import_or_a_type_after_a_function_keeps_a_migrations_checksum()
     {
-        static string Checksum(string file, string code)
+        static async Task<string> Checksum(string file, string code)
         {
             using var folder = new ScriptFolder().Write(file, code);
-            return new ScriptMigrationSource(folder.Root).GetMigrations().Single().Checksum;
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
         }
 
-        var js = Checksum("migrations/1-a.js", """
+        var js = await Checksum("migrations/1-a.js", """
             import { defineMigration } from '@kevsoft/migrate-mongo';
             function name() { return 'a'; }
             (name)();
             export default defineMigration({ async up(db) { await db.collection(name()).deleteMany({}); } });
             """);
 
-        Checksum("migrations/1-a.ts", """
+        (await Checksum("migrations/1-a.ts", """
             import { defineMigration, type Db } from '@kevsoft/migrate-mongo';
             function name(): string { return 'a'; }
             interface Unused {}
             (name)();
             export default defineMigration({ async up(db: Db) { await db.collection(name()).deleteMany({}); } });
-            """).ShouldBe(js);
+            """)).ShouldBe(js);
     }
 
     [Fact]
-    public void A_migration_id_used_by_a_js_and_a_ts_file_is_an_error()
+    public async Task A_migration_id_used_by_a_js_and_a_ts_file_is_an_error()
     {
         _folder
             .Write("migrations/20260101000000-a.js", "export async function up() {}")
             .Write("migrations/20260101000000-a.ts", "export async function up() {}");
 
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
 
         error.Message.ShouldStartWith(
             "Migration id '20260101000000' is used by more than one file (migrations/20260101000000-a.js, migrations/20260101000000-a.ts).");
@@ -254,23 +255,23 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     [InlineData("migrations/1-syntax.ts", "export async function up(db: Db) {\n  let x: number = ;\n}", "migrations/1-syntax.ts:2:19: ")]
     [InlineData("migrations/1-imports-enum.ts", "import { x } from '../lib/bad.ts';\nexport async function up() {}",
         "lib/bad.ts:2:3: TypeScript enums aren't supported")]
-    public void TypeScript_errors_point_at_the_ts_file(string file, string code, string message)
+    public async Task TypeScript_errors_point_at_the_ts_file(string file, string code, string message)
     {
         _folder
             .Write("lib/bad.ts", "export const x = 1;\n  enum E { A }")
             .Write(file, code);
 
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
 
         error.Message.ShouldContain(message);
     }
 
     [Fact]
-    public void Columns_in_syntax_errors_count_from_one()
+    public async Task Columns_in_syntax_errors_count_from_one()
     {
         _folder.Write("migrations/1-syntax.js", "export async function up() {\n  let = ;\n}");
 
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
 
         error.Message.ShouldStartWith("migrations/1-syntax.js:2:3: ");
     }
@@ -283,17 +284,17 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         "migrations/1-bad-mode.js: transaction must be 'auto', 'always' or 'never', not sometimes.")]
     [InlineData("migrations/1-syntax.js", "export async function up( {", "migrations/1-syntax.js:1:")]
     [InlineData("migrations/1-throws.js", "throw new TypeError('not today'); export async function up() {}", "TypeError: not today")]
-    public void Invalid_migrations_are_reported_with_their_file(string file, string code, string message)
+    public async Task Invalid_migrations_are_reported_with_their_file(string file, string code, string message)
     {
         _folder.Write(file, code);
 
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
 
         error.Message.ShouldContain(message);
     }
 
     [Fact]
-    public void Scripts_cant_import_files_outside_the_root()
+    public async Task Scripts_cant_import_files_outside_the_root()
     {
         using var outside = new ScriptFolder().Write("secret.js", "export const transaction = 'never';");
         _folder.Write("migrations/1-escape.js", $$"""
@@ -301,11 +302,11 @@ public sealed class ScriptMigrationSourceTests : IDisposable
             export async function up() {}
             """);
 
-        Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetMigrations());
+        await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
     }
 
     [Fact]
-    public void Collection_definitions_render_like_the_csharp_builders()
+    public async Task Collection_definitions_render_like_the_csharp_builders()
     {
         _folder.Write("collections/orders.js", """
             import { collection } from '@kevsoft/migrate-mongo';
@@ -333,7 +334,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
             });
             """);
 
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetCollections().ShouldHaveSingleItem();
+        var descriptor = (await _folder.LoadAsync()).Collections.ShouldHaveSingleItem();
         var declaration = descriptor.Declare(null!, Database);
 
         (descriptor.Name, descriptor.Source, descriptor.Origin, descriptor.IsView).ShouldBe(("orders", "js", "collections/orders.js", false));
@@ -367,7 +368,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
-    public void Collection_options_take_durations_as_strings_or_seconds()
+    public async Task Collection_options_take_durations_as_strings_or_seconds()
     {
         _folder
             .Write("collections/metrics.js", """
@@ -388,7 +389,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
                 });
                 """);
 
-        var declarations = new ScriptMigrationSource(_folder.Root).GetCollections().ToDictionary(c => c.Name, c => c.Declare(null!, Database));
+        var declarations = (await _folder.LoadAsync()).Collections.ToDictionary(c => c.Name, c => c.Declare(null!, Database));
 
         declarations["metrics"].Options.ShouldBe(BsonDocument.Parse(
             "{ timeseries: { timeField: 'at', metaField: 'sensor', bucketMaxSpanSeconds: 3600, bucketRoundingSeconds: 3600 }, expireAfterSeconds: NumberLong(129600) }"));
@@ -399,7 +400,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
-    public void A_file_can_export_several_definitions_including_views()
+    public async Task A_file_can_export_several_definitions_including_views()
     {
         _folder.Write("collections/customers.js", """
             import { collection, view } from '@kevsoft/migrate-mongo';
@@ -413,7 +414,7 @@ public sealed class ScriptMigrationSourceTests : IDisposable
             export const notADefinition = 42;
             """);
 
-        var descriptors = new ScriptMigrationSource(_folder.Root).GetCollections();
+        var descriptors = (await _folder.LoadAsync()).Collections;
 
         descriptors.Select(d => (d.Name, d.ViewOn)).ShouldBe([("customers", null), ("activeCustomers", "customers")], ignoreOrder: true);
         var view = descriptors.Single(d => d.IsView).Declare(null!, Database).View.ShouldNotBeNull();
@@ -431,25 +432,25 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     [InlineData("import { collection } from '@kevsoft/migrate-mongo'; export default collection('a', c => c.options.expireAfter('soon'));",
         "expireAfter")]
     [InlineData("import { view } from '@kevsoft/migrate-mongo'; export default view('v', {}, v => v);", "view('v') needs the collection or view it reads from")]
-    public void Invalid_definitions_are_reported_with_their_file(string code, string message)
+    public async Task Invalid_definitions_are_reported_with_their_file(string code, string message)
     {
         _folder.Write("collections/bad.js", code);
 
-        var error = Should.Throw<ScriptException>(() => new ScriptMigrationSource(_folder.Root).GetCollections());
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
 
         error.Message.ShouldContain(message);
         error.Message.ShouldContain("collections/bad.js");
     }
 
     [Fact]
-    public void Time_series_bucketing_needs_both_spans()
+    public async Task Time_series_bucketing_needs_both_spans()
     {
         _folder.Write("collections/metrics.js", """
             import { collection } from '@kevsoft/migrate-mongo';
             export default collection('metrics', c => c.options.timeSeries('at', { bucketMaxSpan: '1h' }));
             """);
 
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetCollections().Single();
+        var descriptor = (await _folder.LoadAsync()).Collections.Single();
 
         Should.Throw<ScriptException>(() => descriptor.Declare(null!, Database)).Message
             .ShouldBe("collections/metrics.js: collection 'metrics': timeSeries takes a granularity, or both bucketMaxSpan and bucketRounding.");

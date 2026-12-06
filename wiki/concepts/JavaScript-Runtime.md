@@ -25,6 +25,11 @@ recorded results and collection reconciliation. See [How It Works](./How-It-Work
 Only `.js`, `.ts` and `.mts` files directly in `migrations/` and `collections/` are loaded (not `.d.ts`); sub-folders
 aren't searched. Two migrations with the same id, e.g. a `.js` and a `.ts`, are an error.
 
+Discovery runs every one of these files' top-level code, before the tool connects to the database and for every
+command, including `status` and `plan`: that's how it sees what a file exports (a migration's `up`, `down` and
+`transaction`, or a file's collection definitions). Each file gets an engine of its own. Keep top-level code to
+declarations and cheap set-up; the database is only reachable from inside `up` and `down`.
+
 ## Modules
 
 Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `exports.up`, `require`). A file with no

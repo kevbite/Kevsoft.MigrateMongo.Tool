@@ -84,7 +84,7 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
             return failure;
         }
 
-        var (migrations, collections) = registration.Discover(logger);
+        var (migrations, collections) = await registration.DiscoverAsync(logger, cancellationToken).ConfigureAwait(false);
 
         IMongoClient client;
         MongoClient? ownedClient = null;
