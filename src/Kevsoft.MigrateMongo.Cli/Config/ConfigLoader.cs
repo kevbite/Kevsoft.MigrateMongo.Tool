@@ -17,7 +17,7 @@ internal static class ConfigLoader
     [
         "project", "mongodb", "stateCollection", "lockTtl", "lockWaitTimeout", "onChecksumMismatch",
         "transaction", "transactionRetryTimeout", "allowOutOfOrder", "environments", "tunnel", "migrationTemplate", "results", "indexes", "searchIndexes",
-        "collections", "validators",
+        "collections", "validators", "scripts",
     ];
 
     private static readonly HashSet<string> ResultsKeys = ["captureStatements", "maxBytes"];
@@ -62,6 +62,7 @@ internal static class ConfigLoader
         }
 
         resolved.MigrationTemplate = ResolvePath(resolved.MigrationTemplate, directory);
+        resolved.Scripts = ResolvePath(resolved.Scripts, directory);
 
         if (resolved.Tunnel is { } tunnel)
         {
@@ -88,6 +89,14 @@ internal static class ConfigLoader
         return Path.GetFullPath(path, directory);
     }
 
+    /// <summary>The names under <c>environments:</c>, in file order.</summary>
+    public static IReadOnlyList<string> EnvironmentNames(string yaml)
+    {
+        var root = Parse(yaml);
+        ValidateKeys(root, "");
+        return [.. Environments(root).Keys];
+    }
+
     public static ResolvedConfig Load(string yaml, string? environment, Func<string, string?>? getEnvironmentVariable = null, bool projectOnly = false)
     {
         getEnvironmentVariable ??= System.Environment.GetEnvironmentVariable;
@@ -111,6 +120,7 @@ internal static class ConfigLoader
         var config = new ResolvedConfig { Environment = string.IsNullOrEmpty(environment) ? null : environment };
         config.Project = OptionalString(root, "project", getEnvironmentVariable);
         config.MigrationTemplate = OptionalString(root, "migrationTemplate", getEnvironmentVariable);
+        config.Scripts = OptionalString(root, "scripts", getEnvironmentVariable);
         if (projectOnly)
         {
             return config;

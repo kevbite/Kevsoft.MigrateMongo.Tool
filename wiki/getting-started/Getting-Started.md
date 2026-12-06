@@ -1,6 +1,8 @@
 This walks you from an empty folder to a migration that's been applied, inspected and rolled back, then a collection
 whose indexes are kept in line with the code. It takes about ten minutes.
 
+Prefer JavaScript? [Getting Started with JavaScript](./Getting-Started-JavaScript.md) does the same without .NET.
+
 You need:
 
 - a [.NET SDK](https://dotnet.microsoft.com/download), 10 or later;
@@ -103,7 +105,7 @@ an index on an existing collection can't run in a transaction; see [Transactions
 ```
 $ migrate-mongo status
 Built src/MyApp.Migrations/MyApp.Migrations.csproj (3.6s)
-Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.12.0 · .NET 10.0.12 · protocol 1
+Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.12.0 · .NET 10.0.12 · protocol 2
  ID              Name                      State    Batch  Applied
  20261014164028  add-email-index-to-users  pending
 1 pending migration(s).

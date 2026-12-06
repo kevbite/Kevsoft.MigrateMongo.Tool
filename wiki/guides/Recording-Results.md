@@ -4,6 +4,8 @@ These are stored with the migration's state and history, printed after the run, 
 
 ## A full example
 
+**C#**
+
 ```csharp
 [Migration("20261022120000", "tier-customers")]
 public sealed class TierCustomers : IMigration
@@ -32,6 +34,27 @@ public sealed class TierCustomers : IMigration
 }
 ```
 
+**JavaScript**
+
+```js
+// migrations/20261022120000-tier-customers.js
+export async function up(db, context) {
+  await db.collection('customers', { label: 'gold' })
+    .updateMany({ spend: { $gte: 10_000 } }, { $set: { tier: 'gold' } });
+
+  const untiered = await db.collection('customers')
+    .find({ spend: { $exists: false } }, { projection: { _id: 1 } })
+    .toArray();
+  context.results.set('untiered', untiered.map(c => c._id));
+  context.results.set('cutoff', new Date());
+  if (untiered.length > 0) {
+    context.results.note(`${untiered.length} customers have no spend and were left untiered.`, 'warning');
+  }
+}
+```
+
+Both print:
+
 ```
 ✔ 20261022120000 tier-customers   (0.84s, transaction)
     gold      matched 1520 · modified 1518 · upserted 0
@@ -51,6 +74,10 @@ public sealed class TierCustomers : IMigration
 | `Remove(key)` | Takes a value away. |
 | `Track(result, label)` | Adds an `UpdateResult`, `ReplaceOneResult`, `DeleteResult` or `BulkWriteResult`'s counts to a value. |
 
+In JavaScript, `context.results` has `set(key, value)`, `get(key)`, `increment(key, by?)` and `remove(key)`. Values are
+converted as described in [Values and BSON types](../reference/JavaScript-API.md#values-and-bson-types); there's no
+`Track(result, label)`, because a `label` on `db.collection(...)` does the same.
+
 Keys follow MongoDB field-name rules: no `.`, no leading `$`, up to 64 characters.
 
 `Guid`s are stored as standard UUIDs (subtype 4), on their own or in lists and arrays. Inside your own objects and
@@ -59,7 +86,8 @@ dictionaries they go through the driver's serializer, which needs a representati
 
 ## Notes
 
-`context.Results.Note(message, level)` records a timestamped `Info` or `Warning`, which is also logged. The first 100
+`context.Results.Note(message, level)` (JavaScript: `context.results.note(message, 'info' | 'warning')`) records a
+timestamped `Info` or `Warning`, which is also logged. The first 100
 are kept, each up to 1,024 characters.
 
 ## Tracking operations
@@ -72,6 +100,10 @@ options), counts and duration. With a label, the counts are also added to that n
 - Inserted documents are never recorded, only how many.
 - `context.Track(database)` does the same for `RunCommandAsync`.
 - `Collection` and `Database` on the wrappers give you the unwrapped objects for anything else.
+
+In **JavaScript** every write is tracked: collections from `db.collection(name, { label? })` record their operations,
+`db.command(...)` records its command, and an `aggregate` ending in `$out` or `$merge` is recorded as a `runCommand`
+with the collection's label.
 
 An operation that throws is recorded too, with its `error`, before the exception is rethrown. A bulk write or
 `insertMany` that fails part-way records the counts of what it applied before the error (with `IsOrdered = false`,
@@ -92,6 +124,14 @@ For operations like these, either don't track them (run them on `context.Databas
 await context.Track(context.Database, captureStatement: false).RunCommandAsync(
     new BsonDocument { { "createUser", "reporting" }, { "pwd", password }, { "roles", new BsonArray { "read" } } },
     cancellationToken: cancellationToken);
+```
+
+In JavaScript, every call is tracked, so pass the option instead:
+
+```js
+await db.command(
+  { createUser: 'reporting', pwd: password, roles: ['read'] },
+  { captureStatement: false });
 ```
 
 To leave statements out everywhere, set [`results.captureStatements: false`](../reference/Configuration.md#results), or
@@ -118,7 +158,7 @@ Results are kept when a migration fails:
 
 ## Rollbacks
 
-`DownAsync` can record results too. They're stored on the `rolledBack` history entry.
+`DownAsync` (JavaScript: `down`) can record results too. They're stored on the `rolledBack` history entry.
 
 ## Reading them back
 

@@ -8,6 +8,8 @@ search process, so `up` stops with an error if a definition declares one there.
 
 ## Declaring them
 
+**C#**
+
 ```csharp
 [ManagedCollection("products")]
 public sealed class Products : ICollectionDefinition<BsonDocument>
@@ -24,14 +26,28 @@ public sealed class Products : ICollectionDefinition<BsonDocument>
 }
 ```
 
+**JavaScript**
+
+```js
+export const products = collection('products', c => {
+  c.searchIndexes
+    .add('by_text', { mappings: { dynamic: true } })
+    .addVector('by_embedding', {
+      fields: [{ type: 'vector', path: 'embedding', numDimensions: 1536, similarity: 'cosine' }],
+    })
+    .ignore('adhoc_*');
+});
+```
+
 | Method | Declares |
 |---|---|
-| `Add(name, definition)` | An Atlas Search index. |
-| `AddVector(name, definition)` | A Vector Search index. |
-| `Ignore(pattern)` | Leaves matching names alone (`*` matches anything). |
+| `Add(name, definition)` / `add` | An Atlas Search index. |
+| `AddVector(name, definition)` / `addVector` | A Vector Search index. |
+| `Ignore(pattern)` / `ignore` | Leaves matching names alone (`*` matches anything). |
 
-The `definition` is the index's JSON `definition` document, as the Atlas API takes it: a raw JSON string, a
-`BsonDocument`, or an object. A search index is identified by its **name**, unique per collection.
+The `definition` is the index's JSON `definition` document, as the Atlas API takes it: in C#, a raw JSON string, a
+`BsonDocument`, or an object; in JavaScript, an object. A search index is identified by its **name**, unique per
+collection.
 
 ## What `up` does
 
@@ -56,7 +72,8 @@ an `analyzer` removed. The types a field is indexed as can be listed in any orde
 ## Undeclared and ignored search indexes
 
 - [`searchIndexes.prune`](../reference/Configuration.md#searchindexes) is `report` by default.
-  `collection.SearchIndexes.Prune = SearchIndexPrune.Drop` overrides it for one collection.
+  `collection.SearchIndexes.Prune = SearchIndexPrune.Drop` (JavaScript: `c.searchIndexes.prune = 'drop'`) overrides it
+  for one collection.
 - A declared search index never changes an ignored one: if the server's has the same name but a different type or
   definition, the collection is blocked until one of them changes. One that's exactly the same is fine, and one that
   isn't on the server yet is created.
