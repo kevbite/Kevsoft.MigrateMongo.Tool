@@ -203,7 +203,7 @@ public static class MigrateMongoRunner
             {
                 IMigrationEventSink sink = invocation.Json
                     ? new JsonLineEventSink(Console.Out)
-                    : new RendererEventSink(new ConsoleRenderer(Console.Out, !Console.IsOutputRedirected));
+                    : new RendererEventSink(new ConsoleRenderer(Console.Out, ConsoleRenderer.UseColor(Console.IsOutputRedirected)));
 
                 CommandResult result;
                 try

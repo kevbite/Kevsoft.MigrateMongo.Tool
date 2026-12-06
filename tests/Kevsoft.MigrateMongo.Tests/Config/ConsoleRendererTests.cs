@@ -7,6 +7,39 @@ namespace Kevsoft.MigrateMongo.Tests.Config;
 
 public sealed class ConsoleRendererTests
 {
+    [Theory]
+    [InlineData(false, null, null, true)]
+    [InlineData(true, null, null, false)]
+    [InlineData(false, "1", null, false)]
+    [InlineData(false, "0", null, false)] // any non-empty value turns colour off
+    [InlineData(false, "", null, true)] // an empty value doesn't
+    [InlineData(true, null, "1", true)]
+    [InlineData(true, null, "0", true)] // any non-empty value forces it on
+    [InlineData(true, null, "", false)] // an empty value doesn't
+    [InlineData(false, null, "1", true)]
+    [InlineData(true, "1", "1", false)] // NO_COLOR wins
+    [InlineData(false, "1", "1", false)]
+    public void Colour_follows_redirection_unless_NO_COLOR_or_FORCE_COLOR_say_otherwise(bool redirected, string? noColor, string? forceColor, bool expected)
+    {
+        var environment = new Dictionary<string, string?> { ["NO_COLOR"] = noColor, ["FORCE_COLOR"] = forceColor };
+
+        ConsoleRenderer.UseColor(redirected, name => environment.GetValueOrDefault(name)).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Colour_is_written_only_when_asked_for()
+    {
+        var coloured = new StringWriter();
+        var plain = new StringWriter();
+        var failed = new CommandResult { ExitCode = 1, Message = "Something failed." };
+
+        new ConsoleRenderer(coloured, color: true).RenderResult(failed);
+        new ConsoleRenderer(plain, color: false).RenderResult(failed);
+
+        coloured.ToString().ShouldContain("\u001b[");
+        plain.ToString().ShouldNotContain("\u001b[");
+    }
+
     [Fact]
     public void Plan_shows_the_direction_and_transaction_of_each_migration()
     {

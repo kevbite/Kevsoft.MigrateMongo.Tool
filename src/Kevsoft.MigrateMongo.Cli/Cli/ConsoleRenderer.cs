@@ -17,6 +17,17 @@ internal sealed class ConsoleRenderer(TextWriter output, bool color)
     // The error a failed migration or collection has shown, which the result's message would repeat.
     private string? _shownError;
 
+    /// <summary>
+    /// Whether to colour output written to a stream: only when it isn't redirected, unless <c>FORCE_COLOR</c> is set, and never
+    /// when <c>NO_COLOR</c> is set. Any non-empty value of either counts (https://no-color.org, https://force-color.org), and
+    /// <c>NO_COLOR</c> wins when both are set.
+    /// </summary>
+    public static bool UseColor(bool redirected) => UseColor(redirected, Environment.GetEnvironmentVariable);
+
+    /// <inheritdoc cref="UseColor(bool)"/>
+    internal static bool UseColor(bool redirected, Func<string, string?> environment) =>
+        string.IsNullOrEmpty(environment("NO_COLOR")) && (!redirected || !string.IsNullOrEmpty(environment("FORCE_COLOR")));
+
     public void Render(RunnerEvent e)
     {
         switch (e.Type)

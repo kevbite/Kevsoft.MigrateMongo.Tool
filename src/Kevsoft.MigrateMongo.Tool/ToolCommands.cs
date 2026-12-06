@@ -12,10 +12,10 @@ namespace Kevsoft.MigrateMongo.Tool;
 
 internal sealed class ToolCommands(string workingDirectory)
 {
-    private ConsoleRenderer _out = new(Console.Out, !Console.IsOutputRedirected);
+    private ConsoleRenderer _out = new(Console.Out, ConsoleRenderer.UseColor(Console.IsOutputRedirected));
 
     // Progress messages go to stderr in --json mode so stdout stays machine readable.
-    private ConsoleRenderer _progress = new(Console.Out, !Console.IsOutputRedirected);
+    private ConsoleRenderer _progress = new(Console.Out, ConsoleRenderer.UseColor(Console.IsOutputRedirected));
 
     public async Task<int> RunAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
@@ -763,7 +763,7 @@ internal sealed class ToolCommands(string workingDirectory)
         }
         else
         {
-            new ConsoleRenderer(Console.Error, !Console.IsErrorRedirected).Error(message);
+            new ConsoleRenderer(Console.Error, ConsoleRenderer.UseColor(Console.IsErrorRedirected)).Error(message);
         }
 
         return exitCode;
