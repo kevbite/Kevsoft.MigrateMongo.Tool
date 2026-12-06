@@ -14,12 +14,13 @@ try {
 
 const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit', windowsHide: false });
 
-// Ctrl+C reaches the binary from the terminal; this process waits for it to release its lock and exit rather than
-// exiting first. Signals sent only to this process are passed on.
+// Ctrl+C reaches the binary from the terminal too; this process waits for it to release its lock and exit rather than
+// exiting first. Interrupts are forwarded as well so ones sent only to this process aren't lost: the binary treats
+// the two arriving together as one.
 const forward = (signal) => () => child.kill(signal);
 const handlers = {
-  SIGINT: () => {},
-  SIGBREAK: () => {},
+  SIGINT: forward('SIGINT'),
+  SIGBREAK: forward('SIGBREAK'),
   SIGTERM: forward('SIGTERM'),
   SIGHUP: forward('SIGHUP'),
 };

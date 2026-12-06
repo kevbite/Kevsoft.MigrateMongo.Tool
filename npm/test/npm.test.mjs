@@ -136,6 +136,23 @@ test('the launcher passes SIGTERM on to the binary', { skip: process.platform ==
   assert.match(output, /stopping/);
 });
 
+test('the launcher passes an interrupt sent only to it on to the binary', { skip: process.platform === 'win32' && 'POSIX signals' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, [launcher, '-e', "process.on('SIGINT', () => { console.log('interrupted'); process.exit(4); }); console.log('ready'); setInterval(() => {}, 1000);"], {
+    env: { ...process.env, MIGRATE_MONGO_BINARY_PATH: process.execPath },
+  });
+  let output = '';
+  await new Promise((resolve) => child.stdout.on('data', (data) => {
+    output += data;
+    if (output.includes('ready')) resolve();
+  }));
+
+  child.kill('SIGINT');
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(code, 4);
+  assert.match(output, /interrupted/);
+});
+
 test('the build makes a package per platform found and points the main package at them', (t) => {
   const directory = temporaryDirectory(t);
   const binaries = join(directory, 'aot');
