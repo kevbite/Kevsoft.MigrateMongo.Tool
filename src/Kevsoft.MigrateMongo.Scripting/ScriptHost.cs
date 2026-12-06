@@ -1151,7 +1151,7 @@ internal sealed class SnapshotModuleLoader(string root) : Jint.Runtime.Modules.D
     Jint.Runtime.Modules.Module Jint.Runtime.Modules.IModuleLoader.LoadModule(Engine engine, Jint.Runtime.Modules.ResolvedSpecifier resolved)
     {
         if (resolved.Uri is { IsFile: true } uri && Path.GetFullPath(uri.LocalPath) is var path
-            && !_snapshots.ContainsKey(path) && ScriptMigrationSource.IsTypeScriptFile(path) && File.Exists(path))
+            && !_snapshots.ContainsKey(path) && ScriptFiles.IsTypeScript(path) && File.Exists(path))
         {
             Snapshot(path, TypeScriptEraser.Erase(File.ReadAllText(path), Path.GetRelativePath(_root, path).Replace('\\', '/')));
         }

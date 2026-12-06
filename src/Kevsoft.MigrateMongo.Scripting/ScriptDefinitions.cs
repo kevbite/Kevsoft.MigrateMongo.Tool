@@ -14,8 +14,8 @@ internal static class ScriptDefinitions
         var name = definition["name"].AsString;
         return definition["kind"].AsString switch
         {
-            "collection" => CollectionDescriptor.Create(name, ScriptMigrationSource.SourceName, origin, builder => Collection(builder, definition, origin)),
-            "view" => CollectionDescriptor.CreateView(name, definition["on"].AsString, ScriptMigrationSource.SourceName, origin, builder => View(builder, definition, origin)),
+            "collection" => CollectionDescriptor.Create(name, ScriptFiles.SourceName, origin, builder => Collection(builder, definition, origin)),
+            "view" => CollectionDescriptor.CreateView(name, definition["on"].AsString, ScriptFiles.SourceName, origin, builder => View(builder, definition, origin)),
             var kind => throw new ScriptException($"{origin}: unknown definition kind '{kind}'."),
         };
     }
