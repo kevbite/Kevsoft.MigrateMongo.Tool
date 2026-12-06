@@ -266,6 +266,11 @@ public static class MigrateMongoRunner
 
         try
         {
+            if (config.Project is not null && config.Scripts is not null)
+            {
+                throw new ConfigException("Set either 'project' (C# migrations) or 'scripts' (JavaScript or TypeScript migrations), not both.");
+            }
+
             ConfigLoader.EnsureConnectable(config);
             var engineOptions = CreateEngineOptions(config, tool);
             var (migrations, collections) = MigrationDiscovery.Discover(options, entryAssembly, config.Scripts, cancellationToken);
