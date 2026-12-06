@@ -10,7 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Kevsoft.MigrateMongo.Cli\Kevsoft.MigrateMongo.Cli.csproj" />
     <ProjectReference Include="..\Kevsoft.MigrateMongo.MongoDriver\Kevsoft.MigrateMongo.MongoDriver.csproj" />
-    <ProjectReference Include="..\Kevsoft.MigrateMongo.Scripting\Kevsoft.MigrateMongo.Scripting.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -18,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="migrate-mongo" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Tests" />
   </ItemGroup>
 

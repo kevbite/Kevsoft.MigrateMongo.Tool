@@ -41,6 +41,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Kevsoft.MigrateMongo.Cli\Kevsoft.MigrateMongo.Cli.csproj" />
     <ProjectReference Include="..\Kevsoft.MigrateMongo.Runner\Kevsoft.MigrateMongo.Runner.csproj" />
+    <ProjectReference Include="..\Kevsoft.MigrateMongo.Scripting\Kevsoft.MigrateMongo.Scripting.csproj" />
     <ProjectReference Include="..\Kevsoft.MigrateMongo.Tunnel\Kevsoft.MigrateMongo.Tunnel.csproj" />
   </ItemGroup>
 

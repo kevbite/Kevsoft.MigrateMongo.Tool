@@ -9,7 +9,6 @@ using Kevsoft.MigrateMongo.Engine;
 using Kevsoft.MigrateMongo.MongoDriver;
 using Kevsoft.MigrateMongo.Protocol;
 using Kevsoft.MigrateMongo.Runner;
-using Kevsoft.MigrateMongo.Scripting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
@@ -36,6 +35,22 @@ public sealed class MigrateMongoRunnerOptions
     /// runs the migrations: the tool opens the tunnel itself.
     /// </summary>
     public IMongoTunnelProvider? TunnelProvider { get; set; }
+
+    /// <summary>
+    /// Loads a config's <c>scripts</c> folder. Only the migrate-mongo tool sets it, when it runs a scripts project as its own
+    /// runner; without it the runner refuses such a config, keeping script support out of C# runners.
+    /// </summary>
+    internal ScriptsLoader? ScriptsLoader { get; set; }
+}
+
+/// <summary>Loads the migrations and collection definitions in a config's <c>scripts</c> folder.</summary>
+internal sealed class ScriptsLoader
+{
+    /// <summary>Creates the source for a scripts folder; throws <see cref="MigrationSourceException"/> if it can't.</summary>
+    public required Func<string, CancellationToken, IMigrationSource> CreateSource { get; init; }
+
+    /// <summary>The warning shown when a scripts folder has no migrations or collection definitions.</summary>
+    public required Func<string, string> NothingFoundMessage { get; init; }
 }
 
 /// <summary>
@@ -186,12 +201,6 @@ public static class MigrateMongoRunner
                                ?? ConfigLoader.Find(null, AppContext.BaseDirectory)
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
-                    if (config.Scripts is not null)
-                    {
-                        throw new ConfigException(
-                            $"{path} sets 'scripts' (JavaScript or TypeScript migrations), which a C# runner can't run; use `migrate-mongo` instead, or remove 'scripts' for a C# project.");
-                    }
-
                     using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct);
                     result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct);
                 }
@@ -266,14 +275,19 @@ public static class MigrateMongoRunner
 
         try
         {
-            if (config.Project is not null && config.Scripts is not null)
+            if (config.Scripts is not null && (options.ScriptsLoader is null || config.Project is not null))
             {
-                throw new ConfigException("Set either 'project' (C# migrations) or 'scripts' (JavaScript or TypeScript migrations), not both.");
+                throw new ConfigException(
+                    "The config sets 'scripts', which a C# runner can't run; run it with the migrate-mongo tool, or remove 'scripts' for a C# project.");
             }
 
             ConfigLoader.EnsureConnectable(config);
             var engineOptions = CreateEngineOptions(config, tool);
-            var (migrations, collections) = MigrationDiscovery.Discover(options, entryAssembly, config.Scripts, cancellationToken);
+
+            // A scripts project has only its scripts: no compiled migrations are looked for.
+            var (migrations, collections) = config.Scripts is not null
+                ? Load(options.ScriptsLoader!.CreateSource(config.Scripts, cancellationToken))
+                : MigrationDiscovery.Discover(options, entryAssembly);
             if (migrations.Count == 0 && collections.Count == 0 && command is not ("unlock" or "history" or "show"))
             {
                 // Silence here would hide a build that skipped the source generator: `up` would report nothing to do.
@@ -282,9 +296,7 @@ public static class MigrateMongoRunner
                     Type = EventTypes.Log,
                     Level = "warning",
                     Message = config.Scripts is not null
-                        ? $"No migrations or collection definitions were found in {config.Scripts}. Add scripts to its " +
-                          $"{ScriptMigrationSource.MigrationsFolder}/ and {ScriptMigrationSource.CollectionsFolder}/ folders, " +
-                          "e.g. with 'migrate-mongo create <name>'."
+                        ? options.ScriptsLoader!.NothingFoundMessage(config.Scripts)
                         : "No migrations or collection definitions were found. If you expected some, check the build " +
                           "output for warning CS9057 (the compiler is too old for the Kevsoft.MigrateMongo source " +
                           "generator), or add the assembly that contains them to MigrateMongoRunnerOptions.Assemblies.",
@@ -317,7 +329,7 @@ public static class MigrateMongoRunner
         {
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = e.Message };
         }
-        catch (ScriptException e)
+        catch (MigrationSourceException e)
         {
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = e.Message };
         }
@@ -330,6 +342,9 @@ public static class MigrateMongoRunner
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"{e.GetType().Name}: {e.Message}" };
         }
     }
+
+    private static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Load(IMigrationSource source) =>
+        (source.GetMigrations().ToList(), source.GetCollections().ToList());
 
     private static EngineOptions CreateEngineOptions(ResolvedConfig config, string? tool) => new()
     {

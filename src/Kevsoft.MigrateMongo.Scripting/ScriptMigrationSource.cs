@@ -45,6 +45,11 @@ public sealed class ScriptMigrationSource : IMigrationSource
     /// <summary>The root folder, as a full path.</summary>
     public string Root => _root;
 
+    /// <summary>The warning for a scripts folder with no migrations or collection definitions.</summary>
+    public static string NothingFoundMessage(string root) =>
+        $"No migrations or collection definitions were found in {root}. Add scripts to its {MigrationsFolder}/ and " +
+        $"{CollectionsFolder}/ folders, e.g. with 'migrate-mongo create <name>'.";
+
     /// <summary>
     /// Whether a file name is a script that's discovered as a migration or definition: <c>.js</c>, <c>.ts</c> or
     /// <c>.mts</c>, but not a <c>.d.ts</c> declaration file.

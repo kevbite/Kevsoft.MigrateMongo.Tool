@@ -4,7 +4,7 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>JavaScript migrations and collection definitions for Kevsoft.MigrateMongo, run with the Jint engine. The migrate-mongo tool runs them directly, and the Runner loads them alongside C# migrations from the config's scripts folder.</Description>
+    <Description>JavaScript migrations and collection definitions for Kevsoft.MigrateMongo, run with the Jint engine. The migrate-mongo tool runs them from the config's scripts folder; C# runners and Hosting don't depend on it.</Description>
   </PropertyGroup>
 
   <ItemGroup>
