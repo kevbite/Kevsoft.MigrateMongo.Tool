@@ -422,7 +422,8 @@ public sealed class MigrationGeneratorTests
         collections.Select(c => (c.Name, c.Source, c.Origin)).ShouldBe([("orders", "csharp", "App.Orders"), ("users", "csharp", "App.Users")]);
 
         var greeterType = assembly!.GetType("App.Greeter")!;
-        var database = new MongoDB.Driver.MongoClient("mongodb://localhost:27017").GetDatabase("generated");
+        using var client = new MongoDB.Driver.MongoClient("mongodb://localhost:27017");
+        var database = client.GetDatabase("generated");
         var users = collections.Single(c => c.Name == "users").Declare(new Services(new() { [greeterType] = Activator.CreateInstance(greeterType)! }), database);
         users.Indexes.ShouldHaveSingleItem().Options.ShouldBe(new MongoDB.Bson.BsonDocument("unique", true));
         Should.Throw<InvalidOperationException>(() => collections.Single(c => c.Name == "users").Declare(new Services([]), database))
@@ -499,7 +500,8 @@ public sealed class MigrationGeneratorTests
         var collections = MigrationRegistry.ForAssembly(assembly!)!.GetCollections();
         collections.Select(c => (c.Name, c.Origin, c.ViewOn)).ShouldBe([("open_orders", "App.OpenOrders", "orders"), ("orders", "App.Orders", (string?)null)]);
 
-        var database = new MongoDB.Driver.MongoClient("mongodb://localhost:27017").GetDatabase("generated");
+        using var client = new MongoDB.Driver.MongoClient("mongodb://localhost:27017");
+        var database = client.GetDatabase("generated");
         var view = collections.First().Declare(new Services([]), database).View.ShouldNotBeNull();
         (view.ViewOn, view.Pipeline.ShouldHaveSingleItem()).ShouldBe(("orders", MongoDB.Bson.BsonDocument.Parse("""{ "$match": { "status": "open" } }""")));
     }

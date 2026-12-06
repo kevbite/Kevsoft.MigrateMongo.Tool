@@ -33,4 +33,20 @@ public sealed class MongoTunnelOptions
     public Action<string>? Warn { get; init; }
 }
 
-public sealed class MongoTunnelException(string message, Exception? innerException = null) : Exception(message, innerException);
+/// <summary>The tunnel couldn't be opened.</summary>
+public sealed class MongoTunnelException : Exception
+{
+    public MongoTunnelException()
+    {
+    }
+
+    public MongoTunnelException(string message)
+        : base(message)
+    {
+    }
+
+    public MongoTunnelException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

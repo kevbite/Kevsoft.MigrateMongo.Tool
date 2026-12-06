@@ -588,7 +588,7 @@ internal static class CollectionOptionsPlanner
             { "onUnchangeable", declaration.OnUnchangeable?.ToString() ?? "" },
             { "onConvertToCapped", declaration.OnConvertToCapped?.ToString() ?? "" },
         }.ToJson(Canonical);
-        return "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     private static string Summary(BsonDocument options) =>

@@ -408,7 +408,7 @@ public sealed class CollectionEngineTests
     [Fact]
     public async Task Allowances_and_hidden_indexes_are_passed_to_the_plan()
     {
-        _store.CollectionStates["users"] = new StoredCollectionState { Name = "users", Declaration = "sha256:in-sync", Hidden = new() { ["old_1"] = DateTime.UnixEpoch } };
+        _store.CollectionStates["users"] = new StoredCollectionState { Name = "users", Declaration = "sha256:in-sync", Hidden = new Dictionary<string, DateTime> { ["old_1"] = DateTime.UnixEpoch } };
 
         await Engine([], "users", "orders").ExecuteAsync("plan", new CommandArguments
         {
@@ -616,7 +616,7 @@ public sealed class CollectionEngineTests
 
         var result = await EngineFor([Collections.Create("orders"), View("active", "customers")], "report").ExecuteAsync("plan", new CommandArguments(), CancellationToken.None);
 
-        var undeclared = result.Collections.ShouldNotBeNull().Last();
+        var undeclared = result.Collections.ShouldNotBeNull()[^1];
         (undeclared.Name, undeclared.Kind, undeclared.State).ShouldBe(("(undeclared)", "undeclared", "inSync"));
         undeclared.Changes.Select(c => (c.Action, c.Index)).ShouldBe([("keep", "leftover")]);
         result.Issues.ShouldNotBeNull().Where(i => i.Kind == "undeclaredCollection").Select(i => i.Message).ShouldBe(["leftover isn't declared: not declared (3 documents)."]);

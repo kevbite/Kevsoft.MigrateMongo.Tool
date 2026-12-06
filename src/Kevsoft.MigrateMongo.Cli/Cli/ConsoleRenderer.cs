@@ -189,7 +189,7 @@ internal sealed class ConsoleRenderer(TextWriter output, bool color)
 
     public void Warning(string message) => WriteLine(Paint($"⚠ {message}", Yellow));
 
-    private void WriteHistoryTable(List<HistoryRecord> history)
+    private void WriteHistoryTable(IReadOnlyList<HistoryRecord> history)
     {
         var withResults = history.Any(h => HasResults(h.Output));
         WriteTable(
@@ -405,7 +405,7 @@ internal sealed class ConsoleRenderer(TextWriter output, bool color)
         collection.ViewOn is { } on ? $"{collection.Name}   (view on {on})" : collection.Name;
 
     /// <summary>One line per change, e.g. <c>+ create   status_1   { status: 1 }</c>.</summary>
-    private void WriteChanges(List<IndexChangeInfo> changes, string indent)
+    private void WriteChanges(IReadOnlyList<IndexChangeInfo> changes, string indent)
     {
         var width = changes.Max(c => c.Index.Length);
         var actionWidth = Math.Max(8, changes.Max(c => c.Action.Length));
@@ -457,7 +457,7 @@ internal sealed class ConsoleRenderer(TextWriter output, bool color)
     };
 
     /// <summary>e.g. <c>1 create · 2 hide · 1 kept</c>.</summary>
-    private static string ChangeCounts(List<IndexChangeInfo> changes) =>
+    private static string ChangeCounts(IReadOnlyList<IndexChangeInfo> changes) =>
         string.Join(" · ", changes
             .GroupBy(c => c.Action)
             .Select(g => $"{g.Count().ToString(CultureInfo.InvariantCulture)} {g.Key switch { IndexActions.Keep => "kept", IndexActions.Skip => "skipped", _ => g.Key }}"));

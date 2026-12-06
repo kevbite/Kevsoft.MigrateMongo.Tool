@@ -24,10 +24,10 @@ public sealed class MigrateMongoRunnerOptions
     /// Assemblies to load C# migrations from. When empty, the entry assembly and the assemblies it references are scanned
     /// for source-generated migrations.
     /// </summary>
-    public List<Assembly> Assemblies { get; } = [];
+    public IList<Assembly> Assemblies { get; } = [];
 
     /// <summary>Additional migration sources (e.g. non C# loaders).</summary>
-    public List<IMigrationSource> Sources { get; } = [];
+    public IList<IMigrationSource> Sources { get; } = [];
 
     /// <summary>
     /// Opens the config's <c>tunnel</c> when run standalone (including as a bundle). Reference
@@ -69,16 +69,16 @@ public static class MigrateMongoRunner
 
         if (args.Length > 0 && args[0] == ProtocolVersions.HandshakeArgument)
         {
-            Console.Out.WriteLine(JsonSerializer.Serialize(Handshake(), ProtocolJsonContext.Default.HandshakeInfo));
+            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(Handshake(), ProtocolJsonContext.Default.HandshakeInfo)).ConfigureAwait(false);
             return ExitCodes.Success;
         }
 
         if (args.Length > 1 && args[0] == ProtocolVersions.ProtocolArgument)
         {
-            return await RunProtocolAsync(args[1], options, entryAssembly);
+            return await RunProtocolAsync(args[1], options, entryAssembly).ConfigureAwait(false);
         }
 
-        return await RunStandaloneAsync(args, options, entryAssembly);
+        return await RunStandaloneAsync(args, options, entryAssembly).ConfigureAwait(false);
     }
 
     public static string LibraryVersion => VersionOf(typeof(MigrateMongoRunner).Assembly);
@@ -94,7 +94,9 @@ public static class MigrateMongoRunner
     private static async Task<int> RunProtocolAsync(string protocolArgument, MigrateMongoRunnerOptions options, Assembly? entryAssembly)
     {
         // Anything migrations write to Console goes to stderr so stdout only carries protocol messages.
-        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+        await using var disposeStdout = stdout.ConfigureAwait(false);
+        stdout.AutoFlush = true;
         Console.SetOut(Console.Error);
         var sink = new JsonLineEventSink(stdout);
 
@@ -108,8 +110,12 @@ public static class MigrateMongoRunner
             return ExitCodes.ProtocolMismatch;
         }
 
+        // Not disposed: after the request, a background task keeps reading stdin for a "cancel" message until the process
+        // exits, and may still be in a read when this method returns.
+#pragma warning disable CA2000
         var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-        var line = await stdin.ReadLineAsync();
+#pragma warning restore CA2000
+        var line = await stdin.ReadLineAsync().ConfigureAwait(false);
         RunnerRequest? request;
         try
         {
@@ -142,7 +148,7 @@ public static class MigrateMongoRunner
             // A "cancel" message, or stdin closing (the tool went away), cancels the run.
             try
             {
-                while (await stdin.ReadLineAsync() is { } control)
+                while (await stdin.ReadLineAsync().ConfigureAwait(false) is { } control)
                 {
                     var message = JsonSerializer.Deserialize(control, ProtocolJsonContext.Default.RunnerControl);
                     if (message?.Type == "cancel")
@@ -158,14 +164,14 @@ public static class MigrateMongoRunner
 
             try
             {
-                await cancellation.CancelAsync();
+                await cancellation.CancelAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
             }
         });
 
-        var result = await ExecuteAsync(request.Command, request.Arguments, request.Config, request.Tool, options, entryAssembly, sink, cancellation.Token);
+        var result = await ExecuteAsync(request.Command, request.Arguments, request.Config, request.Tool, options, entryAssembly, sink, cancellation.Token).ConfigureAwait(false);
         sink.Result(result);
         return result.ExitCode;
     }
@@ -202,8 +208,8 @@ public static class MigrateMongoRunner
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
                     EnsureRunnable(config, options);
-                    using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct);
-                    result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct);
+                    using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct).ConfigureAwait(false);
+                    result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct).ConfigureAwait(false);
                 }
                 catch (ConfigException e)
                 {
@@ -219,7 +225,7 @@ public static class MigrateMongoRunner
             });
 
         // System.CommandLine's own handler would end the process 2s after Ctrl+C/SIGTERM, before the lock is released.
-        return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token);
+        return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token).ConfigureAwait(false);
     }
 
     private static void EnsureRunnable(ResolvedConfig config, MigrateMongoRunnerOptions options)
@@ -257,7 +263,7 @@ public static class MigrateMongoRunner
             config.Tunnel,
             config.MongoUrl,
             new MongoTunnelOptions { DriverVersion = MongoDriverBackend.DriverVersion, SkipHostKeyCheck = skipHostKeyCheck, Warn = m => Log("warning", m) },
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         if (skipHostKeyCheck)
         {
             Log("warning", "The SSH server's host key was not verified (--insecure-skip-host-key-check).");
@@ -316,14 +322,16 @@ public static class MigrateMongoRunner
             services.AddSingleton<IMongoClient>(_ => backend!.Client);
             services.AddSingleton<IMongoDatabase>(_ => backend!.Database);
             options.ConfigureServices?.Invoke(services);
-            await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+            var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+            await using var disposeProvider = provider.ConfigureAwait(false);
 
-            await using var scope = provider.CreateAsyncScope();
+            var scope = provider.CreateAsyncScope();
+            await using var disposeScope = scope.ConfigureAwait(false);
             backend = MongoDriverBackend.Create(config, scope.ServiceProvider, loggerFactory);
             try
             {
                 var engine = new MigrationEngine(backend.Store, backend.Executor, migrations, engineOptions, sink, collections: collections);
-                return await engine.ExecuteAsync(command, arguments, cancellationToken);
+                return await engine.ExecuteAsync(command, arguments, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

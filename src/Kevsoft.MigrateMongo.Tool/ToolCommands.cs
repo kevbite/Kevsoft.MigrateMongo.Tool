@@ -241,9 +241,12 @@ internal sealed class ToolCommands(string workingDirectory)
         string? template = null;
         if (!invocation.Minimal && config.MigrationTemplate is { } templatePath)
         {
-            template = File.Exists(templatePath)
-                ? File.ReadAllText(templatePath)
-                : throw new ConfigException($"Migration template '{templatePath}' (migrationTemplate in {configPath}) was not found.");
+            if (!File.Exists(templatePath))
+            {
+                throw new ConfigException($"Migration template '{templatePath}' (migrationTemplate in {configPath}) was not found.");
+            }
+
+            template = await File.ReadAllTextAsync(templatePath, cancellationToken);
         }
 
         var migrationsDirectory = Path.Combine(Path.GetDirectoryName(projectFile)!, "Migrations");
@@ -255,11 +258,11 @@ internal sealed class ToolCommands(string workingDirectory)
         var rootNamespace = Scaffolding.ToNamespace(Path.GetFileNameWithoutExtension(projectFile));
         var @namespace = rootNamespace + ".Migrations";
         var name = Scaffolding.ToKebabCase(className);
-        File.WriteAllText(path, template is not null
+        await File.WriteAllTextAsync(path, template is not null
             ? Scaffolding.RenderMigrationTemplate(template, @namespace, id, className, name)
             : invocation.Minimal
                 ? Scaffolding.MinimalMigrationFile(@namespace, id, className, name)
-                : Scaffolding.MigrationFile(@namespace, id, className, name));
+                : Scaffolding.MigrationFile(@namespace, id, className, name), cancellationToken);
 
         if (invocation.Json)
         {
@@ -375,8 +378,8 @@ internal sealed class ToolCommands(string workingDirectory)
             cancellationToken);
         if (result.ExitCode != 0)
         {
-            Console.Error.WriteLine(result.StandardOutput.Trim());
-            Console.Error.WriteLine(result.StandardError.Trim());
+            await Console.Error.WriteLineAsync(result.StandardOutput.Trim());
+            await Console.Error.WriteLineAsync(result.StandardError.Trim());
             throw new ToolException(ExitCodes.BuildFailed, $"Publishing {Relative(projectFile)} for {runtimeIdentifier} failed.");
         }
 
@@ -568,7 +571,7 @@ internal sealed class ToolCommands(string workingDirectory)
 
             if (runnerEvent is null)
             {
-                Console.Error.WriteLine(line);
+                await Console.Error.WriteLineAsync(line);
                 continue;
             }
 
@@ -579,8 +582,8 @@ internal sealed class ToolCommands(string workingDirectory)
 
             if (json)
             {
-                Console.Out.WriteLine(line);
-                Console.Out.Flush();
+                await Console.Out.WriteLineAsync(line);
+                await Console.Out.FlushAsync(CancellationToken.None);
             }
             else
             {
@@ -639,8 +642,8 @@ internal sealed class ToolCommands(string workingDirectory)
             cancellationToken);
         if (result.ExitCode != 0)
         {
-            Console.Error.WriteLine(result.StandardOutput.Trim());
-            Console.Error.WriteLine(result.StandardError.Trim());
+            await Console.Error.WriteLineAsync(result.StandardOutput.Trim());
+            await Console.Error.WriteLineAsync(result.StandardError.Trim());
             throw new ToolException(ExitCodes.BuildFailed, $"Building {Relative(projectFile)} failed.");
         }
 

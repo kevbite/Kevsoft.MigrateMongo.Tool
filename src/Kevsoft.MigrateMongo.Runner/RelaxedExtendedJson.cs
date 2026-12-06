@@ -66,7 +66,7 @@ internal static class RelaxedExtendedJson
         return relaxed.RootElement.Clone();
     }
 
-    private static void Relax(List<IndexChangeInfo>? changes)
+    private static void Relax(IReadOnlyList<IndexChangeInfo>? changes)
     {
         foreach (var change in changes ?? [])
         {

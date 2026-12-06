@@ -19,7 +19,7 @@ internal static class CollectionOptionsApplier
             // has its own recovery path rather than the straight run-each-command loop.
             if (change.Info.Action == IndexActions.RecreateView)
             {
-                await RecreateViewAsync(database, change, cancellationToken);
+                await RecreateViewAsync(database, change, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
@@ -28,7 +28,7 @@ internal static class CollectionOptionsApplier
                 var statement = change.Previous is { } previous
                     ? new BsonDocument { { "command", command }, { "previous", previous } }
                     : null;
-                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken);
+                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -48,16 +48,16 @@ internal static class CollectionOptionsApplier
         var dropStatement = change.Previous is { } previous
             ? new BsonDocument { { "command", drop }, { "previous", previous } }
             : null;
-        await database.RunCommandAsync(drop, recordStatement: dropStatement, cancellationToken: CancellationToken.None);
+        await database.RunCommandAsync(drop, recordStatement: dropStatement, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         try
         {
-            await database.RunCommandAsync(create, cancellationToken: cancellationToken);
+            await database.RunCommandAsync(create, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             try
             {
-                await database.RunCommandAsync(RestoreView(name, change.Previous!), cancellationToken: CancellationToken.None);
+                await database.RunCommandAsync(RestoreView(name, change.Previous!), cancellationToken: CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception restoreError) when (restoreError is MongoException or TimeoutException)
             {

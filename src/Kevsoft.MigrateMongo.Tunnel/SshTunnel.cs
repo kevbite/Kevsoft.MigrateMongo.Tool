@@ -11,7 +11,7 @@ namespace Kevsoft.MigrateMongo.Tunnel;
 public sealed class SshTunnelProvider : IMongoTunnelProvider
 {
     public async Task<IMongoTunnel> OpenAsync(TunnelConfig config, string mongoUrl, MongoTunnelOptions options, CancellationToken cancellationToken) =>
-        await SshTunnel.OpenAsync(config, mongoUrl, options.DriverVersion, options.SkipHostKeyCheck, options.Warn ?? (_ => { }), cancellationToken);
+        await SshTunnel.OpenAsync(config, mongoUrl, options.DriverVersion, options.SkipHostKeyCheck, options.Warn ?? (_ => { }), cancellationToken).ConfigureAwait(false);
 }
 
 /// <summary>An SSH connection to a bastion host with a forwarded port the MongoDB driver connects through.</summary>
@@ -83,7 +83,7 @@ internal sealed class SshTunnel : IMongoTunnel
 
         try
         {
-            await client.ConnectAsync(cancellationToken);
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
             client.AddForwardedPort(port);
             port.Exception += (_, e) => warn($"SSH tunnel: {e.Exception.Message}");
             port.Start();

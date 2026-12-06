@@ -47,8 +47,8 @@ public sealed class MongoMigrationExecutor(
             return _namespaces;
         }
 
-        using var cursor = await CollectionsDatabase.ListCollectionsAsync(cancellationToken: cancellationToken);
-        var entries = await cursor.ToListAsync(cancellationToken);
+        using var cursor = await CollectionsDatabase.ListCollectionsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var entries = await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
         return _namespaces = entries
             .Where(e => e.GetValue("name", BsonNull.Value) is BsonString { Value.Length: > 0 })
             .ToDictionary(e => e["name"].AsString, StringComparer.Ordinal);
@@ -62,13 +62,13 @@ public sealed class MongoMigrationExecutor(
 
     public async Task<CollectionPlan> PlanUndeclaredAsync(UndeclaredPolicy policy, CancellationToken cancellationToken)
     {
-        var (_, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken);
+        var (_, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken).ConfigureAwait(false);
         return new CollectionPlan { Changes = changes };
     }
 
     public async Task<UndeclaredApplyResult> ApplyUndeclaredAsync(UndeclaredPolicy policy, MigrationRunInfo run, OutputOptions options, Func<UndeclaredDrop, Task> onDropped, CancellationToken cancellationToken)
     {
-        var (entries, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken);
+        var (entries, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken).ConfigureAwait(false);
         var result = new UndeclaredApplyResult { Plan = new CollectionPlan { Changes = [] } };
         foreach (var change in changes)
         {
@@ -96,7 +96,7 @@ public sealed class MongoMigrationExecutor(
                 {
                     // The plan counted roughly; a document written since keeps the collection.
                     var collection = CollectionsDatabase.GetCollection<BsonDocument>(name);
-                    var count = await collection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, new CountOptions { Limit = 1 }, cancellationToken);
+                    var count = await collection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, new CountOptions { Limit = 1 }, cancellationToken).ConfigureAwait(false);
                     if (count > 0)
                     {
                         result.Plan.Changes.Add(new IndexChangeInfo
@@ -109,11 +109,11 @@ public sealed class MongoMigrationExecutor(
                         continue;
                     }
 
-                    using var cursor = await collection.Indexes.ListAsync(cancellationToken);
-                    statement["indexes"] = new BsonArray(await cursor.ToListAsync(cancellationToken));
+                    using var cursor = await collection.Indexes.ListAsync(cancellationToken).ConfigureAwait(false);
+                    statement["indexes"] = new BsonArray(await cursor.ToListAsync(cancellationToken).ConfigureAwait(false));
                 }
 
-                await context.Track(context.Database).RunCommandAsync(new BsonDocument("drop", name), recordStatement: statement, cancellationToken: cancellationToken);
+                await context.Track(context.Database).RunCommandAsync(new BsonDocument("drop", name), recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
                 NamespacesChanged();
                 result.Plan.Changes.Add(change);
                 drop = new UndeclaredDrop
@@ -138,7 +138,7 @@ public sealed class MongoMigrationExecutor(
 
             result.Drops.Add(drop);
             // Record this drop durably before the next one runs, so a later cancellation can't lose it.
-            await onDropped(drop);
+            await onDropped(drop).ConfigureAwait(false);
         }
 
         return result;
@@ -151,12 +151,12 @@ public sealed class MongoMigrationExecutor(
             return ([], []);
         }
 
-        var entries = UndeclaredPlanner.Undeclared((await NamespacesAsync(cancellationToken)).Values, DeclaredWithDependencies(policy), policy.Ignore, stateCollection);
+        var entries = UndeclaredPlanner.Undeclared((await NamespacesAsync(cancellationToken).ConfigureAwait(false)).Values, DeclaredWithDependencies(policy), policy.Ignore, stateCollection);
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var entry in entries.Where(e => !UndeclaredPlanner.IsView(e)))
         {
             var name = entry["name"].AsString;
-            counts[name] = await CollectionsDatabase.GetCollection<BsonDocument>(name).EstimatedDocumentCountAsync(cancellationToken: cancellationToken);
+            counts[name] = await CollectionsDatabase.GetCollection<BsonDocument>(name).EstimatedDocumentCountAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         return (entries, UndeclaredPlanner.Plan(entries, policy.Prune, counts));
@@ -199,7 +199,7 @@ public sealed class MongoMigrationExecutor(
 
     public async Task<CollectionPlan> PlanCollectionAsync(CollectionDescriptor collection, CollectionPolicy policy, CancellationToken cancellationToken)
     {
-        var (options, index, search) = await PlanAllAsync(collection, policy, cancellationToken);
+        var (options, index, search) = await PlanAllAsync(collection, policy, cancellationToken).ConfigureAwait(false);
         return Merge(options, index, search);
     }
 
@@ -211,7 +211,7 @@ public sealed class MongoMigrationExecutor(
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var (collectionOptions, index, search) = await PlanAllAsync(collection, policy, cancellationToken);
+        var (collectionOptions, index, search) = await PlanAllAsync(collection, policy, cancellationToken).ConfigureAwait(false);
         var plan = Merge(collectionOptions, index, search);
         if (plan.Invalid || plan.Problems.Count > 0)
         {
@@ -224,7 +224,7 @@ public sealed class MongoMigrationExecutor(
         {
             if (collectionOptions is not null)
             {
-                await CollectionOptionsApplier.ApplyAsync(context, collectionOptions, cancellationToken);
+                await CollectionOptionsApplier.ApplyAsync(context, collectionOptions, cancellationToken).ConfigureAwait(false);
                 NamespacesChanged();
 
                 // Creating the collection sets the default collation its indexes inherit, and convertToCapped keeps only _id_,
@@ -232,9 +232,9 @@ public sealed class MongoMigrationExecutor(
                 if (collectionOptions.Changes.Any(c => c.Info.Action is IndexActions.CreateCollection or IndexActions.ConvertToCapped))
                 {
                     var declaration = collection.Declare(services, database);
-                    var existing = await ListCollectionAsync(declaration.Name, cancellationToken);
-                    index = await PlanIndexesAsync(declaration, existing, policy, cancellationToken);
-                    search = await PlanSearchAsync(declaration, policy, cancellationToken);
+                    var existing = await ListCollectionAsync(declaration.Name, cancellationToken).ConfigureAwait(false);
+                    index = await PlanIndexesAsync(declaration, existing, policy, cancellationToken).ConfigureAwait(false);
+                    search = await PlanSearchAsync(declaration, policy, cancellationToken).ConfigureAwait(false);
                     plan = Merge(collectionOptions, index, search);
                     if (plan.Problems.Count > 0)
                     {
@@ -243,10 +243,10 @@ public sealed class MongoMigrationExecutor(
                 }
             }
 
-            await IndexApplier.ApplyAsync(context, collection.Name, index, cancellationToken);
+            await IndexApplier.ApplyAsync(context, collection.Name, index, cancellationToken).ConfigureAwait(false);
             if (search is not null)
             {
-                await SearchIndexApplier.ApplyAsync(context, collection.Name, search, policy.SearchWaitForReady, policy.SearchWaitTimeout, timeProvider, cancellationToken);
+                await SearchIndexApplier.ApplyAsync(context, collection.Name, search, policy.SearchWaitForReady, policy.SearchWaitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception e)
@@ -320,7 +320,7 @@ public sealed class MongoMigrationExecutor(
     }
 
     private static string CombineDeclaration(string first, string second) =>
-        "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(first + "\n" + second))).ToLowerInvariant();
+        "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(first + "\n" + second)));
 
     private async Task<(CollectionOptionsPlan? Options, IndexPlan Index, SearchIndexPlan? Search)> PlanAllAsync(
         CollectionDescriptor collection,
@@ -337,34 +337,34 @@ public sealed class MongoMigrationExecutor(
             return (null, IndexPlan.InvalidPlan($"{collection.Name}: {e.Message}"), null);
         }
 
-        var existing = await ListCollectionAsync(declaration.Name, cancellationToken);
+        var existing = await ListCollectionAsync(declaration.Name, cancellationToken).ConfigureAwait(false);
         if (declaration.View is { } view)
         {
             BsonDocument? filled = null;
             if (existing is not null && view.Collation is { } collation && collation.GetValue("locale", "simple") != "simple")
             {
                 // A view won't explain a query with a collation other than its own, so a name that doesn't exist is used.
-                filled = await ExplainCollationAsync(CollationProbe, collation, cancellationToken);
+                filled = await ExplainCollationAsync(CollationProbe, collation, cancellationToken).ConfigureAwait(false);
             }
 
             return (ViewPlanner.Plan(declaration.Name, view, existing, filled), new IndexPlan(), null);
         }
 
-        var options = await PlanOptionsAsync(declaration, existing, policy, cancellationToken);
+        var options = await PlanOptionsAsync(declaration, existing, policy, cancellationToken).ConfigureAwait(false);
         if (options.IsView)
         {
             // A view has no indexes to plan.
             return (options, new IndexPlan(), null);
         }
 
-        var index = await PlanIndexesAsync(declaration, existing, policy, cancellationToken);
-        var search = await PlanSearchAsync(declaration, policy, cancellationToken);
+        var index = await PlanIndexesAsync(declaration, existing, policy, cancellationToken).ConfigureAwait(false);
+        var search = await PlanSearchAsync(declaration, policy, cancellationToken).ConfigureAwait(false);
         return (options, index, search);
     }
 
     /// <summary>The collection's <c>listCollections</c> entry, or null when it doesn't exist.</summary>
     private async Task<BsonDocument?> ListCollectionAsync(string name, CancellationToken cancellationToken) =>
-        (await NamespacesAsync(cancellationToken)).GetValueOrDefault(name);
+        (await NamespacesAsync(cancellationToken).ConfigureAwait(false)).GetValueOrDefault(name);
 
     private async Task<CollectionOptionsPlan> PlanOptionsAsync(
         CollectionDeclaration declaration,
@@ -372,17 +372,17 @@ public sealed class MongoMigrationExecutor(
         CollectionPolicy policy,
         CancellationToken cancellationToken)
     {
-        var wireVersion = await MaxWireVersionAsync(cancellationToken);
+        var wireVersion = await MaxWireVersionAsync(cancellationToken).ConfigureAwait(false);
         BsonDocument? filledCollation = null;
         if (existing is not null && declaration.Options.GetValue("collation", null) is BsonDocument collation && collation.GetValue("locale", "simple") != "simple")
         {
-            filledCollation = await ExplainCollationAsync(declaration.Name, collation, cancellationToken);
+            filledCollation = await ExplainCollationAsync(declaration.Name, collation, cancellationToken).ConfigureAwait(false);
         }
 
         InvalidDocumentCount? invalid = null;
         if (CollectionOptionsPlanner.ValidatorToCount(declaration, existing, policy) is { } validator)
         {
-            invalid = await CountInvalidAsync(declaration.Name, validator, cancellationToken);
+            invalid = await CountInvalidAsync(declaration.Name, validator, cancellationToken).ConfigureAwait(false);
         }
 
         return CollectionOptionsPlanner.Plan(declaration, existing, policy, wireVersion, filledCollation, invalid);
@@ -393,13 +393,13 @@ public sealed class MongoMigrationExecutor(
     {
         var collection = CollectionsDatabase.GetCollection<BsonDocument>(name);
         var filter = new BsonDocument("$nor", new BsonArray { validator });
-        var count = await collection.CountDocumentsAsync(filter, cancellationToken: cancellationToken);
+        var count = await collection.CountDocumentsAsync(filter, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (count == 0)
         {
             return new InvalidDocumentCount(0, []);
         }
 
-        var samples = await collection.Find(filter).Project(new BsonDocument("_id", 1)).Limit(3).ToListAsync(cancellationToken);
+        var samples = await collection.Find(filter).Project(new BsonDocument("_id", 1)).Limit(3).ToListAsync(cancellationToken).ConfigureAwait(false);
         return new InvalidDocumentCount(count, samples.Select(s => s.GetValue("_id", BsonNull.Value)).ToList());
     }
 
@@ -418,8 +418,8 @@ public sealed class MongoMigrationExecutor(
         List<BsonDocument> existing;
         try
         {
-            using var cursor = await CollectionsDatabase.GetCollection<BsonDocument>(declaration.Name).SearchIndexes.ListAsync(null, null, cancellationToken);
-            existing = await cursor.ToListAsync(cancellationToken);
+            using var cursor = await CollectionsDatabase.GetCollection<BsonDocument>(declaration.Name).SearchIndexes.ListAsync(null, null, cancellationToken).ConfigureAwait(false);
+            existing = await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (MongoCommandException e) when (e.Code == 26)
         {
@@ -450,8 +450,8 @@ public sealed class MongoMigrationExecutor(
         {
             try
             {
-                using var cursor = await CollectionsDatabase.GetCollection<BsonDocument>(declaration.Name).Indexes.ListAsync(cancellationToken);
-                existing = await cursor.ToListAsync(cancellationToken);
+                using var cursor = await CollectionsDatabase.GetCollection<BsonDocument>(declaration.Name).Indexes.ListAsync(cancellationToken).ConfigureAwait(false);
+                existing = await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (MongoCommandException e) when (e.Code == 26)
             {
@@ -464,14 +464,14 @@ public sealed class MongoMigrationExecutor(
         var defaultCollation = existingCollection is null
             ? declaration.Options.GetValue("collation", null) as BsonDocument
             : existingCollection.GetValue("options", null) is BsonDocument options && options.GetValue("collation", null) is BsonDocument collation ? collation : null;
-        var wireVersion = await MaxWireVersionAsync(cancellationToken);
+        var wireVersion = await MaxWireVersionAsync(cancellationToken).ConfigureAwait(false);
         return IndexPlanner.Plan(
             declaration,
             existing,
             policy,
             canConvertToUnique: wireVersion >= UniqueConversionWireVersion,
             canAddTtl: wireVersion >= TtlConversionWireVersion,
-            await FilledCollationsAsync(declaration, cancellationToken),
+            await FilledCollationsAsync(declaration, cancellationToken).ConfigureAwait(false),
             defaultCollation,
             TimeSeriesIndex(existingCollection));
     }
@@ -501,7 +501,7 @@ public sealed class MongoMigrationExecutor(
                 continue;
             }
 
-            if (await ExplainCollationAsync(declaration.Name, collation, cancellationToken) is { } full)
+            if (await ExplainCollationAsync(declaration.Name, collation, cancellationToken).ConfigureAwait(false) is { } full)
             {
                 filled[key] = full;
             }
@@ -521,7 +521,7 @@ public sealed class MongoMigrationExecutor(
                     { "explain", new BsonDocument { { "find", collection }, { "filter", new BsonDocument() }, { "collation", collation } } },
                     { "verbosity", "queryPlanner" },
                 },
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return IndexPlanner.ExplainedCollation(explain, collation);
         }
         catch (MongoCommandException)
@@ -534,7 +534,7 @@ public sealed class MongoMigrationExecutor(
     {
         if (_maxWireVersion is null)
         {
-            var hello = await database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken);
+            var hello = await database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken).ConfigureAwait(false);
             _maxWireVersion = hello.TryGetValue("maxWireVersion", out var version) && version.IsNumeric ? version.ToInt32() : 0;
         }
 
@@ -543,7 +543,7 @@ public sealed class MongoMigrationExecutor(
 
     public async Task<bool> SupportsTransactionsAsync(CancellationToken cancellationToken)
     {
-        var hello = await database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken);
+        var hello = await database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken).ConfigureAwait(false);
         var isReplicaSet = hello.Contains("setName");
         var isMongos = hello.TryGetValue("msg", out var msg) && msg.IsString && msg.AsString == "isdbgrid";
         return isReplicaSet || isMongos;
@@ -556,7 +556,7 @@ public sealed class MongoMigrationExecutor(
             return new MongoExecutionScope(null);
         }
 
-        var session = await client.StartSessionAsync(cancellationToken: cancellationToken);
+        var session = await client.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         // The migration's changes and its state document commit together, so commit them to a majority, and read from
         // the primary (transactions require it) even if the connection string prefers secondaries.
         session.StartTransaction(new TransactionOptions(readPreference: ReadPreference.Primary, writeConcern: WriteConcern.WMajority));
@@ -601,7 +601,7 @@ public sealed class MongoMigrationExecutor(
             var instance = migration.Create(services);
             await (run.Direction == MigrationDirection.Up
                 ? instance.UpAsync(context, cancellationToken)
-                : instance.DownAsync(context, cancellationToken));
+                : instance.DownAsync(context, cancellationToken)).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -632,7 +632,7 @@ public sealed class MongoExecutionScope(IClientSessionHandle? session) : IExecut
     {
         if (Session is not null)
         {
-            await Session.CommitTransactionAsync(cancellationToken);
+            await Session.CommitTransactionAsync(cancellationToken).ConfigureAwait(false);
         }
 
         _committed = true;
@@ -649,7 +649,7 @@ public sealed class MongoExecutionScope(IClientSessionHandle? session) : IExecut
         {
             if (!_committed && Session.IsInTransaction)
             {
-                await Session.AbortTransactionAsync(CancellationToken.None);
+                await Session.AbortTransactionAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (MongoException)

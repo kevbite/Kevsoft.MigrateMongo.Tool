@@ -91,7 +91,7 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
                 tunnelConfig,
                 url,
                 new MongoTunnelOptions { DriverVersion = MongoDriverBackend.DriverVersion, Warn = m => Log.Message(logger, LogLevel.Warning, m) },
-                cancellationToken)
+                cancellationToken).ConfigureAwait(false)
             : null;
         if (tunnel is not null)
         {
@@ -125,10 +125,11 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
         try
         {
             // A scope per run, so migrations can depend on scoped services.
-            await using var scope = services.CreateAsyncScope();
+            var scope = services.CreateAsyncScope();
+            await using var disposeScope = scope.ConfigureAwait(false);
             var backend = MongoDriverBackend.Create(client, options.DatabaseName, options.StateCollection, scope.ServiceProvider, loggerFactory);
             var engine = new MigrationEngine(backend.Store, backend.Executor, migrations, engineOptions, sink, collections: collections);
-            var result = await engine.ExecuteAsync(command, arguments, cancellationToken);
+            var result = await engine.ExecuteAsync(command, arguments, cancellationToken).ConfigureAwait(false);
             // The outcome and its warnings (e.g. checksum warnings with OnChecksumMismatch.Warn) go to the log too.
             sink.OnEvent(new RunnerEvent { Type = EventTypes.Result, Result = result });
             return result;

@@ -56,7 +56,7 @@ public sealed class TrackedDatabase
         {
             result = await (_session is null
                 ? Database.RunCommandAsync<BsonDocument>(command, readPreference, cancellationToken)
-                : Database.RunCommandAsync<BsonDocument>(_session, command, readPreference, cancellationToken));
+                : Database.RunCommandAsync<BsonDocument>(_session, command, readPreference, cancellationToken)).ConfigureAwait(false);
         }
         catch (Exception e)
         {

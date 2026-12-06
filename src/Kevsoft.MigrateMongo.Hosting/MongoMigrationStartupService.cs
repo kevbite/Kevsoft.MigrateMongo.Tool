@@ -29,7 +29,7 @@ internal sealed class MongoMigrationStartupService(IMongoMigrationRunner runner,
             AllowInvalidDocuments = [.. startup.AllowInvalidDocuments],
             AllowSuperseded = startup.AllowSuperseded,
         };
-        var result = await runner.ExecuteAsync("up", arguments, cancellationToken);
+        var result = await runner.ExecuteAsync("up", arguments, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != ExitCodes.Success)
         {
             throw new MongoMigrationException(result);

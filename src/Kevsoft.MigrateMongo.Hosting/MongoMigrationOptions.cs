@@ -104,7 +104,7 @@ public sealed class MongoMigrationOptions
     public CollectionPrune CollectionPrune { get; set; } = CollectionPrune.Off;
 
     /// <summary>Name patterns (<c>*</c> matches anything) <see cref="CollectionPrune"/> leaves alone (<c>collections.ignore</c>).</summary>
-    public IList<string> CollectionIgnore { get; set; } = new List<string>();
+    public IList<string> CollectionIgnore { get; } = [];
 
     /// <summary>What happens to a validator on the server that a collection definition doesn't declare (<c>validators.prune</c>).</summary>
     public ValidatorPrune ValidatorPrune { get; set; } = ValidatorPrune.Report;
