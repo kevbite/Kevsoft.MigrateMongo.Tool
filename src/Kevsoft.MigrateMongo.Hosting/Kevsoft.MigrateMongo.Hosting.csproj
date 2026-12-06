@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>Run Kevsoft.MigrateMongo migrations from your own application: `services.AddMongoMigrations(...).FromAssemblyContaining&lt;T&gt;().RunOnStartup()`. Shares the same state collections and lock as the migrate-mongo tool.</Description>
   </PropertyGroup>
 
