@@ -667,21 +667,16 @@ internal sealed class ToolCommands(string workingDirectory)
     /// <summary>A new migration id: the current time, stepped forward a second while one created in that second exists.</summary>
     private static string NewMigrationId(string configPath, ResolvedConfig config)
     {
-        string? directory = null;
-        if (config.Scripts is { } scripts)
-        {
-            directory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
-        }
-        else if (config.Project is not null)
-        {
-            directory = Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
-        }
+        var scriptProject = config.Scripts is not null;
+        var directory = scriptProject
+            ? Path.Combine(config.Scripts!, ScriptMigrationSource.MigrationsFolder)
+            : Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
 
         var time = DateTime.UtcNow;
         while (true)
         {
             var id = Scaffolding.NewId(time);
-            if (!Exists(directory, id))
+            if (!Exists(directory, id, scriptProject))
             {
                 return id;
             }
@@ -689,13 +684,13 @@ internal sealed class ToolCommands(string workingDirectory)
             time = time.AddSeconds(1);
         }
 
-        static bool Exists(string? directory, string id) =>
-            directory is not null && Directory.Exists(directory) &&
+        static bool Exists(string directory, string id, bool scriptProject) =>
+            Directory.Exists(directory) &&
             Directory.EnumerateFiles(directory)
                 .Select(Path.GetFileName)
-                .Any(name => name is not null &&
-                    (name.StartsWith($"M{id}_", StringComparison.Ordinal) && name.EndsWith(".cs", StringComparison.Ordinal) ||
-                     ScriptMigrationSource.IsScriptFile(name) && name.StartsWith(id, StringComparison.Ordinal) && name.Length > id.Length && name[id.Length] is '-' or '_'));
+                .Any(name => name is not null && (scriptProject
+                    ? ScriptMigrationSource.IsScriptFile(name) && name.StartsWith(id, StringComparison.Ordinal) && name.Length > id.Length && name[id.Length] is '-' or '_'
+                    : name.StartsWith($"M{id}_", StringComparison.Ordinal) && name.EndsWith(".cs", StringComparison.Ordinal)));
     }
 
     private static string ResolveProjectFile(string configPath, ResolvedConfig config)
