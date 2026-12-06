@@ -61,7 +61,7 @@ jobs:
 
 `npm ci` must include optional dependencies (the default), as that's how npm installs the binary for the runner's
 platform. There's nothing to build or bundle: deploy agents run the same scripts, either with `npm ci` or with the
-[`-bundle` Docker image](./Docker.md), which has the tool and no .NET:
+[`-bundle` Docker image](./Docker.md#javascript-and-typescript-projects), which has the tool and no .NET or Node.js:
 
 ```bash
 docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod

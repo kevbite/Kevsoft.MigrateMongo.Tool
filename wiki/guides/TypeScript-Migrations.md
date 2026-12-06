@@ -123,6 +123,16 @@ an applied migration (adding an annotation, renaming an interface) doesn't trip
 `.ts` and adding types to it. Changing what it does still does. See
 [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#checksums).
 
+## Running in Docker
+
+TypeScript migrations run in the `-bundle` image the same as JavaScript ones, with no Node.js or compile step:
+
+```bash
+docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod
+```
+
+See [Docker](./Docker.md#javascript-and-typescript-projects).
+
 ## See also
 
 - [JavaScript Migrations](./JavaScript-Migrations.md)

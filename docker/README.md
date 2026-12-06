@@ -6,7 +6,7 @@ It has two variants:
 | Image | Includes | Use it when |
 |---|---|---|
 | `ghcr.io/kevbite/migrate-mongo:<tag>` | .NET 11 SDK and .NET 10 runtime | You want the container to build and run your migrations project. |
-| `ghcr.io/kevbite/migrate-mongo:<tag>-bundle` | Runtime dependencies only | You have a prebuilt Linux bundle and don't need an SDK in the image. |
+| `ghcr.io/kevbite/migrate-mongo:<tag>-bundle` | Runtime dependencies only | You have JavaScript or TypeScript migrations, or a prebuilt Linux bundle, and don't need an SDK in the image. |
 
 Both variants support `linux/amd64` and `linux/arm64`. Releases publish version tags, such as `1.0.1`, and a moving
 `latest` tag (or `latest-bundle`). Pin a version tag in deployment pipelines to control upgrades.
@@ -46,6 +46,38 @@ docker run --rm `
 The SDK image contains .NET 11 and the .NET 10 runtime. It can build projects targeting supported frameworks, but a
 `global.json` that pins an SDK not in the image will prevent the build. If you run on Linux, you can pass
 `--user "$(id -u):$(id -g)" --env HOME=/tmp` to avoid root-owned build files in the mounted repository.
+
+## Run JavaScript or TypeScript migrations
+
+A project whose `migrate-mongo.yaml` has `scripts` runs in the `-bundle` image, with no .NET, Node.js or
+`npm install`. TypeScript runs as it is, without compiling:
+
+```yaml
+scripts: .   # holds migrations/ and collections/
+mongodb:
+  url: ${MONGODB_URL}
+  databaseName: myapp
+```
+
+```bash
+docker run --rm \
+  --mount "type=bind,source=$PWD,target=/src" \
+  --env MONGODB_URL \
+  ghcr.io/kevbite/migrate-mongo:latest-bundle \
+  up --env prod
+```
+
+To ship the migrations as an image, for a Kubernetes Job or similar, copy them in:
+
+```dockerfile
+FROM ghcr.io/kevbite/migrate-mongo:latest-bundle
+COPY migrate-mongo.yaml ./
+COPY migrations/ migrations/
+COPY collections/ collections/
+```
+
+See the [Docker guide](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Docker#javascript-and-typescript-projects)
+for `init` and `create` in the container and Docker Compose.
 
 ## Run a bundle
 

@@ -198,7 +198,8 @@ A JavaScript-only project runs in the `-bundle` image, which has no .NET at all.
 docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod
 ```
 
-See [Docker](./Docker.md).
+The container doesn't need `npm install` or Node.js. [Docker](./Docker.md#javascript-and-typescript-projects) covers
+setting up a project with it, Docker Compose, and building an image with your migrations in it.
 
 ## See also
 
