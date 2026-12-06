@@ -393,6 +393,12 @@ internal sealed class ToolCommands(string workingDirectory)
         var buildless = false;
         if (invocation.Runner is not null)
         {
+            if (config.Scripts is not null)
+            {
+                throw new ToolException(ExitCodes.Failure,
+                    "--runner is for C# projects: JavaScript migrations (scripts) always run with the tool itself.");
+            }
+
             runnerPath = Path.GetFullPath(invocation.Runner, workingDirectory);
             if (!File.Exists(runnerPath))
             {

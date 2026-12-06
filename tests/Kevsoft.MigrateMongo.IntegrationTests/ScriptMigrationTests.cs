@@ -296,6 +296,17 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task Runner_is_refused_for_scripts()
+    {
+        await using var workspace = ScriptWorkspace();
+
+        var status = await workspace.RunAsync("status", "--runner", "some-runner");
+
+        status.ExitCode.ShouldNotBe(0);
+        (status.Output + status.Error).ShouldContain("--runner is for C# projects");
+    }
+
+    [Fact]
     public async Task Bundle_says_scripts_dont_need_one()
     {
         await using var workspace = ScriptWorkspace();
