@@ -186,6 +186,12 @@ public static class MigrateMongoRunner
                                ?? ConfigLoader.Find(null, AppContext.BaseDirectory)
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
+                    if (config.Scripts is not null)
+                    {
+                        throw new ConfigException(
+                            $"{path} sets 'scripts' (JavaScript or TypeScript migrations), which a C# runner can't run; use `migrate-mongo` instead, or remove 'scripts' for a C# project.");
+                    }
+
                     using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct);
                     result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct);
                 }
