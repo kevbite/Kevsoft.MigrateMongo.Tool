@@ -118,6 +118,14 @@ public sealed class ScriptMigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_note_is_info_or_a_warning()
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("export async function up(db, context) { context.results.note('heads up', 'warn'); }"));
+
+        error.Message.ShouldContain("TypeError: A note's level must be 'info' or 'warning', not 'warn'.");
+    }
+
+    [Fact]
     public async Task Console_and_the_logger_write_to_the_migration_log()
     {
         var logger = new ListLogger();

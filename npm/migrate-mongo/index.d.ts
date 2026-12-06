@@ -267,6 +267,7 @@ export interface ValidatorBuilder {
 }
 
 export interface CollectionBuilder {
+  readonly name: string;
   readonly indexes: IndexesBuilder;
   readonly searchIndexes: SearchIndexesBuilder;
   readonly options: CollectionOptionsBuilder;
@@ -274,6 +275,9 @@ export interface CollectionBuilder {
 }
 
 export interface ViewBuilder {
+  readonly name: string;
+  /** The collection or view it reads from. */
+  readonly on: string;
   pipeline(stages: Document[]): ViewBuilder;
   collation(collation: Document): ViewBuilder;
 }
