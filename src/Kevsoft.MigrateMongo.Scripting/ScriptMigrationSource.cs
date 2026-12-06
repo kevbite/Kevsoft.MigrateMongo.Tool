@@ -10,7 +10,7 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// and run with the same history, tracking and checks. TypeScript runs with its types erased
 /// (see <see cref="IsTypeScriptFile"/>).
 /// </summary>
-public sealed class ScriptMigrationSource : IMigrationSource
+internal sealed class ScriptMigrationSource : IMigrationSource
 {
     /// <summary>The <see cref="MigrationDescriptor.Source"/> of script migrations and definitions.</summary>
     public const string SourceName = "js";

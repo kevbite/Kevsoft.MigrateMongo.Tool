@@ -2,9 +2,13 @@
 
   <PropertyGroup>
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
-    <IsPackable>true</IsPackable>
+    <!--
+      Internal to the migrate-mongo tool: it ships inside the tool (its NuGet packages, Native AOT binaries, install
+      script and Docker images) and is never published as a package of its own, so nothing else can reference it.
+    -->
+    <IsPackable>false</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>JavaScript migrations and collection definitions for Kevsoft.MigrateMongo, run with the Jint engine. The migrate-mongo tool runs them from the config's scripts folder; C# runners and Hosting don't depend on it.</Description>
+    <Description>JavaScript and TypeScript migrations and collection definitions for the migrate-mongo tool, run with the Jint engine. Ships inside the tool; it isn't a package of its own.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="migrate-mongo" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Tests" />
   </ItemGroup>
 
