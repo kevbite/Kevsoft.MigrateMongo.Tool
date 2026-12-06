@@ -1,5 +1,7 @@
 // The '@kevsoft/migrate-mongo' module. The host sets globalThis.__mm to a flat object of native (C#) functions; everything
-// shaped for users (db, collections, cursors, builders) is plain JavaScript here, so the C# surface stays small.
+// shaped for users (db, collections, cursors, builders) is plain JavaScript here, so the C# surface stays small. Database
+// operations go through one native, n.run(operation, { collection, tracking, ...named arguments }), which the host looks
+// up in its table of handlers (DatabaseOperations); a cursor operation returns a handle for n.nextBatch and n.closeCursor.
 const n = globalThis.__mm;
 
 // ---- BSON types ----
@@ -160,16 +162,18 @@ class Collection {
   get collectionName() { return this.#name; }
   get dbName() { return n.databaseName; }
 
-  insertOne(document) { return n.write('insertOne', this.#name, this.#track, document); }
-  insertMany(documents, options = {}) { return n.write('insertMany', this.#name, this.#track, documents, options); }
-  updateOne(filter, update, options = {}) { return n.write('updateOne', this.#name, this.#track, filter, update, options); }
-  updateMany(filter, update, options = {}) { return n.write('updateMany', this.#name, this.#track, filter, update, options); }
-  replaceOne(filter, replacement, options = {}) { return n.write('replaceOne', this.#name, this.#track, filter, replacement, options); }
-  deleteOne(filter, options = {}) { return n.write('deleteOne', this.#name, this.#track, filter, options); }
-  deleteMany(filter, options = {}) { return n.write('deleteMany', this.#name, this.#track, filter, options); }
-  bulkWrite(operations, options = {}) { return n.write('bulkWrite', this.#name, this.#track, operations, options); }
+  #run(operation, args) { return n.run(operation, { collection: this.#name, tracking: this.#track, ...args }); }
 
-  find(filter = {}, options = {}) { return new FindCursor(o => n.openCursor('find', this.#name, filter, o), options); }
+  insertOne(document) { return this.#run('insertOne', { document }); }
+  insertMany(documents, options = {}) { return this.#run('insertMany', { documents, options }); }
+  updateOne(filter, update, options = {}) { return this.#run('updateOne', { filter, update, options }); }
+  updateMany(filter, update, options = {}) { return this.#run('updateMany', { filter, update, options }); }
+  replaceOne(filter, replacement, options = {}) { return this.#run('replaceOne', { filter, replacement, options }); }
+  deleteOne(filter, options = {}) { return this.#run('deleteOne', { filter, options }); }
+  deleteMany(filter, options = {}) { return this.#run('deleteMany', { filter, options }); }
+  bulkWrite(operations, options = {}) { return this.#run('bulkWrite', { operations, options }); }
+
+  find(filter = {}, options = {}) { return new FindCursor(o => this.#run('find', { filter, options: o }), options); }
 
   async findOne(filter = {}, options = {}) {
     const cursor = this.find(filter, { ...options, limit: 1 });
@@ -178,15 +182,15 @@ class Collection {
     return document;
   }
 
-  aggregate(pipeline = [], options = {}) { return new AggregationCursor(o => n.openCursor('aggregate', this.#name, pipeline, o, this.#track), options); }
-  countDocuments(filter = {}, options = {}) { return n.count(this.#name, filter, options); }
-  estimatedDocumentCount() { return n.estimatedCount(this.#name); }
-  distinct(field, filter = {}) { return n.distinct(this.#name, field, filter); }
+  aggregate(pipeline = [], options = {}) { return new AggregationCursor(o => this.#run('aggregate', { pipeline, options: o }), options); }
+  countDocuments(filter = {}, options = {}) { return this.#run('countDocuments', { filter, options }); }
+  estimatedDocumentCount() { return this.#run('estimatedDocumentCount', {}); }
+  distinct(field, filter = {}) { return this.#run('distinct', { field, filter }); }
 
-  createIndex(keys, options = {}) { return n.write('createIndex', this.#name, this.#track, keys, options); }
-  async dropIndex(name) { await n.write('dropIndex', this.#name, this.#track, name); return true; }
-  async dropIndexes() { await n.write('dropIndexes', this.#name, this.#track); return true; }
-  listIndexes() { return new Cursor(() => n.openCursor('listIndexes', this.#name)); }
+  createIndex(keys, options = {}) { return this.#run('createIndex', { keys, options }); }
+  async dropIndex(name) { await this.#run('dropIndex', { name }); return true; }
+  async dropIndexes() { await this.#run('dropIndexes', {}); return true; }
+  listIndexes() { return new Cursor(() => this.#run('listIndexes', {})); }
 
   async indexExists(name) {
     const names = Array.isArray(name) ? name : [name];
@@ -197,18 +201,19 @@ class Collection {
   drop() { return dropCollection(this.#name, this.#track); }
 
   async rename(newName, options = {}) {
-    await n.adminCommand({
+    const command = {
       renameCollection: `${n.databaseName}.${this.#name}`,
       to: `${n.databaseName}.${newName}`,
       ...(options.dropTarget ? { dropTarget: true } : {}),
-    }, this.#track);
+    };
+    await n.run('adminCommand', { command, tracking: this.#track });
     return new Collection(newName, this.#track);
   }
 }
 
 async function dropCollection(name, tracking) {
   try {
-    await n.command({ drop: name }, tracking);
+    await n.run('command', { command: { drop: name }, tracking });
     return true;
   } catch (e) {
     if (e.code === 26) return false; // NamespaceNotFound
@@ -220,9 +225,9 @@ export function createDb() {
   return Object.freeze({
     get databaseName() { return n.databaseName; },
     collection: (name, options) => new Collection(name, options),
-    command: (command, options) => n.command(command, track(options)),
+    command: (command, options) => n.run('command', { command, tracking: track(options) }),
     async createCollection(name, options = {}) {
-      await n.command({ create: name, ...options });
+      await n.run('command', { command: { create: name, ...options } });
       return new Collection(name);
     },
     dropCollection: name => dropCollection(name),
@@ -230,7 +235,7 @@ export function createDb() {
     listCollections(filter = {}, options = {}) {
       const { nameOnly, ...rest } = options;
       return new Cursor(
-        () => n.openCursor('listCollections', null, filter, rest),
+        () => n.run('listCollections', { filter, options: rest }),
         nameOnly ? ({ name, type }) => ({ name, type }) : undefined);
     },
   });
