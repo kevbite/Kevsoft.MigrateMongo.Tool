@@ -2,6 +2,8 @@ root = true
 
 [*]
 charset = utf-8
+# Matches .gitattributes: every text file is LF on every OS, so `dotnet format` agrees across checkouts.
+end_of_line = lf
 indent_style = space
 indent_size = 4
 insert_final_newline = true
@@ -13,12 +15,7 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
-[*.sh]
-end_of_line = lf
-
 [*.cs]
-# C# files are committed with CRLF. Unset, dotnet format uses the OS's line ending, so Linux and Windows can disagree.
-end_of_line = crlf
 csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace:warning
 dotnet_sort_system_directives_first = true
