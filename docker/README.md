@@ -30,7 +30,7 @@ docker run --rm \
   --mount "type=bind,source=$PWD,target=/src" \
   --env MONGODB_URL \
   ghcr.io/kevbite/migrate-mongo:latest \
-  up --env prod
+  up
 ```
 
 In PowerShell, use:
@@ -40,7 +40,7 @@ docker run --rm `
   --mount "type=bind,source=$($PWD.Path),target=/src" `
   --env MONGODB_URL `
   ghcr.io/kevbite/migrate-mongo:latest `
-  up --env prod
+  up
 ```
 
 The SDK image contains .NET 11 and the .NET 10 runtime. It can build projects targeting supported frameworks, but a
@@ -64,7 +64,7 @@ docker run --rm \
   --mount "type=bind,source=$PWD,target=/src" \
   --env MONGODB_URL \
   ghcr.io/kevbite/migrate-mongo:latest-bundle \
-  up --env prod
+  up
 ```
 
 To ship the migrations as an image, for a Kubernetes Job or similar, copy them in:

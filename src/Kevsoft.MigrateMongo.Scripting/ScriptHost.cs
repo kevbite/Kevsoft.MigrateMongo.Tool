@@ -711,26 +711,26 @@ internal sealed class ScriptHost : IDisposable
             case "insertOne":
                 {
                     var document = RequiredDocument(a, "insertOne needs a document.");
-                    var id = EnsureId(document);
+                    EnsureId(document);
                     var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertOneAsync(document, null, _cancellation);
-                        return id;
+                        return document["_id"];
                     }, inserted => Result(("acknowledged", acknowledged), ("insertedId", FromBson(inserted))));
                 }
 
             case "insertMany":
                 {
                     var documents = Documents(a, "The documents");
-                    var ids = documents.Select(EnsureId).ToList();
+                    documents.ForEach(EnsureId);
                     var options = Document(b, "The options");
                     var insertOptions = new InsertManyOptions { IsOrdered = options.GetValue("ordered", true).ToBoolean() };
                     var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertManyAsync(documents, insertOptions, _cancellation);
-                        return ids;
+                        return documents.Select(d => d["_id"]).ToList();
                     }, inserted => Result(
                         ("acknowledged", acknowledged),
                         ("insertedCount", new JsNumber(inserted.Count)),
@@ -791,11 +791,13 @@ internal sealed class ScriptHost : IDisposable
                     var requests = (ToBson(a) as BsonArray ?? throw new JavaScriptException(_engine.Intrinsics.TypeError, "bulkWrite needs an array of operations."))
                         .Select(WriteModel)
                         .ToList();
-                    var insertedIds = requests
+                    var inserts = requests
                         .Select((request, index) => (Index: index, Request: request))
                         .Where(r => r.Request is InsertOneModel<BsonDocument>)
-                        .Select(r => (r.Index, Id: EnsureId(((InsertOneModel<BsonDocument>)r.Request).Document)))
+                        .Select(r => (r.Index, ((InsertOneModel<BsonDocument>)r.Request).Document))
                         .ToList();
+                    inserts.ForEach(i => EnsureId(i.Document));
+                    var insertedIds = () => inserts.Select(i => (i.Index, Id: i.Document["_id"]));
                     var options = Document(b, "The options");
                     var bulkOptions = new BulkWriteOptions { IsOrdered = options.GetValue("ordered", true).ToBoolean() };
                     return Async(() => tracked.BulkWriteAsync(requests, bulkOptions, _cancellation), r => r.IsAcknowledged
@@ -806,7 +808,7 @@ internal sealed class ScriptHost : IDisposable
                             ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
                             ("deletedCount", new JsNumber(r.DeletedCount)),
                             ("upsertedCount", new JsNumber(r.Upserts.Count)),
-                            ("insertedIds", IdsByIndex(insertedIds)),
+                            ("insertedIds", IdsByIndex(insertedIds())),
                             ("upsertedIds", IdsByIndex(r.Upserts.Select(u => (u.Index, u.Id)))))
                         : Result(
                             ("acknowledged", JsBoolean.False),
@@ -815,7 +817,7 @@ internal sealed class ScriptHost : IDisposable
                             ("modifiedCount", new JsNumber(0)),
                             ("deletedCount", new JsNumber(0)),
                             ("upsertedCount", new JsNumber(0)),
-                            ("insertedIds", IdsByIndex(insertedIds)),
+                            ("insertedIds", IdsByIndex(insertedIds())),
                             ("upsertedIds", IdsByIndex([]))));
                 }
 
@@ -959,23 +961,15 @@ internal sealed class ScriptHost : IDisposable
     }
 
     /// <summary>
-    /// Gives the document the id the driver would: it replaces a missing <c>_id</c> or an empty ObjectId, so the id
-    /// is known before the write and is the one stored.
+    /// Gives a document without an <c>_id</c> an ObjectId, as the Node.js driver does. The driver may still replace an
+    /// empty id (e.g. an all-zero ObjectId or UUID) while writing, so inserted ids are read from the documents afterwards.
     /// </summary>
-    private static BsonValue EnsureId(BsonDocument document)
+    private static void EnsureId(BsonDocument document)
     {
-        if (!document.TryGetValue("_id", out var id))
+        if (!document.Contains("_id"))
         {
-            id = ObjectId.GenerateNewId();
-            document.InsertAt(0, new BsonElement("_id", id));
+            document.InsertAt(0, new BsonElement("_id", ObjectId.GenerateNewId()));
         }
-        else if (id is BsonObjectId { Value: var objectId } && objectId == ObjectId.Empty)
-        {
-            id = ObjectId.GenerateNewId();
-            document["_id"] = id;
-        }
-
-        return id;
     }
 
     /// <summary>Like the Node.js driver's <c>ObjectId.createFromTime</c>: the timestamp (big-endian) then eight zero bytes.</summary>
