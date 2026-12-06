@@ -16,7 +16,7 @@ if (args.Length > 0 && args[0] is ProtocolVersions.HandshakeArgument or Protocol
     {
         ScriptsLoader = new ScriptsLoader
         {
-            CreateSource = (folder, ct) => new ScriptMigrationSource(folder, ct),
+            CreateSource = folder => new ScriptMigrationSource(folder),
             NothingFoundMessage = ScriptMigrationSource.NothingFoundMessage,
         },
     };

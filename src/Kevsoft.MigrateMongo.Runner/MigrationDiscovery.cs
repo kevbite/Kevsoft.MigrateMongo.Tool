@@ -10,8 +10,8 @@ internal static class MigrationDiscovery
     // .NET, the MongoDB driver and this library, which never contain migrations.
     private static readonly string[] SkippedAssemblies = ["System", "Microsoft", "MongoDB.Bson", "MongoDB.Driver", "Kevsoft.MigrateMongo"];
 
-    public static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Discover(
-        MigrateMongoRunnerOptions options, Assembly? entryAssembly)
+    public static async Task<(List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections)> DiscoverAsync(
+        MigrateMongoRunnerOptions options, Assembly? entryAssembly, CancellationToken cancellationToken)
     {
         var assemblies = options.Assemblies.Count > 0
             ? options.Assemblies.Distinct().ToList()
@@ -24,7 +24,16 @@ internal static class MigrationDiscovery
             .Distinct()
             .ToList();
 
-        return (sources.SelectMany(s => s.GetMigrations()).ToList(), sources.SelectMany(s => s.GetCollections()).ToList());
+        var migrations = new List<MigrationDescriptor>();
+        var collections = new List<CollectionDescriptor>();
+        foreach (var source in sources)
+        {
+            var contents = await source.LoadAsync(cancellationToken).ConfigureAwait(false);
+            migrations.AddRange(contents.Migrations);
+            collections.AddRange(contents.Collections);
+        }
+
+        return (migrations, collections);
     }
 
     /// <summary>The entry assembly plus any directly referenced assembly that references the abstractions.</summary>

@@ -157,7 +157,8 @@ namespace Kevsoft.MigrateMongo.Hosting
             return options;
         }
 
-        public (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Discover(ILogger logger)
+        public async Task<(List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections)> DiscoverAsync(
+            ILogger logger, CancellationToken cancellationToken)
         {
             if (Assemblies.Count == 0 && Sources.Count == 0)
             {
@@ -179,8 +180,16 @@ namespace Kevsoft.MigrateMongo.Hosting
             }
 
             sources.AddRange(Sources);
-            var distinct = sources.Distinct().ToList();
-            return (distinct.SelectMany(s => s.GetMigrations()).ToList(), distinct.SelectMany(s => s.GetCollections()).ToList());
+            var migrations = new List<MigrationDescriptor>();
+            var collections = new List<CollectionDescriptor>();
+            foreach (var source in sources.Distinct())
+            {
+                var contents = await source.LoadAsync(cancellationToken).ConfigureAwait(false);
+                migrations.AddRange(contents.Migrations);
+                collections.AddRange(contents.Collections);
+            }
+
+            return (migrations, collections);
         }
     }
 }
