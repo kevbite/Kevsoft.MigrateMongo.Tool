@@ -123,7 +123,7 @@ internal static class IndexPlanner
 
         var creates = new List<PlannedChange>();
         var modifies = new List<PlannedChange>();
-        var rebuilds = new List<PlannedChange>();
+        var rebuilds = new List<PlannedChange.Rebuild>();
         foreach (var (index, server) in matched)
         {
             var differences = Differences(index.Attributes, server.Attributes);
@@ -156,7 +156,7 @@ internal static class IndexPlanner
         // A rebuild under a new name creates it before anything else is dropped, so the name has to be free already.
         foreach (var rebuild in rebuilds)
         {
-            var newName = rebuild.Create!["name"].AsString;
+            var newName = rebuild.Spec["name"].AsString;
             if (newName != rebuild.DropName && candidates.FirstOrDefault(c => c.Name == newName) is { } taken)
             {
                 var what = claimed.Contains(taken) ? "another declared index" : IsIgnored(taken.Name) ? "ignored" : "not declared";
@@ -169,11 +169,7 @@ internal static class IndexPlanner
 
         foreach (var index in unmatched)
         {
-            creates.Add(new PlannedChange
-            {
-                Info = Info(IndexActions.Create, index.Name, index.Keys, Summary(index.Options)),
-                Create = CreateSpec(index, index.Name),
-            });
+            creates.Add(new PlannedChange.Create(Info(IndexActions.Create, index.Name, index.Keys, Summary(index.Options)), CreateSpec(index, index.Name)));
         }
 
         // 3. Undeclared: prune them, unless they're ignored.
@@ -196,11 +192,7 @@ internal static class IndexPlanner
                     break;
                 case "hide" when !server.Hidden:
                     plan.Hidden[server.Name] = policy.Now;
-                    hides.Add(new PlannedChange
-                    {
-                        Info = Info(IndexActions.Hide, server.Name, server.Keys, "not declared"),
-                        CollMods = [new BsonDocument { { "name", server.Name }, { "hidden", true } }],
-                    });
+                    hides.Add(new PlannedChange.Hide(Info(IndexActions.Hide, server.Name, server.Keys, "not declared"), server.Name));
                     break;
                 case "hide":
                     var since = policy.Hidden.TryGetValue(server.Name, out var hiddenAt) ? hiddenAt : policy.Now;
@@ -211,17 +203,17 @@ internal static class IndexPlanner
                     else
                     {
                         plan.Hidden[server.Name] = since;
-                        keeps.Add(new PlannedChange { Info = Info(IndexActions.Keep, server.Name, server.Keys, $"hidden; dropped after {Format(since + policy.DropHiddenAfter)}") });
+                        keeps.Add(new PlannedChange.Keep(Info(IndexActions.Keep, server.Name, server.Keys, $"hidden; dropped after {Format(since + policy.DropHiddenAfter)}")));
                     }
 
                     break;
                 // An index hidden under prune: hide stays hidden, and keeps the time it was hidden for if hide comes back.
                 case "report" when server.Hidden && policy.Hidden.TryGetValue(server.Name, out var hiddenSince):
                     plan.Hidden[server.Name] = hiddenSince;
-                    keeps.Add(new PlannedChange { Info = Info(IndexActions.Keep, server.Name, server.Keys, $"not declared (prune: report); hidden since {Format(hiddenSince)}") });
+                    keeps.Add(new PlannedChange.Keep(Info(IndexActions.Keep, server.Name, server.Keys, $"not declared (prune: report); hidden since {Format(hiddenSince)}")));
                     break;
                 default:
-                    keeps.Add(new PlannedChange { Info = Info(IndexActions.Keep, server.Name, server.Keys, server.Hidden ? "not declared (prune: report); hidden" : "not declared (prune: report)") });
+                    keeps.Add(new PlannedChange.Keep(Info(IndexActions.Keep, server.Name, server.Keys, server.Hidden ? "not declared (prune: report); hidden" : "not declared (prune: report)")));
                     break;
             }
         }
@@ -275,38 +267,27 @@ internal static class IndexPlanner
         return problems;
     }
 
-    private static PlannedChange Modify(IndexSpec server, List<Difference> differences)
+    private static PlannedChange.Modify Modify(IndexSpec server, List<Difference> differences)
     {
-        var change = new PlannedChange
-        {
-            Info = Info(IndexActions.Modify, server.Name, server.Keys, string.Join("; ", differences.Select(d => d.Describe()))),
-        };
-        foreach (var difference in differences)
-        {
-            if (difference.Name == "unique")
-            {
-                change.ConvertToUnique = true;
-            }
-            else
-            {
-                change.CollMods.Add(new BsonDocument { { "name", server.Name }, { difference.Name, difference.Declared ?? BsonBoolean.False } });
-            }
-        }
-
-        return change;
+        var collMods = differences
+            .Where(d => d.Name != "unique")
+            .Select(d => new BsonDocument { { "name", server.Name }, { d.Name, d.Declared ?? BsonBoolean.False } })
+            .ToList();
+        return new PlannedChange.Modify(
+            Info(IndexActions.Modify, server.Name, server.Keys, string.Join("; ", differences.Select(d => d.Describe()))),
+            collMods,
+            ConvertToUnique: differences.Any(d => d.Name == "unique"));
     }
 
-    private static PlannedChange Rebuild(CollectionDeclaration declaration, IndexSpec index, IndexSpec server, string detail, CollectionPolicy policy, List<string> problems)
+    private static PlannedChange.Rebuild Rebuild(CollectionDeclaration declaration, IndexSpec index, IndexSpec server, string detail, CollectionPolicy policy, List<string> problems)
     {
         // An unnamed declaration keeps the server's name, so queries that hint it by name keep working.
         var name = index.NameDeclared ? index.Name : server.Name;
-        var change = new PlannedChange
-        {
-            Info = Info(IndexActions.Rebuild, server.Name, index.Keys, detail + (name != server.Name ? $"; name {server.Name} → {name}" : "") + " (drop, then create)"),
-            Create = CreateSpec(index, name),
-            DropName = server.Name,
-            Existing = server.Source,
-        };
+        var change = new PlannedChange.Rebuild(
+            Info(IndexActions.Rebuild, server.Name, index.Keys, detail + (name != server.Name ? $"; name {server.Name} → {name}" : "") + " (drop, then create)"),
+            DropName: server.Name,
+            Existing: server.Source,
+            Spec: CreateSpec(index, name));
 
         var source = index.OnRebuild == IndexRebuild.Fail || declaration.OnRebuild == IndexRebuild.Fail
             ? $"its definition sets {nameof(IndexRebuild)}.{nameof(IndexRebuild.Fail)}"
@@ -329,12 +310,8 @@ internal static class IndexPlanner
         return change;
     }
 
-    private static PlannedChange Drop(IndexSpec server, string detail) => new()
-    {
-        Info = Info(IndexActions.Drop, server.Name, server.Keys, detail),
-        DropName = server.Name,
-        Existing = server.Source,
-    };
+    private static PlannedChange.Drop Drop(IndexSpec server, string detail) =>
+        new(Info(IndexActions.Drop, server.Name, server.Keys, detail), server.Name);
 
     private static BsonDocument CreateSpec(IndexSpec index, string name)
     {
@@ -834,22 +811,41 @@ internal sealed class IndexPlan
     };
 }
 
-internal sealed class PlannedChange
+/// <summary>
+/// One change to a collection's regular indexes, with just the data that kind of change needs. <see cref="Info"/> is how
+/// it's reported; its <c>Action</c> is the wire name of the case.
+/// </summary>
+internal closed record PlannedChange(IndexChangeInfo Info)
 {
-    public required IndexChangeInfo Info { get; init; }
+    /// <summary>Creates a declared index the server doesn't have.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Spec">The index as <c>createIndexes</c> takes it (<c>key</c>, <c>name</c> and options).</param>
+    public sealed record Create(IndexChangeInfo Info, BsonDocument Spec) : PlannedChange(Info);
 
-    /// <summary>For a create or rebuild: the index as <c>createIndexes</c> takes it (<c>key</c>, <c>name</c> and options).</summary>
-    public BsonDocument? Create { get; init; }
+    /// <summary>Changes an index in place.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="CollMods">The <c>collMod</c> <c>index</c> documents to run (TTL, <c>hidden</c>), possibly none.</param>
+    /// <param name="ConvertToUnique">Whether to make the index unique (<c>prepareUnique</c>, then <c>unique</c>).</param>
+    public sealed record Modify(IndexChangeInfo Info, IReadOnlyList<BsonDocument> CollMods, bool ConvertToUnique) : PlannedChange(Info);
 
-    /// <summary>For a rebuild or drop: the server index to drop.</summary>
-    public string? DropName { get; init; }
+    /// <summary>Hides an index that isn't declared (<c>prune: hide</c>).</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Name">The server index to hide.</param>
+    public sealed record Hide(IndexChangeInfo Info, string Name) : PlannedChange(Info);
 
-    /// <summary>For a rebuild or drop: the server's <c>listIndexes</c> entry, to restore it if the rebuild fails.</summary>
-    public BsonDocument? Existing { get; init; }
+    /// <summary>Drops a server index and creates the declared one in its place, restoring the old one if that fails.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="DropName">The server index to drop.</param>
+    /// <param name="Existing">The server's <c>listIndexes</c> entry for it, to restore it if creating the new one fails.</param>
+    /// <param name="Spec">The new index as <c>createIndexes</c> takes it.</param>
+    public sealed record Rebuild(IndexChangeInfo Info, string DropName, BsonDocument Existing, BsonDocument Spec) : PlannedChange(Info);
 
-    /// <summary>For a modify or hide: the <c>collMod</c> <c>index</c> documents to run.</summary>
-    public List<BsonDocument> CollMods { get; init; } = [];
+    /// <summary>Drops an index that isn't declared.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Name">The server index to drop.</param>
+    public sealed record Drop(IndexChangeInfo Info, string Name) : PlannedChange(Info);
 
-    /// <summary>For a modify: make the index unique (<c>prepareUnique</c>, then <c>unique</c>).</summary>
-    public bool ConvertToUnique { get; set; }
+    /// <summary>Leaves an index that isn't declared alone; only reported.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    public sealed record Keep(IndexChangeInfo Info) : PlannedChange(Info);
 }

@@ -18,8 +18,10 @@ public sealed class SearchIndexPlannerTests
         change.Info.Action.ShouldBe("create-search");
         change.Info.Index.ShouldBe("products");
         change.Info.Detail.ShouldBe("search");
-        change.WaitForName.ShouldBe("products");
-        change.Commands.ShouldBe([
+        var create = change.ShouldBeOfType<SearchPlannedChange.Create>();
+        create.Name.ShouldBe("products");
+        create.Definition.ShouldBe(new BsonDocument("mappings", new BsonDocument("dynamic", true)));
+        create.Command.ShouldBe(
             new BsonDocument
             {
                 { "createSearchIndexes", "catalog" },
@@ -34,8 +36,7 @@ public sealed class SearchIndexPlannerTests
                         },
                     }
                 },
-            },
-        ]);
+            });
         plan.Problems.ShouldBeEmpty();
     }
 
@@ -48,7 +49,7 @@ public sealed class SearchIndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("create-search");
         change.Info.Detail.ShouldBe("vectorSearch");
-        change.Commands.ShouldHaveSingleItem()["indexes"][0]["type"].AsString.ShouldBe("vectorSearch");
+        change.ShouldBeOfType<SearchPlannedChange.Create>().Command["indexes"][0]["type"].AsString.ShouldBe("vectorSearch");
     }
 
     [Fact]
@@ -72,15 +73,16 @@ public sealed class SearchIndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("update-search");
         change.Info.Detail.ShouldBe("definition changed");
-        change.WaitForName.ShouldBe("products");
-        change.Commands.ShouldBe([
+        var update = change.ShouldBeOfType<SearchPlannedChange.Update>();
+        update.Name.ShouldBe("products");
+        update.Definition.ShouldBe(new BsonDocument("mappings", new BsonDocument("dynamic", false)));
+        update.Command.ShouldBe(
             new BsonDocument
             {
                 { "updateSearchIndex", "catalog" },
                 { "name", "products" },
                 { "definition", new BsonDocument("mappings", new BsonDocument("dynamic", false)) },
-            },
-        ]);
+            });
     }
 
     [Fact]
@@ -103,10 +105,12 @@ public sealed class SearchIndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("update-search");
         change.Info.Detail.ShouldBe("type search → vectorSearch (recreated)");
-        change.Commands.Count.ShouldBe(2);
-        change.Commands[0].ShouldBe(new BsonDocument { { "dropSearchIndex", "catalog" }, { "name", "products" } });
-        change.Commands[1]["createSearchIndexes"].AsString.ShouldBe("catalog");
-        change.Commands[1]["indexes"][0]["type"].AsString.ShouldBe("vectorSearch");
+        var recreate = change.ShouldBeOfType<SearchPlannedChange.Recreate>();
+        recreate.Name.ShouldBe("products");
+        recreate.DropCommand.ShouldBe(new BsonDocument { { "dropSearchIndex", "catalog" }, { "name", "products" } });
+        recreate.DroppedIndex.ShouldBe(BsonDocument.Parse("""{ "name": "products", "type": "search", "definition": { "mappings": { "dynamic": true } } }"""));
+        recreate.CreateCommand["createSearchIndexes"].AsString.ShouldBe("catalog");
+        recreate.CreateCommand["indexes"][0]["type"].AsString.ShouldBe("vectorSearch");
     }
 
     [Fact]
@@ -135,6 +139,7 @@ public sealed class SearchIndexPlannerTests
         change.Info.Action.ShouldBe("keep");
         change.Info.Index.ShouldBe("adhoc");
         change.Info.Detail.ShouldBe("not declared (prune: report)");
+        change.ShouldBeOfType<SearchPlannedChange.Keep>();
     }
 
     [Fact]
@@ -148,7 +153,10 @@ public sealed class SearchIndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("drop-search");
         change.Info.Index.ShouldBe("adhoc");
-        change.Commands.ShouldBe([new BsonDocument { { "dropSearchIndex", "catalog" }, { "name", "adhoc" } }]);
+        var drop = change.ShouldBeOfType<SearchPlannedChange.Drop>();
+        drop.Name.ShouldBe("adhoc");
+        drop.Command.ShouldBe(new BsonDocument { { "dropSearchIndex", "catalog" }, { "name", "adhoc" } });
+        drop.DroppedIndex.ShouldBe(BsonDocument.Parse("""{ "name": "adhoc", "type": "search", "definition": { } }"""));
     }
 
     [Fact]
@@ -383,7 +391,11 @@ public sealed class SearchIndexPlannerTests
             [Declared("products", """{ "mappings": { "dynamic": true } }""")],
             [Server("products", "search", """{ "mappings": { "dynamic": true } }""", status: "FAILED", queryable: false)]);
 
-        plan.Changes.ShouldNotBeEmpty();
+        var change = plan.Changes.ShouldHaveSingleItem();
+        (change.Info.Action, change.Info.Detail).ShouldBe(("update-search", "previous build failed (FAILED); recreated"));
+        var recreate = change.ShouldBeOfType<SearchPlannedChange.Recreate>();
+        recreate.DropCommand.ShouldBe(new BsonDocument { { "dropSearchIndex", "catalog" }, { "name", "products" } });
+        recreate.CreateCommand["indexes"][0]["name"].AsString.ShouldBe("products");
     }
 
     [Fact]

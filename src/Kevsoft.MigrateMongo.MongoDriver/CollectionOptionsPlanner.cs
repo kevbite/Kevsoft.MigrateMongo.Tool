@@ -158,7 +158,7 @@ internal static class CollectionOptionsPlanner
         return problems;
     }
 
-    private static CollectionOptionsChange Create(CollectionDeclaration declaration)
+    private static CollectionOptionsChange.CreateCollection Create(CollectionDeclaration declaration)
     {
         var command = new BsonDocument("create", declaration.Name);
         var after = new BsonDocument(declaration.Options.DeepClone().AsBsonDocument);
@@ -181,17 +181,14 @@ internal static class CollectionOptionsPlanner
         }
 
         command.AddRange(after);
-        return new CollectionOptionsChange
+        var info = new IndexChangeInfo
         {
-            Info = new IndexChangeInfo
-            {
-                Action = IndexActions.CreateCollection,
-                Index = "collection",
-                Detail = after.ElementCount > 0 ? Summary(after) : null,
-                After = after.ElementCount > 0 ? MigrationOutputMapper.ToJson(after) : null,
-            },
-            Commands = [command],
+            Action = IndexActions.CreateCollection,
+            Index = "collection",
+            Detail = after.ElementCount > 0 ? Summary(after) : null,
+            After = after.ElementCount > 0 ? MigrationOutputMapper.ToJson(after) : null,
         };
+        return new CollectionOptionsChange.CreateCollection(info, command);
     }
 
     private static void PlanCapped(PlanContext context, BsonDocument server, bool isTimeSeries, bool isClustered, int wireVersion)
@@ -213,9 +210,8 @@ internal static class CollectionOptionsPlanner
             var command = new BsonDocument { { "convertToCapped", name }, { "size", size } };
             var allowed = context.Policy.AllowConvertToCapped ||
                           (context.Policy.OnConvertToCapped == "allow" && context.Declaration.OnConvertToCapped != ConvertToCapped.Fail);
-            var change = new CollectionOptionsChange
-            {
-                Info = new IndexChangeInfo
+            var change = new CollectionOptionsChange.ConvertToCapped(
+                new IndexChangeInfo
                 {
                     Action = IndexActions.ConvertToCapped,
                     Index = "capped",
@@ -226,9 +222,8 @@ internal static class CollectionOptionsPlanner
                         ? "converting to capped holds an exclusive database lock while it copies the data and loses the oldest documents beyond the size"
                         : null,
                 },
-                Commands = [command],
-                Previous = new BsonDocument("options", server.DeepClone()),
-            };
+                command,
+                Previous: new BsonDocument("options", server.DeepClone()));
             if (!allowed)
             {
                 change.Info.Blocked = true;
@@ -476,9 +471,8 @@ internal static class CollectionOptionsPlanner
 
             if (context.Policy.ValidatorPrune == "remove")
             {
-                context.Plan.Changes.Add(new CollectionOptionsChange
-                {
-                    Info = new IndexChangeInfo
+                context.Plan.Changes.Add(new CollectionOptionsChange.Modify(
+                    new IndexChangeInfo
                     {
                         Action = IndexActions.RemoveValidator,
                         Index = "validator",
@@ -486,16 +480,13 @@ internal static class CollectionOptionsPlanner
                         Before = MigrationOutputMapper.ToJson(before),
                         After = MigrationOutputMapper.ToJson(new BsonDocument("validator", new BsonDocument())),
                     },
-                    Commands = [new BsonDocument { { "collMod", name }, { "validator", new BsonDocument() } }],
-                    Previous = before,
-                });
+                    [new BsonDocument { { "collMod", name }, { "validator", new BsonDocument() } }],
+                    before));
             }
             else
             {
-                context.Plan.Changes.Add(new CollectionOptionsChange
-                {
-                    Info = new IndexChangeInfo { Action = IndexActions.Keep, Index = "validator", Detail = "not declared" },
-                });
+                context.Plan.Changes.Add(new CollectionOptionsChange.Report(
+                    new IndexChangeInfo { Action = IndexActions.Keep, Index = "validator", Detail = "not declared" }));
             }
 
             return;
@@ -538,9 +529,8 @@ internal static class CollectionOptionsPlanner
         }
 
         commands.Add(command);
-        var change = new CollectionOptionsChange
-        {
-            Info = new IndexChangeInfo
+        var change = new CollectionOptionsChange.Modify(
+            new IndexChangeInfo
             {
                 Action = IndexActions.SetValidator,
                 Index = "validator",
@@ -548,9 +538,8 @@ internal static class CollectionOptionsPlanner
                 Before = MigrationOutputMapper.ToJson(before),
                 After = MigrationOutputMapper.ToJson(after),
             },
-            Commands = commands,
-            Previous = before,
-        };
+            commands,
+            before);
 
         if (validatorChanged && invalid is { Count: > 0 } found)
         {
@@ -623,9 +612,8 @@ internal static class CollectionOptionsPlanner
                 collMod.Add(command, value);
             }
 
-            Plan.Changes.Add(new CollectionOptionsChange
-            {
-                Info = new IndexChangeInfo
+            Plan.Changes.Add(new CollectionOptionsChange.Modify(
+                new IndexChangeInfo
                 {
                     Action = IndexActions.ModifyCollection,
                     Index = option,
@@ -633,9 +621,8 @@ internal static class CollectionOptionsPlanner
                     Before = MigrationOutputMapper.ToJson(before),
                     After = MigrationOutputMapper.ToJson(after),
                 },
-                Commands = [collMod],
-                Previous = before,
-            });
+                [collMod],
+                before));
         }
 
         /// <summary>
@@ -663,7 +650,7 @@ internal static class CollectionOptionsPlanner
                     $"options and renames it, drop the collection if the data can go, or skip the change with --skip-unchangeable {name}.");
             }
 
-            Plan.Changes.Add(new CollectionOptionsChange { Info = info });
+            Plan.Changes.Add(new CollectionOptionsChange.Report(info));
         }
     }
 }
@@ -695,16 +682,47 @@ internal sealed class CollectionOptionsPlan
     /// validator). These stay errors even when migrations are pending, since running them can't change the server's version.
     /// </summary>
     public List<string> CapabilityProblems { get; } = [];
-    public bool RunsCommands => Changes.Any(c => c.Commands.Count > 0);
 }
 
-internal sealed class CollectionOptionsChange
+/// <summary>
+/// One change to a collection's options, validator or view definition, with just the data that kind of change needs.
+/// <see cref="Info"/> is how it's reported; its <c>Action</c> is the wire name of the change.
+/// </summary>
+internal closed record CollectionOptionsChange(IndexChangeInfo Info)
 {
-    public required IndexChangeInfo Info { get; init; }
+    /// <summary>Creates the collection with every declared option.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>create</c> command.</param>
+    public sealed record CreateCollection(IndexChangeInfo Info, BsonDocument Command) : CollectionOptionsChange(Info);
 
-    /// <summary>The commands to run, in order; none for a skipped, blocked or kept change.</summary>
-    public List<BsonDocument> Commands { get; init; } = [];
+    /// <summary>Creates a declared view.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>create</c> command, with <c>viewOn</c> and <c>pipeline</c>.</param>
+    public sealed record CreateView(IndexChangeInfo Info, BsonDocument Command) : CollectionOptionsChange(Info);
 
-    /// <summary>The server's values before the change, recorded with each command.</summary>
-    public BsonDocument? Previous { get; init; }
+    /// <summary>Converts the collection to capped, which keeps only <c>_id_</c>, so its indexes are planned again afterwards.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>convertToCapped</c> command.</param>
+    /// <param name="Previous">The server's options before the change, recorded with the command.</param>
+    public sealed record ConvertToCapped(IndexChangeInfo Info, BsonDocument Command, BsonDocument Previous) : CollectionOptionsChange(Info);
+
+    /// <summary>Changes an option, the validator or a view's definition in place with <c>collMod</c>.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Commands">The commands to run, in order.</param>
+    /// <param name="Previous">The server's values before the change, recorded with each command.</param>
+    public sealed record Modify(IndexChangeInfo Info, IReadOnlyList<BsonDocument> Commands, BsonDocument Previous) : CollectionOptionsChange(Info);
+
+    /// <summary>
+    /// Drops a view and creates it with the declared definition (a view's collation can't change in place), restoring the
+    /// previous definition if creating the new one fails.
+    /// </summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="View">The view to drop.</param>
+    /// <param name="Create">The <c>create</c> command for the declared definition.</param>
+    /// <param name="Previous">The view's <c>viewOn</c>, pipeline and collation before the change, to restore it from.</param>
+    public sealed record RecreateView(IndexChangeInfo Info, string View, BsonDocument Create, BsonDocument Previous) : CollectionOptionsChange(Info);
+
+    /// <summary>Nothing to run: kept, skipped, or a change MongoDB can't make (which blocks the plan).</summary>
+    /// <param name="Info">How the change is reported.</param>
+    public sealed record Report(IndexChangeInfo Info) : CollectionOptionsChange(Info);
 }

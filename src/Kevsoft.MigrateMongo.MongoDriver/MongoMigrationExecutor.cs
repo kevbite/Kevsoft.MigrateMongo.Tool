@@ -229,7 +229,7 @@ public sealed class MongoMigrationExecutor(
 
                 // Creating the collection sets the default collation its indexes inherit, and convertToCapped keeps only _id_,
                 // so the indexes are planned again against the collection as it is now.
-                if (collectionOptions.Changes.Any(c => c.Info.Action is IndexActions.CreateCollection or IndexActions.ConvertToCapped))
+                if (collectionOptions.Changes.Any(c => c is CollectionOptionsChange.CreateCollection or CollectionOptionsChange.ConvertToCapped))
                 {
                     var declaration = collection.Declare(services, database);
                     var existing = await ListCollectionAsync(declaration.Name, cancellationToken).ConfigureAwait(false);

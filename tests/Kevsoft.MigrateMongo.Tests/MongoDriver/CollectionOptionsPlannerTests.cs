@@ -20,14 +20,13 @@ public sealed class CollectionOptionsPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("create-collection");
         change.Info.Index.ShouldBe("collection");
-        change.Commands.ShouldBe([
+        change.ShouldBeOfType<CollectionOptionsChange.CreateCollection>().Command.ShouldBe(
             BsonDocument.Parse("""
                 {
                   "create": "events", "capped": true, "size": 4096, "max": 10,
                   "validator": { "$jsonSchema": { "required": ["name"] } }, "validationLevel": "moderate"
                 }
-                """),
-        ]);
+                """));
         plan.Problems.ShouldBeEmpty();
     }
 
@@ -39,7 +38,7 @@ public sealed class CollectionOptionsPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("create-collection");
         change.Info.Detail.ShouldBeNull();
-        change.Commands.ShouldBe([new BsonDocument("create", "events")]);
+        change.ShouldBeOfType<CollectionOptionsChange.CreateCollection>().Command.ShouldBe(new BsonDocument("create", "events"));
         plan.Declaration.ShouldBe("", "a definition without options keeps the index-only declaration hash");
     }
 
@@ -52,7 +51,7 @@ public sealed class CollectionOptionsPlannerTests
             ("modify-collection", "cappedSize", "4,096 → 8,192"),
             ("modify-collection", "cappedMax", "10 → 20"),
         ]);
-        plan.Changes.SelectMany(c => c.Commands).ShouldBe([
+        plan.Changes.SelectMany(c => c.ShouldBeOfType<CollectionOptionsChange.Modify>().Commands).ShouldBe([
             BsonDocument.Parse("""{ "collMod": "events", "cappedSize": 8192 }"""),
             BsonDocument.Parse("""{ "collMod": "events", "cappedMax": 20 }"""),
         ]);
@@ -74,7 +73,7 @@ public sealed class CollectionOptionsPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Action, change.Info.Index, change.Info.Blocked).ShouldBe(("modify-collection", "cappedSize", true));
-        change.Commands.ShouldBeEmpty();
+        change.ShouldBeOfType<CollectionOptionsChange.Report>();
         plan.Problems.ShouldHaveSingleItem().ShouldStartWith("events: a capped collection's size can only change on MongoDB 6.0+, so it can't change in place.");
     }
 
@@ -88,7 +87,9 @@ public sealed class CollectionOptionsPlannerTests
 
         var allowed = Plan("""{ "capped": true, "size": 1048576 }""", Existing("{}"), new CollectionPolicy { AllowConvertToCapped = true });
         allowed.Problems.ShouldBeEmpty();
-        allowed.Changes.ShouldHaveSingleItem().Commands.ShouldBe([BsonDocument.Parse("""{ "convertToCapped": "events", "size": 1048576 }""")]);
+        var convert = allowed.Changes.ShouldHaveSingleItem().ShouldBeOfType<CollectionOptionsChange.ConvertToCapped>();
+        convert.Command.ShouldBe(BsonDocument.Parse("""{ "convertToCapped": "events", "size": 1048576 }"""));
+        convert.Previous.ShouldBe(BsonDocument.Parse("""{ "options": {} }"""));
 
         var byConfig = Plan("""{ "capped": true, "size": 1048576 }""", Existing("{}"), new CollectionPolicy { OnConvertToCapped = "allow" });
         byConfig.Problems.ShouldBeEmpty();
@@ -138,8 +139,8 @@ public sealed class CollectionOptionsPlannerTests
         plan.Problems.ShouldBeEmpty();
         plan.Changes.Select(c => (c.Info.Action, c.Info.Index)).ShouldBe([("skip", "timeseries.metaField"), ("modify-collection", "expireAfterSeconds")]);
         plan.Changes[0].Info.Warning.ShouldBe("timeseries.metaField sensor → device can't be changed on an existing collection, so it's skipped");
-        plan.Changes[0].Commands.ShouldBeEmpty();
-        plan.Changes[1].Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": 60 }""")]);
+        plan.Changes[0].ShouldBeOfType<CollectionOptionsChange.Report>();
+        plan.Changes[1].ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": 60 }""")]);
     }
 
     [Fact]
@@ -163,7 +164,7 @@ public sealed class CollectionOptionsPlannerTests
             TimeSeries("""{ "timeseries": { "timeField": "at", "granularity": "minutes", "bucketMaxSpanSeconds": 86400 } }"""));
         var change = coarser.Changes.ShouldHaveSingleItem();
         (change.Info.Index, change.Info.Detail).ShouldBe(("timeseries.granularity", "minutes → hours"));
-        change.Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "timeseries": { "granularity": "hours" } }""")]);
+        change.ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "timeseries": { "granularity": "hours" } }""")]);
 
         var finer = Plan(
             """{ "timeseries": { "timeField": "at", "granularity": "seconds" } }""",
@@ -181,7 +182,7 @@ public sealed class CollectionOptionsPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Index, change.Info.Detail).ShouldBe(("expireAfterSeconds", "3,600 → none"));
-        change.Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": "off" }""")]);
+        change.ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": "off" }""")]);
     }
 
     [Fact]
@@ -190,7 +191,7 @@ public sealed class CollectionOptionsPlannerTests
         var plan = Plan(
             """{ "clusteredIndex": { "key": { "_id": 1 }, "unique": true }, "expireAfterSeconds": 7200 }""",
             Existing("""{ "clusteredIndex": { "v": 2, "key": { "_id": 1 }, "name": "_id_", "unique": true }, "expireAfterSeconds": 3600 }"""));
-        plan.Changes.ShouldHaveSingleItem().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": 7200 }""")]);
+        plan.Changes.ShouldHaveSingleItem().ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "expireAfterSeconds": 7200 }""")]);
 
         var notClustered = Plan("""{ "clusteredIndex": { "key": { "_id": 1 }, "unique": true } }""", Existing("{}"));
         notClustered.Changes.ShouldHaveSingleItem().Info.Index.ShouldBe("clusteredIndex");
@@ -227,7 +228,7 @@ public sealed class CollectionOptionsPlannerTests
     public void Change_stream_pre_and_post_images_are_changed_in_place_and_left_alone_when_undeclared()
     {
         var on = Plan("""{ "changeStreamPreAndPostImages": { "enabled": true } }""", Existing("{}"));
-        on.Changes.ShouldHaveSingleItem().Commands.ShouldBe([
+        on.Changes.ShouldHaveSingleItem().ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([
             BsonDocument.Parse("""{ "collMod": "events", "changeStreamPreAndPostImages": { "enabled": true } }"""),
         ]);
 
@@ -251,7 +252,7 @@ public sealed class CollectionOptionsPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Action, change.Info.Index, change.Info.Detail)
             .ShouldBe(("set-validator", "validator", "$jsonSchema changed; validationLevel strict → moderate; validationAction error → warn"));
-        change.Commands.ShouldBe([
+        change.ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([
             BsonDocument.Parse("""
                 {
                   "collMod": "events", "validator": { "$jsonSchema": { "required": ["name", "tier"] } },
@@ -303,12 +304,12 @@ public sealed class CollectionOptionsPlannerTests
         var report = Plan("{}", Existing(server));
         var kept = report.Changes.ShouldHaveSingleItem();
         (kept.Info.Action, kept.Info.Index, kept.Info.Detail).ShouldBe(("keep", "validator", "not declared"));
-        kept.Commands.ShouldBeEmpty();
+        kept.ShouldBeOfType<CollectionOptionsChange.Report>();
 
         var remove = Plan("{}", Existing(server), new CollectionPolicy { ValidatorPrune = "remove" });
         var removed = remove.Changes.ShouldHaveSingleItem();
         removed.Info.Action.ShouldBe("remove-validator");
-        removed.Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "validator": {} }""")]);
+        removed.ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([BsonDocument.Parse("""{ "collMod": "events", "validator": {} }""")]);
     }
 
     [Fact]
@@ -316,7 +317,7 @@ public sealed class CollectionOptionsPlannerTests
     {
         var plan = Plan("{}", Existing("{}"), validator: new ValidatorDeclaration { Level = "constraint" }, wireVersion: 29);
 
-        plan.Changes.ShouldHaveSingleItem().Commands.ShouldBe([
+        plan.Changes.ShouldHaveSingleItem().ShouldBeOfType<CollectionOptionsChange.Modify>().Commands.ShouldBe([
             BsonDocument.Parse("""{ "collMod": "events", "prepareConstraintValidationLevel": true }"""),
             BsonDocument.Parse("""{ "collMod": "events", "validationLevel": "constraint" }"""),
         ]);

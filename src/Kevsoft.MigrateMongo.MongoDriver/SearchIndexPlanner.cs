@@ -106,7 +106,7 @@ internal static class SearchIndexPlanner
             }
             else
             {
-                keeps.Add(new SearchPlannedChange { Info = Info(IndexActions.Keep, server.Name, "not declared (prune: report)") });
+                keeps.Add(new SearchPlannedChange.Keep(Info(IndexActions.Keep, server.Name, "not declared (prune: report)")));
             }
         }
 
@@ -117,64 +117,38 @@ internal static class SearchIndexPlanner
         return plan;
     }
 
-    private static SearchPlannedChange Create(string collection, SearchIndexDeclaration declared) => new()
-    {
-        Info = Info(IndexActions.CreateSearch, declared.Name, declared.Type),
-        Commands = [CreateCommand(collection, declared)],
-        WaitForName = declared.Name,
-        WaitForDefinition = declared.Definition,
-    };
+    private static SearchPlannedChange.Create Create(string collection, SearchIndexDeclaration declared) =>
+        new(Info(IndexActions.CreateSearch, declared.Name, declared.Type), CreateCommand(collection, declared), declared.Name, declared.Definition);
 
-    private static SearchPlannedChange Update(string collection, SearchIndexDeclaration declared, ServerIndex server) => new()
-    {
-        Info = Info(IndexActions.UpdateSearch, server.Name, "definition changed"),
-        Commands =
-        [
+    private static SearchPlannedChange.Update Update(string collection, SearchIndexDeclaration declared, ServerIndex server) =>
+        new(
+            Info(IndexActions.UpdateSearch, server.Name, "definition changed"),
             new BsonDocument
             {
                 { "updateSearchIndex", collection },
                 { "name", server.Name },
                 { "definition", declared.Definition },
             },
-        ],
-        WaitForName = server.Name,
-        WaitForDefinition = declared.Definition,
-    };
+            server.Name,
+            declared.Definition);
 
-    private static SearchPlannedChange Recreate(string collection, SearchIndexDeclaration declared, ServerIndex server) => new()
-    {
-        Info = Info(IndexActions.UpdateSearch, server.Name, $"type {server.Type} → {declared.Type} (recreated)"),
-        Commands =
-        [
+    private static SearchPlannedChange.Recreate Recreate(string collection, SearchIndexDeclaration declared, ServerIndex server) =>
+        Recreate(collection, declared, server, $"type {server.Type} → {declared.Type} (recreated)");
+
+    private static SearchPlannedChange.Recreate Rebuild(string collection, SearchIndexDeclaration declared, ServerIndex server) =>
+        Recreate(collection, declared, server, $"previous build failed ({server.Status}); recreated");
+
+    private static SearchPlannedChange.Recreate Recreate(string collection, SearchIndexDeclaration declared, ServerIndex server, string detail) =>
+        new(
+            Info(IndexActions.UpdateSearch, server.Name, detail),
             DropCommand(collection, server.Name),
+            DroppedDoc(server),
             CreateCommand(collection, declared),
-        ],
-        DroppedIndex = DroppedDoc(server),
-        WaitForDropName = server.Name,
-        WaitForName = declared.Name,
-        WaitForDefinition = declared.Definition,
-    };
+            declared.Name,
+            declared.Definition);
 
-    private static SearchPlannedChange Rebuild(string collection, SearchIndexDeclaration declared, ServerIndex server) => new()
-    {
-        Info = Info(IndexActions.UpdateSearch, server.Name, $"previous build failed ({server.Status}); recreated"),
-        Commands =
-        [
-            DropCommand(collection, server.Name),
-            CreateCommand(collection, declared),
-        ],
-        DroppedIndex = DroppedDoc(server),
-        WaitForDropName = server.Name,
-        WaitForName = declared.Name,
-        WaitForDefinition = declared.Definition,
-    };
-
-    private static SearchPlannedChange Drop(string collection, ServerIndex server) => new()
-    {
-        Info = Info(IndexActions.DropSearch, server.Name, "not declared"),
-        Commands = [DropCommand(collection, server.Name)],
-        DroppedIndex = DroppedDoc(server),
-    };
+    private static SearchPlannedChange.Drop Drop(string collection, ServerIndex server) =>
+        new(Info(IndexActions.DropSearch, server.Name, "not declared"), DropCommand(collection, server.Name), server.Name, DroppedDoc(server));
 
     private static BsonDocument DropCommand(string collection, string name) =>
         new() { { "dropSearchIndex", collection }, { "name", name } };
@@ -429,22 +403,52 @@ internal sealed class SearchIndexPlan
     public List<IndexInfo> Indexes { get; } = [];
 }
 
-internal sealed class SearchPlannedChange
+/// <summary>
+/// One change to a collection's search indexes, with just the data that kind of change needs. <see cref="Info"/> is how
+/// it's reported; its <c>Action</c> is the wire name of the case.
+/// </summary>
+internal closed record SearchPlannedChange(IndexChangeInfo Info)
 {
-    public required IndexChangeInfo Info { get; init; }
+    /// <summary>Creates a declared search index the server doesn't have.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>createSearchIndexes</c> command.</param>
+    /// <param name="Name">The index, to wait for when waiting is on.</param>
+    /// <param name="Definition">The definition to wait for the server to report as the latest, when waiting is on.</param>
+    public sealed record Create(IndexChangeInfo Info, BsonDocument Command, string Name, BsonDocument Definition) : SearchPlannedChange(Info);
 
-    /// <summary>The commands to run in order (a type change is a drop then a create).</summary>
-    public List<BsonDocument> Commands { get; init; } = [];
+    /// <summary>Updates a search index's definition online.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>updateSearchIndex</c> command.</param>
+    /// <param name="Name">The index, to wait for when waiting is on.</param>
+    /// <param name="Definition">The definition to wait for the server to report as the latest, when waiting is on.</param>
+    public sealed record Update(IndexChangeInfo Info, BsonDocument Command, string Name, BsonDocument Definition) : SearchPlannedChange(Info);
 
-    /// <summary>For a create or update: the index to wait for, when waiting is on.</summary>
-    public string? WaitForName { get; init; }
+    /// <summary>
+    /// Drops a search index and creates it again (its type changed, or its last build failed), waiting for the drop to finish
+    /// in between so the name is free.
+    /// </summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="DropCommand">The <c>dropSearchIndex</c> command.</param>
+    /// <param name="DroppedIndex">The full definition of the dropped index, recorded in history before the drop.</param>
+    /// <param name="CreateCommand">The <c>createSearchIndexes</c> command.</param>
+    /// <param name="Name">The index, to wait for when waiting is on.</param>
+    /// <param name="Definition">The definition to wait for the server to report as the latest, when waiting is on.</param>
+    public sealed record Recreate(
+        IndexChangeInfo Info,
+        BsonDocument DropCommand,
+        BsonDocument DroppedIndex,
+        BsonDocument CreateCommand,
+        string Name,
+        BsonDocument Definition) : SearchPlannedChange(Info);
 
-    /// <summary>For a create or update: the definition to wait for the server to report as the latest, when waiting is on.</summary>
-    public BsonDocument? WaitForDefinition { get; init; }
+    /// <summary>Drops a search index that isn't declared (<c>searchIndexes.prune: drop</c>).</summary>
+    /// <param name="Info">How the change is reported.</param>
+    /// <param name="Command">The <c>dropSearchIndex</c> command.</param>
+    /// <param name="Name">The index, to wait for it to go when waiting is on.</param>
+    /// <param name="DroppedIndex">The full definition of the dropped index, recorded in history before the drop.</param>
+    public sealed record Drop(IndexChangeInfo Info, BsonDocument Command, string Name, BsonDocument DroppedIndex) : SearchPlannedChange(Info);
 
-    /// <summary>For a drop-then-create (a type change or a failed rebuild): wait for this dropped index to disappear before creating.</summary>
-    public string? WaitForDropName { get; init; }
-
-    /// <summary>The full definition of the index this change drops, recorded in history before the drop.</summary>
-    public BsonDocument? DroppedIndex { get; init; }
+    /// <summary>Leaves a search index that isn't declared alone; only reported.</summary>
+    /// <param name="Info">How the change is reported.</param>
+    public sealed record Keep(IndexChangeInfo Info) : SearchPlannedChange(Info);
 }
