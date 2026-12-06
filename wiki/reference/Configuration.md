@@ -28,8 +28,8 @@ A variable that isn't set, or is empty, is an error unless it has a `:-default`.
 Every setting, with its default where it has one:
 
 ```yaml
-project: src/MyApp.Migrations        # the migrations project, relative to this file
-scripts: scripts                     # JavaScript migrations and collection definitions, relative to this file
+project: src/MyApp.Migrations        # the migrations project, relative to this file (or scripts, below, not both)
+# scripts: scripts                   # JavaScript migrations and collection definitions, relative to this file
 mongodb:
   url: ${MONGODB_URL}
   databaseName: myapp
@@ -81,7 +81,7 @@ environments:
 | Setting | Default | Meaning |
 |---|---|---|
 | `project` | | The migrations project directory or `.csproj`, relative to the config file. |
-| `scripts` | | The folder holding [JavaScript](../guides/JavaScript-Migrations.md) `migrations/` and `collections/`, relative to the config file. Without `project`, the tool runs them itself. |
+| `scripts` | | The folder holding [JavaScript](../guides/JavaScript-Migrations.md) `migrations/` and `collections/`, relative to the config file. The tool runs them itself. Set it instead of `project`, not as well. |
 | `mongodb.url` | | Connection string. Required. Any driver option works here (`tls`, `authMechanism`, `proxyHost`, ...). |
 | `mongodb.databaseName` | | Database to migrate. Required. |
 

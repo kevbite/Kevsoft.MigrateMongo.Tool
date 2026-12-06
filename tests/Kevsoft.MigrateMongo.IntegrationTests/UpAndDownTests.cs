@@ -169,4 +169,24 @@ public sealed class UpAndDownTests(IntegrationEnvironment environment)
         workspace.Find("_migrations").Count.ShouldBe(3);
         workspace.Find("_migrations").ShouldAllBe(s => !s["appliedBy"].AsBsonDocument.Contains("tool"));
     }
+
+    [Fact]
+    public async Task Standalone_runner_refuses_a_config_with_scripts()
+    {
+        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
+        (await workspace.RunAsync("plan")).ExitCode.ShouldBe(2);
+        var runner = workspace.PathOf("BasicMigrations", "bin", "Debug", "net10.0", "BasicMigrations.dll");
+        File.WriteAllText(workspace.PathOf("scripts-only.yaml"), $"""
+            scripts: scripts
+            mongodb:
+              url: {environment.MongoUrl}
+              databaseName: {workspace.DatabaseName}
+            """);
+
+        var up = await ProcessHelper.RunAsync("dotnet", [runner, "up", "--file", "scripts-only.yaml"], workspace.Directory, environment.ProcessEnvironment, TimeSpan.FromMinutes(2));
+
+        up.ExitCode.ShouldNotBe(0, up.ToString());
+        up.ToString().ShouldContain("which a C# runner can't run");
+        workspace.Find("_migrations").Count.ShouldBe(0);
+    }
 }

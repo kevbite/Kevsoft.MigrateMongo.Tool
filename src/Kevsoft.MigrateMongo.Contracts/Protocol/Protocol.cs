@@ -22,9 +22,6 @@ internal static class ProtocolVersions
     /// <summary>1: the original protocol. 2: the runner also runs JavaScript migrations from <c>scripts</c>.</summary>
     public static readonly int[] Supported = [1, 2];
 
-    /// <summary>The first protocol whose runners read <see cref="Config.ResolvedConfig.Scripts"/>; older ones ignore it.</summary>
-    public const int Scripts = 2;
-
     public const string HandshakeArgument = "--mm-handshake";
     public const string ProtocolArgument = "--mm-protocol";
 }

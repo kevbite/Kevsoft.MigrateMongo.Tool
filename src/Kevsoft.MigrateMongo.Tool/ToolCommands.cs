@@ -70,15 +70,15 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> InitAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
+        if (invocation.Js && invocation.Ts)
+        {
+            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
+        }
+
         var configPath = Path.GetFullPath(invocation.ConfigFile ?? ConfigLoader.DefaultFileName, workingDirectory);
         if (File.Exists(configPath))
         {
             throw new ToolException(ExitCodes.Failure, $"{Relative(configPath)} already exists.");
-        }
-
-        if (invocation.Js && invocation.Ts)
-        {
-            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
         }
 
         if (invocation.Js || invocation.Ts)
@@ -224,15 +224,15 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> CreateAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
-        var className = Scaffolding.ToClassName(invocation.Name ?? "")
-                        ?? throw new ToolException(ExitCodes.Failure, $"'{invocation.Name}' isn't a valid migration name; use something like AddEmailIndexToUsers.");
-        var (configPath, config) = LoadConfig(invocation, projectOnly: true);
         if (invocation.Js && invocation.Ts)
         {
             throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
         }
 
-        if (invocation.Js || invocation.Ts || (config.Project is null && config.Scripts is not null))
+        var className = Scaffolding.ToClassName(invocation.Name ?? "")
+                        ?? throw new ToolException(ExitCodes.Failure, $"'{invocation.Name}' isn't a valid migration name; use something like AddEmailIndexToUsers.");
+        var (configPath, config) = LoadConfig(invocation, projectOnly: true);
+        if (invocation.Js || invocation.Ts || config.Scripts is not null)
         {
             return await CreateScriptAsync(invocation, configPath, config, className, cancellationToken);
         }
@@ -275,7 +275,9 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> CreateScriptAsync(CliInvocation invocation, string configPath, ResolvedConfig config, string className, CancellationToken cancellationToken)
     {
-        var scripts = config.Scripts ?? throw new ConfigException($"'scripts' is not set in {configPath}; add `scripts: <folder>` for JavaScript migrations.");
+        var flag = invocation.Ts ? "--ts" : "--js";
+        var scripts = config.Scripts ?? throw new ConfigException(
+            $"{flag} needs a JavaScript project (`scripts` in {configPath}), but this is a C# project; leave out {flag}, or run `migrate-mongo init {flag}` for a JavaScript one.");
         var migrationsDirectory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
         Directory.CreateDirectory(migrationsDirectory);
 
@@ -312,7 +314,7 @@ internal sealed class ToolCommands(string workingDirectory)
     private async Task<int> BundleAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
         var (configPath, config) = LoadConfig(invocation, projectOnly: true);
-        if (config.Project is null && config.Scripts is not null)
+        if (config.Scripts is not null)
         {
             throw new ToolException(ExitCodes.Failure,
                 "There's nothing to bundle: JavaScript migrations run with the tool itself, including its -bundle Docker image.");
@@ -320,7 +322,6 @@ internal sealed class ToolCommands(string workingDirectory)
 
         var configDirectory = Path.GetDirectoryName(configPath)!;
         var outputDirectory = Path.GetFullPath(invocation.Output ?? "bundle", workingDirectory);
-        var scriptsDirectories = BundledScriptsDirectories(configPath, outputDirectory);
         var projectFile = ResolveProjectFile(configPath, config);
         var runtimeIdentifier = invocation.RuntimeIdentifier ?? RuntimeInformation.RuntimeIdentifier;
         var assemblyName = await GetProjectPropertyAsync(projectFile, "AssemblyName", configDirectory, cancellationToken);
@@ -355,22 +356,6 @@ internal sealed class ToolCommands(string workingDirectory)
             File.Copy(configPath, bundledConfig, overwrite: true);
         }
 
-        // A mixed project's JavaScript migrations run from source, so they go next to the config at the same relative path.
-        // Each copy replaces the last, so scripts deleted or renamed since can't linger and run.
-        if (!SamePath(configDirectory, outputDirectory))
-        {
-            foreach (var scripts in scriptsDirectories)
-            {
-                var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, scripts));
-                if (Directory.Exists(destination))
-                {
-                    Directory.Delete(destination, recursive: true);
-                }
-
-                CopyScripts(scripts, destination, outputDirectory);
-            }
-        }
-
         var size = new FileInfo(executable).Length / 1024.0 / 1024.0;
         _progress.Muted($"Published in {stopwatch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s");
 
@@ -394,112 +379,10 @@ internal sealed class ToolCommands(string workingDirectory)
         return ExitCodes.Success;
     }
 
-    /// <summary>
-    /// The scripts folders a mixed project's bundle has to carry: the base config's and every environment's, since the
-    /// bundled config keeps them all. Each must be a relative path to a folder inside the config file's directory, so the
-    /// bundled config still finds it wherever the bundle is deployed, and the output mustn't overlap it.
-    /// </summary>
-    private static List<string> BundledScriptsDirectories(string configPath, string outputDirectory)
-    {
-        var configDirectory = Path.GetDirectoryName(configPath)!;
-        var yaml = File.ReadAllText(configPath);
-        var directories = new List<(string Path, string Description)>();
-        foreach (var environment in ConfigLoader.EnvironmentNames(yaml).Prepend(null))
-        {
-            var setting = ConfigLoader.Load(yaml, environment, projectOnly: true).Scripts;
-            if (setting is null)
-            {
-                continue;
-            }
-
-            var where = environment is null ? "scripts" : $"scripts (environment {environment})";
-            if (Path.IsPathRooted(setting) || setting == "~" || setting.StartsWith("~/", StringComparison.Ordinal) || setting.StartsWith("~\\", StringComparison.Ordinal))
-            {
-                throw new ConfigException(
-                    $"{where}: {setting} is an absolute path, which won't exist where the bundle is deployed. " +
-                    "Use a path relative to migrate-mongo.yaml to bundle the JavaScript migrations.");
-            }
-
-            var scripts = Path.GetFullPath(setting, configDirectory);
-            if (SamePath(scripts, configDirectory))
-            {
-                throw new ConfigException(
-                    $"{where}: {setting} is the folder of migrate-mongo.yaml itself, so a bundle would copy the whole project. " +
-                    "Move the JavaScript migrations into a subfolder (e.g. scripts: scripts) to bundle them.");
-            }
-
-            if (!IsWithin(scripts, configDirectory))
-            {
-                throw new ConfigException(
-                    $"{where}: {setting} is outside the folder of migrate-mongo.yaml, so a bundle can't carry it. " +
-                    "Move the JavaScript migrations into that folder (or a subfolder) to bundle them.");
-            }
-
-            if (!Directory.Exists(scripts))
-            {
-                throw new ConfigException($"{where}: {setting} doesn't exist, so there are no JavaScript migrations to bundle.");
-            }
-
-            directories.Add((scripts, $"{where}: {setting}"));
-        }
-
-        // Every copy's destination is deleted and refilled, so check it against every source, not just its own: one
-        // environment's copy mustn't delete or land in another's source. Output nested inside a source is fine, since
-        // copying skips the output folder.
-        if (!SamePath(configDirectory, outputDirectory))
-        {
-            foreach (var (target, targetDescription) in directories)
-            {
-                var destination = Path.Combine(outputDirectory, Path.GetRelativePath(configDirectory, target));
-                foreach (var (source, sourceDescription) in directories)
-                {
-                    var outputInsideSource = IsWithin(outputDirectory, source) && !SamePath(outputDirectory, source);
-                    if (IsWithin(source, destination) || (IsWithin(destination, source) && !outputInsideSource))
-                    {
-                        var copied = SamePath(source, target) ? "" : $" (the copy of {targetDescription})";
-                        throw new ConfigException(
-                            $"The output folder {outputDirectory} overlaps {sourceDescription}{copied}, so the scripts would be " +
-                            "copied into themselves. Choose another output folder with -o.");
-                    }
-                }
-            }
-        }
-
-        // Parents first, so a nested environment's folder is copied after (not deleted by) the one around it.
-        return [.. directories.Select(d => d.Path).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).OrderBy(d => d.Length)];
-    }
-
-    private static void CopyScripts(string source, string destination, string outputDirectory)
-    {
-        Directory.CreateDirectory(destination);
-        foreach (var file in Directory.EnumerateFiles(source))
-        {
-            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
-        }
-
-        foreach (var directory in Directory.EnumerateDirectories(source))
-        {
-            var name = Path.GetFileName(directory);
-            if (name is "node_modules" or "bin" or "obj" or ".git" || SamePath(directory, outputDirectory))
-            {
-                continue;
-            }
-
-            CopyScripts(directory, Path.Combine(destination, name), outputDirectory);
-        }
-    }
-
     private static bool SamePath(string a, string b) => string.Equals(
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-
-    /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> or somewhere under it.</summary>
-    private static bool IsWithin(string path, string directory)
-    {
-        var relative = Path.GetRelativePath(directory, path);
-        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
 
     private async Task<int> RunInRunnerAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
@@ -510,13 +393,19 @@ internal sealed class ToolCommands(string workingDirectory)
         var buildless = false;
         if (invocation.Runner is not null)
         {
+            if (config.Scripts is not null)
+            {
+                throw new ToolException(ExitCodes.Failure,
+                    "--runner is for C# projects: JavaScript migrations (scripts) always run with the tool itself.");
+            }
+
             runnerPath = Path.GetFullPath(invocation.Runner, workingDirectory);
             if (!File.Exists(runnerPath))
             {
                 throw new ToolException(ExitCodes.Failure, $"Runner '{invocation.Runner}' was not found.");
             }
         }
-        else if (config.Project is null && config.Scripts is not null)
+        else if (config.Scripts is not null)
         {
             if (!Directory.Exists(config.Scripts))
             {
@@ -558,14 +447,6 @@ internal sealed class ToolCommands(string workingDirectory)
         }
 
         _progress.Muted($"Runner: Kevsoft.MigrateMongo {handshake.Library} · MongoDB.Driver {handshake.Driver} · .NET {handshake.Runtime} · protocol {protocol}");
-
-        if (config.Scripts is not null && protocol < ProtocolVersions.Scripts)
-        {
-            // An older runner would ignore `scripts` and run only the C# migrations.
-            throw new ToolException(ExitCodes.ProtocolMismatch,
-                $"The runner uses Kevsoft.MigrateMongo {handshake.Library}, which can't run JavaScript migrations (scripts in {configPath}). " +
-                "Update the Kevsoft.MigrateMongo.Runner package in your migrations project.");
-        }
 
         using var tunnel = config.Tunnel is null
             ? null
@@ -783,32 +664,19 @@ internal sealed class ToolCommands(string workingDirectory)
         return (path, ConfigLoader.LoadFile(path, invocation.Environment, projectOnly: projectOnly));
     }
 
-    /// <summary>
-    /// A new migration id. Ids must be unique across the C# and JavaScript migrations, so it steps forward a second while
-    /// one created in the same second exists in either.
-    /// </summary>
+    /// <summary>A new migration id: the current time, stepped forward a second while one created in that second exists.</summary>
     private static string NewMigrationId(string configPath, ResolvedConfig config)
     {
-        string? csharpDirectory = null;
-        if (config.Project is not null)
-        {
-            try
-            {
-                csharpDirectory = Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
-            }
-            catch (ConfigException)
-            {
-                // Creating a script doesn't need the project; there are no C# ids to avoid if it can't be found.
-            }
-        }
-
-        var scriptsDirectory = config.Scripts is { } scripts ? Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder) : null;
+        var scriptProject = config.Scripts is not null;
+        var directory = scriptProject
+            ? Path.Combine(config.Scripts!, ScriptMigrationSource.MigrationsFolder)
+            : Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
 
         var time = DateTime.UtcNow;
         while (true)
         {
             var id = Scaffolding.NewId(time);
-            if (!Exists(csharpDirectory, $"M{id}_*.cs") && !ScriptExists(scriptsDirectory, id))
+            if (!Exists(directory, id, scriptProject))
             {
                 return id;
             }
@@ -816,13 +684,13 @@ internal sealed class ToolCommands(string workingDirectory)
             time = time.AddSeconds(1);
         }
 
-        static bool Exists(string? directory, string pattern) => directory is not null && Directory.Exists(directory) && Directory.GetFiles(directory, pattern).Length > 0;
-
-        static bool ScriptExists(string? directory, string id) =>
-            directory is not null && Directory.Exists(directory) &&
-            Directory.EnumerateFiles(directory, $"{id}*")
+        static bool Exists(string directory, string id, bool scriptProject) =>
+            Directory.Exists(directory) &&
+            Directory.EnumerateFiles(directory)
                 .Select(Path.GetFileName)
-                .Any(name => name is not null && ScriptMigrationSource.IsScriptFile(name) && name.Length > id.Length && name[id.Length] is '-' or '_');
+                .Any(name => name is not null && (scriptProject
+                    ? ScriptMigrationSource.IsScriptFile(name) && name.StartsWith(id, StringComparison.Ordinal) && name.Length > id.Length && name[id.Length] is '-' or '_'
+                    : name.StartsWith($"M{id}_", StringComparison.Ordinal) && name.EndsWith(".cs", StringComparison.Ordinal)));
     }
 
     private static string ResolveProjectFile(string configPath, ResolvedConfig config)

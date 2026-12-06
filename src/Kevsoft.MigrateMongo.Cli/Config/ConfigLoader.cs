@@ -121,6 +121,11 @@ internal static class ConfigLoader
         config.Project = OptionalString(root, "project", getEnvironmentVariable);
         config.MigrationTemplate = OptionalString(root, "migrationTemplate", getEnvironmentVariable);
         config.Scripts = OptionalString(root, "scripts", getEnvironmentVariable);
+        if (config.Project is not null && config.Scripts is not null)
+        {
+            throw new ConfigException("Set either 'project' (C# migrations) or 'scripts' (JavaScript or TypeScript migrations), not both.");
+        }
+
         if (projectOnly)
         {
             return config;

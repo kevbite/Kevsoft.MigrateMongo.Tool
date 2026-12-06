@@ -7,7 +7,7 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// <summary>
 /// Migrations and collection definitions written in JavaScript or TypeScript: <c>migrations/*.js</c> (or <c>.ts</c>,
 /// <c>.mts</c>) and <c>collections/*.js</c> (or <c>.ts</c>, <c>.mts</c>) under a root folder. They're discovered, ordered
-/// and run alongside C# migrations, with the same history, tracking and checks. TypeScript runs with its types erased
+/// and run with the same history, tracking and checks. TypeScript runs with its types erased
 /// (see <see cref="IsTypeScriptFile"/>).
 /// </summary>
 public sealed class ScriptMigrationSource : IMigrationSource

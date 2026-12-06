@@ -58,8 +58,7 @@ Updated package.json
 Next: run `npm install`, set MONGODB_URL, then run `npx migrate-mongo create <name>` and `npx migrate-mongo status`. `npm run typecheck` checks the migrations' types.
 ```
 
-See [Getting Started with JavaScript](../../getting-started/Getting-Started-JavaScript.md) and
-[Mixed C# and JavaScript Projects](../../guides/Mixed-CSharp-and-JavaScript-Projects.md).
+See [Getting Started with JavaScript](../../getting-started/Getting-Started-JavaScript.md).
 
 ## See also
 

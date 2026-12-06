@@ -20,7 +20,6 @@
 
 - [JavaScript Migrations](./guides/JavaScript-Migrations.md)
 - [TypeScript Migrations](./guides/TypeScript-Migrations.md)
-- [Mixed C# and JavaScript Projects](./guides/Mixed-CSharp-and-JavaScript-Projects.md)
 - [JavaScript API](./reference/JavaScript-API.md)
 - [The JavaScript Runtime](./concepts/JavaScript-Runtime.md)
 

@@ -14,6 +14,13 @@ internal static class MigrationDiscovery
     public static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Discover(
         MigrateMongoRunnerOptions options, Assembly? entryAssembly, string? scripts = null, CancellationToken cancellationToken = default)
     {
+        // A scripts project has only its scripts: no compiled migrations are looked for.
+        if (scripts is not null)
+        {
+            var source = new ScriptMigrationSource(scripts, cancellationToken);
+            return (source.GetMigrations().ToList(), source.GetCollections().ToList());
+        }
+
         var assemblies = options.Assemblies.Count > 0
             ? options.Assemblies.Distinct().ToList()
             : CandidateAssemblies(entryAssembly);
@@ -22,7 +29,6 @@ internal static class MigrationDiscovery
             .Select(MigrationRegistry.ForAssembly)
             .OfType<IMigrationSource>()
             .Concat(options.Sources)
-            .Concat(scripts is null ? [] : [new ScriptMigrationSource(scripts, cancellationToken)])
             .Distinct()
             .ToList();
 
