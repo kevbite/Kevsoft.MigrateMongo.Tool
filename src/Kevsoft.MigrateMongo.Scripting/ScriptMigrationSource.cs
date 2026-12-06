@@ -8,19 +8,10 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// Migrations and collection definitions written in JavaScript or TypeScript: <c>migrations/*.js</c> (or <c>.ts</c>,
 /// <c>.mts</c>) and <c>collections/*.js</c> (or <c>.ts</c>, <c>.mts</c>) under a root folder. They're discovered, ordered
 /// and run with the same history, tracking and checks. TypeScript runs with its types erased
-/// (see <see cref="IsTypeScriptFile"/>).
+/// (see <see cref="ScriptFiles.IsTypeScript"/>).
 /// </summary>
 internal sealed class ScriptMigrationSource : IMigrationSource
 {
-    /// <summary>The <see cref="MigrationDescriptor.Source"/> of script migrations and definitions.</summary>
-    public const string SourceName = "js";
-
-    /// <summary>The folder (under the root) migrations are read from.</summary>
-    public const string MigrationsFolder = "migrations";
-
-    /// <summary>The folder (under the root) collection and view definitions are read from.</summary>
-    public const string CollectionsFolder = "collections";
-
     private readonly string _root;
     private readonly CancellationToken _cancellation;
     private IReadOnlyCollection<MigrationDescriptor>? _migrations;
@@ -47,25 +38,8 @@ internal sealed class ScriptMigrationSource : IMigrationSource
 
     /// <summary>The warning for a scripts folder with no migrations or collection definitions.</summary>
     public static string NothingFoundMessage(string root) =>
-        $"No migrations or collection definitions were found in {root}. Add scripts to its {MigrationsFolder}/ and " +
-        $"{CollectionsFolder}/ folders, e.g. with 'migrate-mongo create <name>'.";
-
-    /// <summary>
-    /// Whether a file name is a script that's discovered as a migration or definition: <c>.js</c>, <c>.ts</c> or
-    /// <c>.mts</c>, but not a <c>.d.ts</c> declaration file.
-    /// </summary>
-    public static bool IsScriptFile(string fileName) =>
-        fileName.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || IsTypeScriptFile(fileName);
-
-    /// <summary>
-    /// Whether a file name is TypeScript (<c>.ts</c> or <c>.mts</c>, but not a <c>.d.ts</c> declaration file). TypeScript
-    /// runs with its types replaced by spaces, so errors point at the right line and column of the <c>.ts</c> file. Syntax
-    /// that generates code (enums, namespaces with values, parameter properties, ...) isn't supported.
-    /// </summary>
-    public static bool IsTypeScriptFile(string fileName) =>
-        (fileName.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".mts", StringComparison.OrdinalIgnoreCase))
-        && !fileName.EndsWith(".d.ts", StringComparison.OrdinalIgnoreCase)
-        && !fileName.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase);
+        $"No migrations or collection definitions were found in {root}. Add scripts to its {ScriptFiles.MigrationsFolder}/ and " +
+        $"{ScriptFiles.CollectionsFolder}/ folders, e.g. with 'migrate-mongo create <name>'.";
 
     /// <inheritdoc/>
     /// <exception cref="ScriptException">A script can't be loaded or doesn't export a migration.</exception>
@@ -77,7 +51,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
 
     private List<MigrationDescriptor> LoadMigrations()
     {
-        var files = Files(MigrationsFolder);
+        var files = Files(ScriptFiles.MigrationsFolder);
         if (files.Count == 0)
         {
             return [];
@@ -108,7 +82,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
             migrations.Add(new MigrationDescriptor(
                 id,
                 name,
-                SourceName,
+                ScriptFiles.SourceName,
                 file,
                 ScriptSource.Checksum(source, file),
                 exports.Transaction,
@@ -120,7 +94,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
 
     private List<CollectionDescriptor> LoadCollections()
     {
-        var files = Files(CollectionsFolder);
+        var files = Files(ScriptFiles.CollectionsFolder);
         if (files.Count == 0)
         {
             return [];
@@ -169,7 +143,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
     }
 
     /// <summary>
-    /// The scripts (<see cref="IsScriptFile"/>) directly in a folder, relative to the root with forward slashes, in ordinal order.
+    /// The scripts (<see cref="ScriptFiles.IsScript"/>) directly in a folder, relative to the root with forward slashes, in ordinal order.
     /// </summary>
     private List<string> Files(string folder)
     {
@@ -181,7 +155,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
 
         return Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
             .Select(Path.GetFileName)
-            .Where(f => f is not null && IsScriptFile(f))
+            .Where(f => f is not null && ScriptFiles.IsScript(f))
             .Select(f => $"{folder}/{f}")
             .Order(StringComparer.Ordinal)
             .ToList();

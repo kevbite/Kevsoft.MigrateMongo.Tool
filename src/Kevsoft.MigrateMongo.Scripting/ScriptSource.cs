@@ -11,13 +11,13 @@ internal static class ScriptSource
 {
     /// <summary>
     /// Reads a script under the root (given relative to it with forward slashes), erasing its types when it's TypeScript
-    /// (<see cref="ScriptMigrationSource.IsTypeScriptFile"/>), so what's returned is the JavaScript that runs.
+    /// (<see cref="ScriptFiles.IsTypeScript"/>), so what's returned is the JavaScript that runs.
     /// </summary>
     public static string Read(string root, string file) => Prepare(File.ReadAllText(Path.Combine(root, file)), file);
 
     /// <summary>Erases the types from a script's source when it's TypeScript.</summary>
     public static string Prepare(string source, string file) =>
-        ScriptMigrationSource.IsTypeScriptFile(file) ? TypeScriptEraser.Erase(source, file) : source;
+        ScriptFiles.IsTypeScript(file) ? TypeScriptEraser.Erase(source, file) : source;
 
     /// <summary>
     /// SHA-256 over the file's tokens joined by single spaces, like C# migrations' checksums, so whitespace and comment

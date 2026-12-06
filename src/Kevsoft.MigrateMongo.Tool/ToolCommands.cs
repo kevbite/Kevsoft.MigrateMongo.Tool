@@ -163,7 +163,7 @@ internal sealed class ToolCommands(string workingDirectory)
         var updated = new List<string>();
 
         Directory.CreateDirectory(configDirectory);
-        foreach (var folder in new[] { ScriptMigrationSource.MigrationsFolder, ScriptMigrationSource.CollectionsFolder })
+        foreach (var folder in new[] { ScriptFiles.MigrationsFolder, ScriptFiles.CollectionsFolder })
         {
             Directory.CreateDirectory(Path.Combine(scriptsDirectory, folder));
         }
@@ -281,7 +281,7 @@ internal sealed class ToolCommands(string workingDirectory)
         var flag = invocation.Ts ? "--ts" : "--js";
         var scripts = config.Scripts ?? throw new ConfigException(
             $"{flag} needs a JavaScript project (`scripts` in {configPath}), but this is a C# project; leave out {flag}, or run `migrate-mongo init {flag}` for a JavaScript one.");
-        var migrationsDirectory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
+        var migrationsDirectory = Path.Combine(scripts, ScriptFiles.MigrationsFolder);
         Directory.CreateDirectory(migrationsDirectory);
 
         string? template = null;
@@ -336,7 +336,7 @@ internal sealed class ToolCommands(string workingDirectory)
             name = name[..^".template".Length];
         }
 
-        return ScriptMigrationSource.IsScriptFile(name) ? ScriptMigrationSource.IsTypeScriptFile(name) : null;
+        return ScriptFiles.IsScript(name) ? ScriptFiles.IsTypeScript(name) : null;
     }
 
     /// <summary>New migrations are in the language of the newest one, or TypeScript in a new project with a tsconfig.json.</summary>
@@ -344,10 +344,10 @@ internal sealed class ToolCommands(string workingDirectory)
     {
         var newest = Directory.EnumerateFiles(migrationsDirectory)
             .Select(Path.GetFileName)
-            .Where(name => name is not null && ScriptMigrationSource.IsScriptFile(name))
+            .Where(name => name is not null && ScriptFiles.IsScript(name))
             .Max(StringComparer.Ordinal);
         return newest is not null
-            ? ScriptMigrationSource.IsTypeScriptFile(newest)
+            ? ScriptFiles.IsTypeScript(newest)
             : File.Exists(Path.Combine(scripts, "tsconfig.json"));
     }
 
@@ -709,7 +709,7 @@ internal sealed class ToolCommands(string workingDirectory)
     {
         var scriptProject = config.Scripts is not null;
         var directory = scriptProject
-            ? Path.Combine(config.Scripts!, ScriptMigrationSource.MigrationsFolder)
+            ? Path.Combine(config.Scripts!, ScriptFiles.MigrationsFolder)
             : Path.Combine(Path.GetDirectoryName(ResolveProjectFile(configPath, config))!, "Migrations");
 
         var time = DateTime.UtcNow;
@@ -729,7 +729,7 @@ internal sealed class ToolCommands(string workingDirectory)
             Directory.EnumerateFiles(directory)
                 .Select(Path.GetFileName)
                 .Any(name => name is not null && (scriptProject
-                    ? ScriptMigrationSource.IsScriptFile(name) && name.StartsWith(id, StringComparison.Ordinal) && name.Length > id.Length && name[id.Length] is '-' or '_'
+                    ? ScriptFiles.IsScript(name) && name.StartsWith(id, StringComparison.Ordinal) && name.Length > id.Length && name[id.Length] is '-' or '_'
                     : name.StartsWith($"M{id}_", StringComparison.Ordinal) && name.EndsWith(".cs", StringComparison.Ordinal)));
     }
 
