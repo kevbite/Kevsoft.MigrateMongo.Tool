@@ -14,6 +14,22 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
 
+    <!--
+      Audit direct and transitive packages. A new advisory is only a warning, so it can't break every build (release
+      builds included) the day it's published; the nightly workflow restores with -p:NuGetAuditAsErrors=true to fail on it.
+    -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <WarningsNotAsErrors Condition="'$(NuGetAuditAsErrors)' != 'true'">$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+
+    <!--
+      Checks a packable library's target frameworks expose compatible APIs (it only runs for IsPackable projects, and the
+      SDK turns it off for tool packages). After the next release, set PackageValidationBaselineVersion to that version so
+      breaking changes against it fail the pack too; there's no baseline yet because the API is still allowed to break.
+    -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+
     <Authors>kevbite</Authors>
     <Copyright>Copyright (c) kevbite</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
