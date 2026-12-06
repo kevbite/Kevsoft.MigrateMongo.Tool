@@ -296,6 +296,17 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task Create_refuses_js_and_ts_together()
+    {
+        await using var workspace = ScriptWorkspace();
+
+        var create = await workspace.RunAsync("create", "AddThing", "--js", "--ts");
+
+        create.ExitCode.ShouldNotBe(0);
+        (create.Output + create.Error).ShouldContain("Use either --js or --ts, not both.");
+    }
+
+    [Fact]
     public async Task Runner_is_refused_for_scripts()
     {
         await using var workspace = ScriptWorkspace();

@@ -70,15 +70,15 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> InitAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
+        if (invocation.Js && invocation.Ts)
+        {
+            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
+        }
+
         var configPath = Path.GetFullPath(invocation.ConfigFile ?? ConfigLoader.DefaultFileName, workingDirectory);
         if (File.Exists(configPath))
         {
             throw new ToolException(ExitCodes.Failure, $"{Relative(configPath)} already exists.");
-        }
-
-        if (invocation.Js && invocation.Ts)
-        {
-            throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
         }
 
         if (invocation.Js || invocation.Ts)
@@ -224,14 +224,14 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> CreateAsync(CliInvocation invocation, CancellationToken cancellationToken)
     {
-        var className = Scaffolding.ToClassName(invocation.Name ?? "")
-                        ?? throw new ToolException(ExitCodes.Failure, $"'{invocation.Name}' isn't a valid migration name; use something like AddEmailIndexToUsers.");
-        var (configPath, config) = LoadConfig(invocation, projectOnly: true);
         if (invocation.Js && invocation.Ts)
         {
             throw new ToolException(ExitCodes.Failure, "Use either --js or --ts, not both.");
         }
 
+        var className = Scaffolding.ToClassName(invocation.Name ?? "")
+                        ?? throw new ToolException(ExitCodes.Failure, $"'{invocation.Name}' isn't a valid migration name; use something like AddEmailIndexToUsers.");
+        var (configPath, config) = LoadConfig(invocation, projectOnly: true);
         if (invocation.Js || invocation.Ts || config.Scripts is not null)
         {
             return await CreateScriptAsync(invocation, configPath, config, className, cancellationToken);
