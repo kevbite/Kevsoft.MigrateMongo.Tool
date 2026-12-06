@@ -24,11 +24,6 @@ internal sealed class ScriptMigrationSource : IMigrationSource
     /// <summary>The root folder, as a full path.</summary>
     public string Root => _root;
 
-    /// <summary>The warning for a scripts folder with no migrations or collection definitions.</summary>
-    public static string NothingFoundMessage(string root) =>
-        $"No migrations or collection definitions were found in {root}. Add scripts to its {ScriptFiles.MigrationsFolder}/ and " +
-        $"{ScriptFiles.CollectionsFolder}/ folders, e.g. with 'migrate-mongo create <name>'.";
-
     /// <summary>
     /// Reads every migration and collection definition, running each file's top-level code (in an engine of its own) to
     /// see what it exports. Each call reads the files afresh.
