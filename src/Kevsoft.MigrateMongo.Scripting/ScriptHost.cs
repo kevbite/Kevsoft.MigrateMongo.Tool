@@ -20,7 +20,7 @@ internal sealed class ScriptHost : IDisposable
     private readonly EventLoop _loop;
     private readonly ScriptConsole _console;
     private readonly MigrationContext? _context;
-    private readonly MongoBridge? _mongo;
+    private readonly CursorTable? _cursors;
     private ObjectInstance? _runtime;
 
     public ScriptHost(string root, MigrationContext? context, CancellationToken cancellation)
@@ -36,8 +36,8 @@ internal sealed class ScriptHost : IDisposable
         BsonTypeNatives.Register(natives, _engine, _errors, _bson);
         if (context is not null)
         {
-            _mongo = new MongoBridge(_engine, _errors, _bson, _loop, context);
-            _mongo.Register(natives);
+            _cursors = new CursorTable();
+            new MongoBridge(_engine, _errors, _bson, _loop, context, _cursors).Register(natives);
         }
 
         _engine.Install(natives, _console.Create());
@@ -89,7 +89,7 @@ internal sealed class ScriptHost : IDisposable
 
     public void Dispose()
     {
-        _mongo?.Dispose();
+        _cursors?.Dispose();
         _engine.Dispose();
     }
 }
