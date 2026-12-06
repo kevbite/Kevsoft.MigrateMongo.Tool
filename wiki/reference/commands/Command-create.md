@@ -2,7 +2,7 @@ Creates a new migration file. Tool only. It only reads `project`, `scripts` and 
 it works without connection variables set.
 
 ```
-migrate-mongo create <name> [--minimal] [--js]
+migrate-mongo create <name> [--minimal] [--js | --ts]
 ```
 
 ```
@@ -16,7 +16,8 @@ Created src/MyApp.Migrations/Migrations/M20261014164028_AddEmailIndexToUsers.cs
 |---|---|
 | `<name>` | The migration's name in PascalCase, e.g. `AddEmailIndexToUsers`. It becomes the class name, and in kebab-case (`add-email-index-to-users`) the migration's name. |
 | `--minimal` | Write bare `UpAsync` and `DownAsync` methods, without the commented results and tracking examples. Ignores `migrationTemplate`. |
-| `--js` | Write a JavaScript migration in the `scripts` folder when the config has both `project` and `scripts`. Without a `project`, migrations are always JavaScript. |
+| `--js` | Write a JavaScript migration. In a project with both `project` and `scripts`, this (or `--ts`) writes a script migration instead of a C# one. |
+| `--ts` | Write a TypeScript migration. |
 
 ## What it writes
 
@@ -27,9 +28,11 @@ steps forward a second.
 With [`migrationTemplate`](../Configuration.md#migrations) set, that file is used instead of the built-in template.
 See [Custom Templates](../../guides/Custom-Templates.md).
 
-A JavaScript migration goes in `<scripts>/migrations/` as `<id>-<kebab-name>.js`, e.g.
-`migrations/20261014164028-add-email-index-to-users.js`. If `types/migrate-mongo.d.ts` exists, it's updated to match
-the tool. See [JavaScript Migrations](../../guides/JavaScript-Migrations.md).
+A script migration goes in `<scripts>/migrations/` as `<id>-<kebab-name>.js` or `.ts`, e.g.
+`migrations/20261014164028-add-email-index-to-users.ts`. Without `--js` or `--ts`, it's in the language of the newest
+migration there, or TypeScript if there are none yet and the scripts folder has a `tsconfig.json`. See
+[JavaScript Migrations](../../guides/JavaScript-Migrations.md) and
+[TypeScript Migrations](../../guides/TypeScript-Migrations.md).
 
 ## See also
 

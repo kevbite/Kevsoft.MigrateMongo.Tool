@@ -89,11 +89,12 @@ internal sealed class ScriptHost : IDisposable
 
     /// <summary>
     /// Imports a file under the root, given its path relative to the root with forward slashes. With
-    /// <paramref name="source"/>, that code runs instead of what's on disk now; files it imports are still read from disk.
+    /// <paramref name="source"/>, that code (already JavaScript, see <see cref="ScriptSource.Read"/>) runs instead of what's
+    /// on disk now; files it imports are still read from disk.
     /// </summary>
     public ObjectInstance Import(string file, string? source = null)
     {
-        source ??= File.ReadAllText(Path.Combine(_root, file));
+        source ??= ScriptSource.Read(_root, file);
         return Run(file, () =>
         {
             if (ScriptSource.IsCommonJs(source, file))
@@ -260,7 +261,7 @@ internal sealed class ScriptHost : IDisposable
         }
         catch (Acornima.ParseErrorException e)
         {
-            throw new ScriptException($"{RelativeLocation(e.SourceFile ?? file)}:{e.LineNumber}:{e.Column}: {e.Description}", e);
+            throw new ScriptException($"{RelativeLocation(e.SourceFile ?? file)}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
         }
     }
 
@@ -1083,12 +1084,29 @@ internal sealed class ScriptHost : IDisposable
     }
 }
 
-/// <summary>Loads modules from under the root, except files given a snapshot of their source, which load that instead.</summary>
-internal sealed class SnapshotModuleLoader(string root) : Jint.Runtime.Modules.DefaultModuleLoader(root, restrictToBasePath: true)
+/// <summary>
+/// Loads modules from under the root, except files given a snapshot of their source, which load that instead. TypeScript
+/// files (imported with their extension, as in Node.js: <c>import { x } from './helper.ts'</c>) load with their types erased.
+/// </summary>
+internal sealed class SnapshotModuleLoader(string root) : Jint.Runtime.Modules.DefaultModuleLoader(root, restrictToBasePath: true), Jint.Runtime.Modules.IModuleLoader
 {
     private readonly Dictionary<string, string> _snapshots = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly string _root = Path.GetFullPath(root);
 
     public void Snapshot(string path, string source) => _snapshots[Path.GetFullPath(path)] = source;
+
+    // Jint reports anything LoadModuleContents throws as "Could not load module", so TypeScript is erased here first, where
+    // an error in it (an enum, say) can reach the user with its file, line and column.
+    Jint.Runtime.Modules.Module Jint.Runtime.Modules.IModuleLoader.LoadModule(Engine engine, Jint.Runtime.Modules.ResolvedSpecifier resolved)
+    {
+        if (resolved.Uri is { IsFile: true } uri && Path.GetFullPath(uri.LocalPath) is var path
+            && !_snapshots.ContainsKey(path) && ScriptMigrationSource.IsTypeScriptFile(path) && File.Exists(path))
+        {
+            Snapshot(path, TypeScriptEraser.Erase(File.ReadAllText(path), Path.GetRelativePath(_root, path).Replace('\\', '/')));
+        }
+
+        return LoadModule(engine, resolved);
+    }
 
     protected override string LoadModuleContents(Engine engine, Jint.Runtime.Modules.ResolvedSpecifier resolved) =>
         resolved.Uri is { IsFile: true } uri && _snapshots.TryGetValue(Path.GetFullPath(uri.LocalPath), out var source)

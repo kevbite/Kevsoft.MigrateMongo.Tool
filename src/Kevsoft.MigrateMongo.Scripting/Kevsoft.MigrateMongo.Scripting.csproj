@@ -17,7 +17,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="runtime\migrate-mongo.js" LogicalName="migrate-mongo.js" />
-    <EmbeddedResource Include="runtime\migrate-mongo.d.ts" LogicalName="migrate-mongo.d.ts" />
   </ItemGroup>
 
   <ItemGroup>
