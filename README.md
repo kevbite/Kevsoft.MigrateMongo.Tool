@@ -4,6 +4,18 @@ Database migrations for [MongoDB](https://www.mongodb.com/) in .NET. Write migra
 [MongoDB C# driver](https://github.com/mongodb/mongo-csharp-driver), then apply and roll them back from the command
 line, your build server or your application.
 
+**Using JavaScript or TypeScript?** Write migrations against the Node.js driver's API and run them with the
+`@kevsoft/migrate-mongo` npm package, with no .NET needed:
+
+```bash
+npx @kevsoft/migrate-mongo init --ts
+npm install
+npx migrate-mongo create AddEmailIndexToUsers
+npx migrate-mongo up
+```
+
+See [Getting Started with JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started-JavaScript).
+
 **Using Docker?** The [Docker image usage guide](docker/README.md) covers the SDK and bundle images, `docker run`
 examples and MongoDB networking.
 
@@ -26,9 +38,12 @@ scenario and a full reference.
   runs, SSH tunnels through a bastion, AWS IAM authentication, and self-contained bundles for agents without .NET.
 - **Mistakes caught at compile time.** A source generator finds migrations without reflection and reports duplicate
   or malformed ids as build errors.
-- **Or write them in JavaScript.** `migrate-mongo init --js` sets up
-  [JavaScript migrations and collection definitions](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Migrations)
-  with editor types and type checking. The tool runs them itself, with no .NET SDK, and they can sit alongside C# ones.
+- **Or write them in JavaScript or TypeScript.** `npx @kevsoft/migrate-mongo init --ts` (or `--js`) sets up
+  [JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Migrations) and
+  [TypeScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/TypeScript-Migrations) migrations and
+  collection definitions with editor types and type checking. The `@kevsoft/migrate-mongo` npm package installs a native
+  binary that runs them itself, with no .NET at all and no build step. See
+  [Getting Started with JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started-JavaScript).
 
 ## Getting started
 
@@ -168,8 +183,13 @@ Index builds and blocked index changes delay or stop startup; see
 The [wiki](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki) covers everything in detail:
 
 - **Get started:** [Installation](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Installation),
-  [Getting Started](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started) (a tutorial) and
+  [Getting Started](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started) (a tutorial),
+  [Getting Started with JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started-JavaScript) and
   [Project Setup](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Project-Setup)
+- **JavaScript and TypeScript:** [JavaScript Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Migrations),
+  [TypeScript Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/TypeScript-Migrations),
+  [JavaScript API](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-API) and
+  [The JavaScript Runtime](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Runtime)
 - **Migrations:** [Writing Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Writing-Migrations),
   [Transactions](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Transactions),
   [Recording Results](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Recording-Results),

@@ -1,13 +1,15 @@
 This walks you from an empty folder to a JavaScript migration that's been applied, inspected and rolled back, then a
-collection whose indexes are kept in line with the code. There's no .NET project, no build and no SDK. It takes about
-five minutes.
+collection whose indexes are kept in line with the code. Everything comes from npm: there's no .NET project, no build
+and no .NET SDK or runtime. It takes about five minutes.
 
-Prefer C#? See [Getting Started](./Getting-Started.md).
+Prefer C#? See [Getting Started](./Getting-Started.md). Prefer TypeScript? Follow along with `init --ts`, then see
+[TypeScript Migrations](../guides/TypeScript-Migrations.md).
 
 You need:
 
-- [Docker](https://www.docker.com/), to run MongoDB locally (or any MongoDB 5.0+ you can connect to);
-- optionally [Node.js](https://nodejs.org/), only to type check your scripts. They don't run on Node.
+- [Node.js](https://nodejs.org/) 18 or later, for npm and type checking. Your scripts don't run on Node: the tool runs
+  them itself, so they behave the same wherever it's installed;
+- [Docker](https://www.docker.com/), to run MongoDB locally (or any MongoDB 5.0+ you can connect to).
 
 ## 1. Start MongoDB
 
@@ -18,31 +20,36 @@ transactions work, and it also runs Atlas Search:
 docker run -d --name mongo -p 27017:27017 mongodb/mongodb-atlas-local:8.0
 ```
 
-## 2. Install the tool
+## 2. Set up the folder
 
-The install scripts download a standalone binary that needs no .NET:
-
-```bash
-curl -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh
-```
-
-```powershell
-irm https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.ps1 | iex
-```
-
-If you have a .NET SDK, `dotnet tool install Kevsoft.MigrateMongo.Tool` works too, and you can also run the
-[Docker image](../guides/Docker.md). See [Installation](./Installation.md).
-
-## 3. Set up the folder
+In a new folder (or an existing Node.js project), run `init` from the npm package, then install what it added:
 
 ```
-$ migrate-mongo init --js
+$ npx @kevsoft/migrate-mongo init --js
 Created migrate-mongo.yaml
-Created types/migrate-mongo.d.ts
 Created jsconfig.json
 Created package.json
-Next: set MONGODB_URL, then run `migrate-mongo create <name>` and `migrate-mongo status`. For type checking, run `npm install` then `npm run typecheck`.
+Next: run `npm install`, set MONGODB_URL, then run `npx migrate-mongo create <name>` and `npx migrate-mongo status`. `npm run typecheck` checks the migrations' types.
+$ npm install
 ```
+
+`package.json` now has `@kevsoft/migrate-mongo` and `typescript` as dev dependencies, and these scripts (an existing
+`package.json` gets them added, without changing anything already there):
+
+```json
+"scripts": {
+  "migrate:status": "migrate-mongo status",
+  "migrate:up": "migrate-mongo up",
+  "migrate:down": "migrate-mongo down",
+  "typecheck": "tsc -p jsconfig.json"
+}
+```
+
+The package brings the `migrate-mongo` command, a native binary for your platform with no .NET to install, and the
+types for the API. Run it with `npx migrate-mongo` or through the scripts (`npm run migrate:up`). The rest of this page
+writes plain `migrate-mongo` for short. [Installation](./Installation.md) has other ways to get the same tool.
+
+## 3. Configure it
 
 `migrate-mongo.yaml` says where the scripts are and which database to use. The connection string comes from an
 environment variable, so no secrets go in the file:
@@ -64,8 +71,7 @@ export MONGODB_URL="mongodb://localhost:27017/?directConnection=true"
 $env:MONGODB_URL = "mongodb://localhost:27017/?directConnection=true"
 ```
 
-The other files are for your editor: `types/migrate-mongo.d.ts` describes the API, so VS Code completes `db` and
-`context` as you type. See [Type checking](../reference/JavaScript-API.md#type-checking).
+`jsconfig.json` points your editor at the package's types, so VS Code completes `db` and `context` as you type. See [Type checking](../reference/JavaScript-API.md#type-checking).
 
 ## 4. Write a migration
 
@@ -94,8 +100,8 @@ export default defineMigration({
 });
 ```
 
-`up` makes the change and `down` undoes it. `db` follows the Node.js MongoDB driver, so most existing migrate-mongo
-code works as it is. See [Transactions](../guides/Transactions.md) for `transaction: 'never'`.
+`up` makes the change and `down` undoes it. `db` follows the API of the Node.js MongoDB driver (`collection`,
+`insertMany`, `updateOne`, `createIndex` and so on), so what you know from the driver carries over. See [Transactions](../guides/Transactions.md) for `transaction: 'never'`.
 
 ## 5. See what would happen
 
@@ -182,12 +188,9 @@ Would change 1 collection(s).
 `migrate-mongo up` creates them. Change the definition (add an index, make one a TTL index) and run `plan` and `up`
 again: only the difference is applied. See [Managing Collections](../guides/Managing-Collections.md).
 
-## 10. Type check (optional)
-
-With Node.js installed:
+## 10. Type check
 
 ```bash
-npm install
 npm run typecheck
 ```
 
@@ -195,7 +198,8 @@ This runs TypeScript over every script without emitting anything, which is worth
 
 ## Where next
 
-- [JavaScript Migrations](../guides/JavaScript-Migrations.md) covers everything a migration can do.
+- [JavaScript Migrations](../guides/JavaScript-Migrations.md) covers everything a migration can do, and
+  [TypeScript Migrations](../guides/TypeScript-Migrations.md) writing them in TypeScript.
 - [JavaScript API](../reference/JavaScript-API.md) lists `db`, `context`, the BSON types and the definition builders.
 - [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains what scripts can and can't use.
 - [Environments and Secrets](../guides/Environments-and-Secrets.md) adds staging and production.

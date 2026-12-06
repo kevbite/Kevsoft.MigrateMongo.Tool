@@ -5,17 +5,16 @@ reconciliation, and every command works with them.
 
 New to it? [Getting Started with JavaScript](../getting-started/Getting-Started-JavaScript.md) takes five minutes. This
 page covers writing migrations; the [JavaScript API](../reference/JavaScript-API.md) lists everything they can use,
-and [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains how they run. To add JavaScript to a C#
-project, see [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md).
+and [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains how they run.
 
 ## Setting up
 
 ```
-$ migrate-mongo init --js
+$ npx @kevsoft/migrate-mongo init --js
 Created migrate-mongo.yaml
-Created types/migrate-mongo.d.ts
 Created jsconfig.json
 Created package.json
+$ npm install
 ```
 
 `init --js` sets up the folder the config file is in (or the one given with `--project`):
@@ -24,10 +23,12 @@ Created package.json
 migrate-mongo.yaml        scripts: .
 migrations/               one file per migration
 collections/              collection and view definitions
-types/migrate-mongo.d.ts  editor types for the tool's API
 jsconfig.json             type checks the scripts with TypeScript
-package.json              npm run typecheck
+package.json              @kevsoft/migrate-mongo (the tool and its types), typescript and npm scripts
 ```
+
+An existing `package.json` gets what's missing added, and nothing in it is changed. `init --ts` does the same with a
+`tsconfig.json`, for [TypeScript migrations](./TypeScript-Migrations.md).
 
 The config's `scripts` setting points at the folder holding `migrations/` and `collections/`, relative to the config
 file. See [`init`](../reference/commands/Command-init.md) and [Configuration](../reference/Configuration.md#project-and-connection).
@@ -77,14 +78,15 @@ export default defineMigration({
 
 Taking each part in turn:
 
-- **`// @ts-check`** turns on type checking in your editor, using `types/migrate-mongo.d.ts`. Optional, but it catches
-  typos in method names and options as you type. See [Type checking](../reference/JavaScript-API.md#type-checking).
+- **`// @ts-check`** turns on type checking in your editor, using the types in the `@kevsoft/migrate-mongo` package.
+  Optional, but it catches typos in method names and options as you type. See
+  [Type checking](../reference/JavaScript-API.md#type-checking).
 - **`defineMigration`** returns what it's given; it's there so editors know the types of `db` and `context`.
 - **`transaction`** (optional) overrides the [`transaction`](../reference/Configuration.md#migrations) setting for this
   migration: `'auto'`, `'always'` or `'never'`. See [Transactions](./Transactions.md).
 - **`up(db, context)`** applies the change, and **`down(db, context)`** undoes it for
   [`down`](../reference/commands/Command-down.md). Leave `down` out, or throw from it, if a migration can't be undone.
-- **`db`** follows the Node.js MongoDB driver, so most code from the Node.js migrate-mongo tool works as it is. Every
+- **`db`** follows the API of the Node.js MongoDB driver, so what you know from the driver carries over. Every
   call runs in the migration's transaction for you, and every write is recorded, so
   [`show`](../reference/commands/Command-show.md) lists what ran.
 - **`context`** records [results](./Recording-Results.md), logs, and tells you about the run. See
@@ -92,10 +94,9 @@ Taking each part in turn:
 
 ### Other ways to export it
 
-Named exports and CommonJS work too, so migrations from the Node.js migrate-mongo tool, which uses the same
-`<id>-<name>.js` file names, can be copied in. The one difference is the second argument: it's `context`, not the
-driver's `client`, so code that starts its own session with `client.startSession()` should drop it, as the migration
-already runs in a transaction where the deployment supports one.
+Named exports and CommonJS work too. In every form the second argument is `context`, not the driver's `client`: there's
+no need to start a session with `client.startSession()`, as the migration already runs in a transaction where the
+deployment supports one.
 
 ```js
 // Named exports.
@@ -121,17 +122,18 @@ relative path:
 import { normalise } from '../lib/emails.js';
 ```
 
-There's no `node_modules` and no Node.js API, so npm packages and `fs`, `fetch` or timers aren't available. Changing a
-helper doesn't change the checksum of the migrations that use it. See
+There's no `node_modules` and no Node.js API, so npm packages and `fs`, `fetch` or timers aren't available (the
+`@kevsoft/migrate-mongo` package in `package.json` is the tool and its types, and isn't loaded from `node_modules`).
+Changing a helper doesn't change the checksum of the migrations that use it. See
 [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#modules).
 
 ## Running it
 
 ```
-migrate-mongo status   # see what's pending
-migrate-mongo plan     # see what up would do, without changing anything
-migrate-mongo up       # apply it
-migrate-mongo down     # roll back the newest migration
+npx migrate-mongo status   # see what's pending
+npx migrate-mongo plan     # see what up would do, without changing anything
+npx migrate-mongo up       # apply it (or: npm run migrate:up)
+npx migrate-mongo down     # roll back the newest migration
 ```
 
 Each `up` applies every pending migration as one **batch**. `down` rolls back only the newest applied migration by
@@ -166,7 +168,7 @@ JavaScript examples for each part.
 
 ## Don't edit applied migrations
 
-A migration's checksum is taken from its code, ignoring whitespace, comments and semicolon style. If an applied
+A migration's checksum is taken from its code, ignoring whitespace, comments, semicolon style and trailing commas. If an applied
 migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and
 stop, depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead.
 See [Safety](../concepts/Safety.md#checksums).
@@ -201,6 +203,6 @@ See [Docker](./Docker.md).
 ## See also
 
 - [JavaScript API](../reference/JavaScript-API.md)
+- [TypeScript Migrations](./TypeScript-Migrations.md)
 - [The JavaScript Runtime](../concepts/JavaScript-Runtime.md)
-- [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md)
 - [Writing Migrations](./Writing-Migrations.md) for the C# equivalent

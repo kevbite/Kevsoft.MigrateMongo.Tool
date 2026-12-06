@@ -1,6 +1,7 @@
-Everything a [JavaScript migration or collection definition](../guides/JavaScript-Migrations.md) can use, from the
-`@kevsoft/migrate-mongo` module. The same API is described for editors in `types/migrate-mongo.d.ts`, which
-[`init --js`](./commands/Command-init.md) writes (see [Type checking](#type-checking)).
+Everything a [JavaScript or TypeScript migration or collection definition](../guides/JavaScript-Migrations.md) can
+use, from the `@kevsoft/migrate-mongo` module. The same API is described for editors by the types in the
+`@kevsoft/migrate-mongo` npm package, which [`init --js`](./commands/Command-init.md) adds to `package.json` (see
+[Type checking](#type-checking)).
 
 ```js
 import {
@@ -195,25 +196,26 @@ Durations are seconds, or strings such as `'30d'`, `'1d12h'`, `'90m'`, `'500ms'`
 
 ## Type checking
 
-`types/migrate-mongo.d.ts` describes the whole API, so VS Code and other editors complete `db`, `context` and the
-builders, and a `// @ts-check` comment at the top of a file flags mistakes as you type. To check every script, e.g. in
-CI:
+The `@kevsoft/migrate-mongo` npm package has types for the whole API, so VS Code and other editors complete `db`,
+`context` and the builders, and a `// @ts-check` comment at the top of a JavaScript file flags mistakes as you type.
+The package's version matches the tool's, so the types describe the tool you run. To check every script, e.g. in CI:
 
 ```
 npm install
 npm run typecheck
 ```
 
-This runs TypeScript (`tsc -p jsconfig.json`) without emitting anything. Documents, filters and pipelines are typed as
-open objects (`Record<string, any>`), the JavaScript equivalent of a `BsonDocument`, so any field name is allowed.
+This runs TypeScript (`tsc -p jsconfig.json`, or `tsconfig.json` for [TypeScript](../guides/TypeScript-Migrations.md))
+without emitting anything. Documents, filters and pipelines are typed as open objects (`Record<string, any>`), the
+JavaScript equivalent of a `BsonDocument`, so any field name is allowed. In TypeScript, the types are exported too:
 
-`init --js` writes the types file, `jsconfig.json` and `package.json` (the last two only if they don't exist), and
-`create` keeps the types file up to date when the tool is upgraded; don't edit it. `create` never adds the types to a
-folder that doesn't have them; see [Mixed C# and JavaScript Projects](../guides/Mixed-CSharp-and-JavaScript-Projects.md#setting-it-up)
-for adding them to a C# project.
+```ts
+import { defineMigration, type Db, type MigrationContext } from '@kevsoft/migrate-mongo';
+```
 
-If you already had a `jsconfig.json` (or a `tsconfig.json`), `init` leaves it alone. These are the settings that give
-you the types:
+`init --js` (or `--ts`) writes `jsconfig.json` (or `tsconfig.json`) if it doesn't exist, and adds the package,
+`typescript` and the `typecheck` script to `package.json`, creating it if needed. If you already had a config, `init`
+leaves it alone. These are the settings that give you the types:
 
 ```json
 {
@@ -222,18 +224,22 @@ you the types:
     "noEmit": true,
     "strict": true,
     "noImplicitAny": false,
-    "module": "esnext",
+    "module": "preserve",
     "moduleResolution": "bundler",
     "target": "es2022",
     "lib": ["es2022"],
-    "types": []
+    "types": ["@kevsoft/migrate-mongo/globals"]
   },
-  "include": ["migrations/**/*.js", "collections/**/*.js", "types/**/*.d.ts"]
+  "include": ["migrations/**/*.js", "collections/**/*.js"]
 }
 ```
 
-`"types": []` and `"lib": ["es2022"]` keep Node.js and browser types out, so using an API scripts don't have (`fs`,
-`setTimeout`, ...) is flagged. Add your helper folders to `include` to check them too.
+`"types": ["@kevsoft/migrate-mongo/globals"]` and `"lib": ["es2022"]` give scripts the globals they have (`console`,
+and `require` and `module` for CommonJS) and keep Node.js and browser types out, so using an API scripts don't have
+(`fs`, `setTimeout`, ...) is flagged. The API itself comes from importing `@kevsoft/migrate-mongo`, which doesn't add
+these globals, so code that runs in Node.js can import the package's types without clashing with `@types/node`. Add
+your helper folders to `include` to check them too. The `tsconfig.json` for TypeScript is in
+[TypeScript Migrations](../guides/TypeScript-Migrations.md#type-checking).
 
 ## See also
 

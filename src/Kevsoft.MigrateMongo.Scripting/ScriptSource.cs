@@ -10,9 +10,20 @@ namespace Kevsoft.MigrateMongo.Scripting;
 internal static class ScriptSource
 {
     /// <summary>
+    /// Reads a script under the root (given relative to it with forward slashes), erasing its types when it's TypeScript
+    /// (<see cref="ScriptMigrationSource.IsTypeScriptFile"/>), so what's returned is the JavaScript that runs.
+    /// </summary>
+    public static string Read(string root, string file) => Prepare(File.ReadAllText(Path.Combine(root, file)), file);
+
+    /// <summary>Erases the types from a script's source when it's TypeScript.</summary>
+    public static string Prepare(string source, string file) =>
+        ScriptMigrationSource.IsTypeScriptFile(file) ? TypeScriptEraser.Erase(source, file) : source;
+
+    /// <summary>
     /// SHA-256 over the file's tokens joined by single spaces, like C# migrations' checksums, so whitespace and comment
     /// changes don't alter it but any code change does. Automatically inserted semicolons count as <c>;</c> tokens, so a
-    /// line break that changes what runs (<c>return</c> then a new line) changes it, while semicolon style doesn't.
+    /// line break that changes what runs (<c>return</c> then a new line) changes it, while semicolon style doesn't. Neither
+    /// does a trailing comma before <c>}</c> or <c>)</c>.
     /// </summary>
     public static string Checksum(string source, string file)
     {
@@ -31,8 +42,11 @@ internal static class ScriptSource
         });
         Parse(parser, source, file);
 
-        var ordered = tokens.OrderBy(t => t.Position).ThenBy(t => t.Order).Select(t => t.Text);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(" ", ordered)));
+        var ordered = tokens.OrderBy(t => t.Position).ThenBy(t => t.Order).Select(t => t.Text).ToList();
+        // Trailing commas before } or ) change nothing that runs. Erasing the last specifier of `import { a, type B }`
+        // leaves one, so ignoring them keeps the checksum when a migration only adds type imports.
+        var significant = ordered.Where((text, i) => !(text == "," && i + 1 < ordered.Count && ordered[i + 1] is "}" or ")"));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(" ", significant)));
         var builder = new StringBuilder("sha256:", 7 + (hash.Length * 2));
         foreach (var b in hash)
         {
@@ -72,7 +86,7 @@ internal static class ScriptSource
         }
         catch (ParseErrorException e)
         {
-            throw new ScriptException($"{file}:{e.LineNumber}:{e.Column}: {e.Description}", e);
+            throw new ScriptException($"{file}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
         }
     }
 }

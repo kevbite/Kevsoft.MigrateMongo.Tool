@@ -203,6 +203,134 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  npm:
+    name: npm packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [aot]
+    services:
+      mongodb:
+        image: mongo:8
+        ports: ['27017:27017']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Launcher and build tests
+        run: node --test npm/test/npm.test.mjs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aot-*
+          path: aot
+
+      - name: Build the packages
+        run: |
+          chmod +x aot/aot-linux-x64/migrate-mongo
+          version=$(aot/aot-linux-x64/migrate-mongo version | sed -E 's|^migrate-mongo/([^ ]+) .*|\1|')
+          echo "Packing npm packages version $version"
+          node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm
+          ls artifacts/npm/tarballs
+
+      # A Node-only project: no .NET, the binary from npm, TypeScript migrations run against MongoDB.
+      - name: Run TypeScript migrations from the packages
+        run: |
+          mkdir demo && cd demo
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund -D ../artifacts/npm/tarballs/kevsoft-migrate-mongo-[0-9]*.tgz ../artifacts/npm/tarballs/kevsoft-migrate-mongo-linux-x64-[0-9]*.tgz
+          npx migrate-mongo init --ts
+          npx migrate-mongo create AddUsers
+          mkdir lib
+          cat > lib/users.ts <<'EOF'
+          export interface User { name: string; email: string | null }
+          export const users: User[] = [{ name: 'Ada', email: null }];
+          EOF
+          cat > "$(ls migrations/*-add-users.ts)" <<'EOF'
+          import { defineMigration, type Db } from '@kevsoft/migrate-mongo';
+          import { users } from '../lib/users.ts';
+
+          export default defineMigration({
+            async up(db: Db, context) {
+              const result = await db.collection('users').insertMany(users);
+              context.results.set('inserted', result.insertedCount);
+            },
+            async down(db: Db) {
+              await db.collection('users').deleteMany({ name: { $in: users.map(u => u.name) } });
+            },
+          });
+          EOF
+          npm install --no-audit --no-fund
+          npm run typecheck
+          export MONGODB_URL=mongodb://localhost:27017
+          npm run migrate:up
+          npm run migrate:status | tee status.txt
+          grep -q 'add-users' status.txt
+          npm run migrate:down
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm
+          path: artifacts/npm/tarballs/*.tgz
+          if-no-files-found: error
+
+  npm-install:
+    name: npm install (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    needs: [npm]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, platform: linux-x64, os: ubuntu-latest }
+          - { rid: linux-arm64, platform: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: win-x64, platform: win32-x64, os: windows-latest }
+          - { rid: win-arm64, platform: win32-arm64, os: windows-11-arm }
+          - { rid: osx-x64, platform: darwin-x64, os: macos-15-intel }
+          - { rid: osx-arm64, platform: darwin-arm64, os: macos-latest }
+          - { rid: linux-musl-x64, platform: linux-x64-musl, os: ubuntu-latest, alpine: true }
+          - { rid: linux-musl-arm64, platform: linux-arm64-musl, os: ubuntu-24.04-arm, alpine: true }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !matrix.alpine }}
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: tarballs
+
+      - name: Write the install script
+        shell: bash
+        run: |
+          cat > install.sh <<'EOF'
+          set -e
+          mkdir demo && cd demo
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund -D ../tarballs/kevsoft-migrate-mongo-[0-9]*.tgz ../tarballs/kevsoft-migrate-mongo-$1-[0-9]*.tgz
+          npx migrate-mongo version | tee version.txt
+          grep -qF "($2; aot)" version.txt
+          npx kevsoft-migrate-mongo init --js
+          npx migrate-mongo create AddUsers
+          npm install --no-audit --no-fund
+          npm run typecheck
+          EOF
+
+      - name: Install and run the package
+        if: ${{ !matrix.alpine }}
+        shell: bash
+        run: bash install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+
+      - name: Install and run the package (Alpine)
+        if: ${{ matrix.alpine }}
+        run: docker run --rm -v "$PWD:/w" -w /w node:22-alpine sh install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+
   install-script:
     name: Install script (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
@@ -479,7 +607,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [build, driver-compat, aot, integration, smoke, release-assets, install-script, docker]
+    needs: [build, driver-compat, aot, integration, smoke, release-assets, install-script, docker, npm, npm-install]
     steps:
       - name: Check all jobs passed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

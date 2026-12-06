@@ -7,35 +7,33 @@ to.
 The tool has a JavaScript engine built in ([Jint](https://github.com/sebastienros/jint), an interpreter written in
 .NET), so no Node.js, .NET SDK or build is needed:
 
-- **A JavaScript-only project** (a config with `scripts` and no `project`) runs in the `migrate-mongo` tool itself,
-  with the MongoDB driver the tool was built with. That works with the installed tool, the release binaries and both
-  [Docker images](../guides/Docker.md), including `-bundle`, which has no .NET at all.
-- **A [mixed project](../guides/Mixed-CSharp-and-JavaScript-Projects.md)** (both `project` and `scripts`) runs its
-  scripts in your migrations project's runner, alongside the C# migrations, with your project's driver version. The
-  runner needs to speak protocol 2, the first with JavaScript migrations; an older `Kevsoft.MigrateMongo.Runner` stops
-  the run with [exit code `5`](../reference/Exit-Codes.md) rather than leaving the scripts out.
+A project is either JavaScript or C#: a config sets `scripts` or `project`, not both. A JavaScript project runs in the
+`migrate-mongo` tool itself, with the MongoDB driver the tool was built with. That works with the npm package, the .NET
+tool, the release binaries and both [Docker images](../guides/Docker.md), including `-bundle`, which has no .NET at all.
 
-Either way they go through the same engine as C# migrations: the same lock, state, history, checksums, transactions,
+They go through the same engine as C# migrations: the same lock, state, history, checksums, transactions,
 recorded results and collection reconciliation. See [How It Works](./How-It-Works.md).
 
 ## What's discovered
 
 | Folder | Holds |
 |---|---|
-| `migrations/` | One `.js` file per migration, named `<id>-<name>.js` (or `<id>_<name>.js`). The id is digits, usually the UTC timestamp `create` gives it. |
-| `collections/` | `.js` files that export [collection and view definitions](../reference/JavaScript-API.md#collection-and-view-definitions). Any file name. |
+| `migrations/` | One `.js` or `.ts` file per migration, named `<id>-<name>.js` (or `<id>_<name>.js`). The id is digits, usually the UTC timestamp `create` gives it. |
+| `collections/` | `.js` or `.ts` files that export [collection and view definitions](../reference/JavaScript-API.md#collection-and-view-definitions). Any file name. |
 | Anything else | Helpers, imported by the files above. |
 
-Only `.js` files directly in `migrations/` and `collections/` are loaded; sub-folders aren't searched.
+Only `.js`, `.ts` and `.mts` files directly in `migrations/` and `collections/` are loaded (not `.d.ts`); sub-folders
+aren't searched. Two migrations with the same id, e.g. a `.js` and a `.ts`, are an error.
 
 ## Modules
 
 Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `exports.up`, `require`). A file with no
 `import` or `export` statements is run as CommonJS.
 
-- `@kevsoft/migrate-mongo` is the only package. There's no `node_modules`, and npm packages can't be imported.
-- Helpers are imported by relative path, e.g. `import { normalise } from '../lib/emails.js'`, and can't be outside the
-  scripts folder.
+- `@kevsoft/migrate-mongo` is the only package. Scripts don't load anything from `node_modules`, so other npm packages
+  can't be imported. (The `@kevsoft/migrate-mongo` npm package in your `package.json` is the tool and its types.)
+- Helpers are imported by relative path with their extension, e.g. `import { normalise } from '../lib/emails.js'` or
+  `'../lib/emails.ts'`, and can't be outside the scripts folder.
 - A CommonJS file can only `require('@kevsoft/migrate-mongo')`. Write helpers you want to share as ES modules.
 
 The language is modern JavaScript: `async`/`await`, classes, destructuring, optional chaining, `BigInt`, `Map` and
@@ -43,8 +41,10 @@ The language is modern JavaScript: `async`/`await`, classes, destructuring, opti
 platform: `fs`, `path`, `process`, `Buffer`, `fetch`, `setTimeout` and the other timers. `console` writes to the
 migration's log.
 
-TypeScript (`.ts`) files aren't run. Write JavaScript and [type check](../reference/JavaScript-API.md#type-checking)
-it with the `jsconfig.json` from `init --js`.
+TypeScript (`.ts`) files run too: the tool removes their types before running them, keeping every line and column where
+it was, so errors point at your `.ts` file. Only TypeScript whose types can be removed is supported, the same as
+TypeScript's `erasableSyntaxOnly` and Node.js's type stripping. See
+[TypeScript Migrations](../guides/TypeScript-Migrations.md).
 
 ## Await every call
 
@@ -90,10 +90,13 @@ like a C# migration's `CancellationToken`. There's nothing to pass around.
 A migration's checksum is taken from its tokens, so reformatting an applied migration or changing its comments doesn't
 trip [`onChecksumMismatch`](../reference/Configuration.md#migrations). Line breaks count only where JavaScript treats
 them as the end of a statement: `return` and its value on separate lines returns nothing, so that's a change, but
-adding or removing semicolons isn't.
+adding or removing semicolons or trailing commas isn't.
 
 Only the migration's own file is in the checksum. Changing a helper it imports doesn't change it, so keep helpers
 stable or copy what an applied migration needs into the migration itself. See [Safety](./Safety.md#checksums).
+
+A TypeScript migration's checksum is taken after its types are removed, so changing only types doesn't change it, and
+neither does renaming an applied `.js` migration to `.ts` and adding types to it.
 
 A migration file is read once, when `up` or `down` starts: the code that runs is the code that was checksummed, even if
 the file is edited while the command waits for the lock or runs earlier migrations.
@@ -101,9 +104,10 @@ the file is edited while the command waits for the lock or runs earlier migratio
 ## Limitations
 
 - No npm packages and no Node.js APIs (above).
-- [Running from your application](../guides/Running-from-Your-Application.md) only runs C# migrations. A mixed
-  project's [bundle](../guides/Bundles.md) carries a copy of its scripts and runs both. A JavaScript-only project needs
-  neither: the tool runs it anywhere.
+- TypeScript that needs compiling rather than erasing (`enum`, `namespace`, parameter properties, decorators) is
+  rejected; see [TypeScript Migrations](../guides/TypeScript-Migrations.md#what-isnt-supported).
+- [Running from your application](../guides/Running-from-Your-Application.md) and [bundles](../guides/Bundles.md) only
+  run C# migrations. A JavaScript project needs neither: the tool runs it anywhere.
 - [AWS IAM authentication](../guides/AWS-IAM-Authentication.md) needs a C# migrations project.
 - C#-only features have no JavaScript equivalent: [dependency injection](../guides/Dependency-Injection.md),
   [custom `create` templates](../guides/Custom-Templates.md) and typed (class-mapped) collection definitions.

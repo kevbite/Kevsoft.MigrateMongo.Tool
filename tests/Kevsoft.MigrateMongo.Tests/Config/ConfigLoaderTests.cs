@@ -464,6 +464,18 @@ public sealed class ConfigLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData("project: db\nscripts: scripts\n", null)]
+    [InlineData("project: db\nenvironments:\n  prod:\n    scripts: scripts\n", "prod")]
+    public void Project_and_scripts_cant_both_be_set(string yaml, string? environment)
+    {
+        foreach (var projectOnly in new[] { false, true })
+        {
+            Should.Throw<ConfigException>(() => ConfigLoader.Load(yaml, environment, Env, projectOnly)).Message
+                .ShouldBe("Set either 'project' (C# migrations) or 'scripts' (JavaScript or TypeScript migrations), not both.");
+        }
+    }
+
     [Fact]
     public void Scripts_are_resolved_relative_to_the_config_file_even_when_only_loading_the_project()
     {

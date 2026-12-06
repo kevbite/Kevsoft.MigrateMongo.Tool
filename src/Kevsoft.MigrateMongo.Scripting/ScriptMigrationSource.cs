@@ -5,8 +5,10 @@ using Jint.Native.Object;
 namespace Kevsoft.MigrateMongo.Scripting;
 
 /// <summary>
-/// Migrations and collection definitions written in JavaScript: <c>migrations/*.js</c> and <c>collections/*.js</c> under
-/// a root folder. They're discovered, ordered and run alongside C# migrations, with the same history, tracking and checks.
+/// Migrations and collection definitions written in JavaScript or TypeScript: <c>migrations/*.js</c> (or <c>.ts</c>,
+/// <c>.mts</c>) and <c>collections/*.js</c> (or <c>.ts</c>, <c>.mts</c>) under a root folder. They're discovered, ordered
+/// and run with the same history, tracking and checks. TypeScript runs with its types erased
+/// (see <see cref="IsTypeScriptFile"/>).
 /// </summary>
 public sealed class ScriptMigrationSource : IMigrationSource
 {
@@ -43,6 +45,23 @@ public sealed class ScriptMigrationSource : IMigrationSource
     /// <summary>The root folder, as a full path.</summary>
     public string Root => _root;
 
+    /// <summary>
+    /// Whether a file name is a script that's discovered as a migration or definition: <c>.js</c>, <c>.ts</c> or
+    /// <c>.mts</c>, but not a <c>.d.ts</c> declaration file.
+    /// </summary>
+    public static bool IsScriptFile(string fileName) =>
+        fileName.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || IsTypeScriptFile(fileName);
+
+    /// <summary>
+    /// Whether a file name is TypeScript (<c>.ts</c> or <c>.mts</c>, but not a <c>.d.ts</c> declaration file). TypeScript
+    /// runs with its types replaced by spaces, so errors point at the right line and column of the <c>.ts</c> file. Syntax
+    /// that generates code (enums, namespaces with values, parameter properties, ...) isn't supported.
+    /// </summary>
+    public static bool IsTypeScriptFile(string fileName) =>
+        (fileName.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".mts", StringComparison.OrdinalIgnoreCase))
+        && !fileName.EndsWith(".d.ts", StringComparison.OrdinalIgnoreCase)
+        && !fileName.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase);
+
     /// <inheritdoc/>
     /// <exception cref="ScriptException">A script can't be loaded or doesn't export a migration.</exception>
     public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => _migrations ??= LoadMigrations();
@@ -59,14 +78,24 @@ public sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
+        var ids = files.Select(f => (File: f, ParseFileName(f).Id)).ToList();
+        var duplicate = ids.GroupBy(f => f.Id, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
+        if (duplicate is not null)
+        {
+            throw new ScriptException(
+                $"Migration id '{duplicate.Key}' is used by more than one file ({string.Join(", ", duplicate.Select(d => d.File))}). " +
+                "Each migration needs its own id; delete or rename one of them.");
+        }
+
         using var host = new ScriptHost(_root, null, _cancellation);
         var migrations = new List<MigrationDescriptor>();
         foreach (var file in files)
         {
             var (id, name) = ParseFileName(file);
             // Read once: the checksum, the transaction mode and the code that runs all come from this snapshot, so an edit
-            // made after discovery (e.g. while waiting for the lock) can't run under the old checksum.
-            var source = File.ReadAllText(Path.Combine(_root, file));
+            // made after discovery (e.g. while waiting for the lock) can't run under the old checksum. TypeScript is
+            // snapshotted with its types erased, so the checksum only covers code that runs.
+            var source = ScriptSource.Read(_root, file);
             var exports = ScriptMigration.Exports(host, file, source);
             var root = _root;
             migrations.Add(new MigrationDescriptor(
@@ -131,7 +160,9 @@ public sealed class ScriptMigrationSource : IMigrationSource
         return collections;
     }
 
-    /// <summary>The <c>.js</c> files directly in a folder, relative to the root with forward slashes, in ordinal order.</summary>
+    /// <summary>
+    /// The scripts (<see cref="IsScriptFile"/>) directly in a folder, relative to the root with forward slashes, in ordinal order.
+    /// </summary>
     private List<string> Files(string folder)
     {
         var directory = Path.Combine(_root, folder);
@@ -140,13 +171,17 @@ public sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
-        return Directory.EnumerateFiles(directory, "*.js", SearchOption.TopDirectoryOnly)
-            .Select(f => $"{folder}/{Path.GetFileName(f)}")
+        return Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
+            .Select(Path.GetFileName)
+            .Where(f => f is not null && IsScriptFile(f))
+            .Select(f => $"{folder}/{f}")
             .Order(StringComparer.Ordinal)
             .ToList();
     }
 
-    /// <summary><c>migrations/20261014164028-add-email-index.js</c> is id <c>20261014164028</c>, name <c>add-email-index</c>.</summary>
+    /// <summary>
+    /// <c>migrations/20261014164028-add-email-index.js</c> (or <c>.ts</c>) is id <c>20261014164028</c>, name <c>add-email-index</c>.
+    /// </summary>
     internal static (string Id, string Name) ParseFileName(string file)
     {
         var fileName = Path.GetFileNameWithoutExtension(file);

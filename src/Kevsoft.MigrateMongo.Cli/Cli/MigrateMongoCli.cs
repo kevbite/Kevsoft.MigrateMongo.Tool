@@ -38,6 +38,9 @@ internal sealed class CliInvocation
     /// <summary><c>init --js</c> / <c>create --js</c>: JavaScript migrations instead of C#.</summary>
     public bool Js { get; init; }
 
+    /// <summary><c>init --ts</c> / <c>create --ts</c>: TypeScript migrations instead of C#.</summary>
+    public bool Ts { get; init; }
+
     /// <summary><c>bundle --runtime</c>: the runtime identifier to publish for (default: the current one).</summary>
     public string? RuntimeIdentifier { get; init; }
 
@@ -100,22 +103,24 @@ internal static class MigrateMongoCli
 
         if (includeToolCommands)
         {
-            var projectOption = new Option<string?>("--project", "-p") { Description = "Where to create the migrations project (default: Migrations, or with --js the config file's directory)." };
+            var projectOption = new Option<string?>("--project", "-p") { Description = "Where to create the migrations project (default: Migrations, or with --js/--ts the config file's directory)." };
             var authOption = new Option<string?>("--auth") { Description = "Set the project up for an authentication mechanism: aws (MongoDB AWS IAM, e.g. Atlas with an IAM role)." };
             authOption.AcceptOnlyFromAmong("aws");
-            var initJs = new Option<bool>("--js") { Description = "Set up JavaScript migrations instead of a C# project: no .NET SDK needed." };
-            Add(new Command("init", "Create a config file and a migrations project.") { projectOption, authOption, initJs },
-                p => new CliInvocation { Command = "init", Project = p.GetValue(projectOption), Auth = p.GetValue(authOption), Js = p.GetValue(initJs), ConfigFile = p.GetValue(file), Json = p.GetValue(json) });
+            var initJs = new Option<bool>("--js") { Description = "Set up a JavaScript project (config with `scripts`) instead of a C# one: no .NET SDK needed." };
+            var initTs = new Option<bool>("--ts") { Description = "Set up a TypeScript project (config with `scripts`) instead of a C# one: no .NET SDK needed." };
+            Add(new Command("init", "Create a config file and a migrations project.") { projectOption, authOption, initJs, initTs },
+                p => new CliInvocation { Command = "init", Project = p.GetValue(projectOption), Auth = p.GetValue(authOption), Js = p.GetValue(initJs), Ts = p.GetValue(initTs), ConfigFile = p.GetValue(file), Json = p.GetValue(json) });
 
             var nameArgument = new Argument<string>("name") { Description = "Name of the migration, e.g. AddEmailIndexToUsers." };
             var minimal = new Option<bool>("--minimal") { Description = "Use the minimal template, without the results and tracking examples." };
-            var createJs = new Option<bool>("--js") { Description = "Create a JavaScript migration in the scripts folder, when the config has both a project and scripts." };
-            Add(new Command("create", "Create a new migration file.") { nameArgument, minimal, createJs },
-                p => new CliInvocation { Command = "create", Name = p.GetValue(nameArgument), Minimal = p.GetValue(minimal), Js = p.GetValue(createJs), ConfigFile = p.GetValue(file), Environment = p.GetValue(env), Json = p.GetValue(json) });
+            var createJs = new Option<bool>("--js") { Description = "Create a JavaScript migration, in a project that has `scripts` (default: the language of the newest migration)." };
+            var createTs = new Option<bool>("--ts") { Description = "Create a TypeScript migration, in a project that has `scripts` (default: the language of the newest migration)." };
+            Add(new Command("create", "Create a new migration file.") { nameArgument, minimal, createJs, createTs },
+                p => new CliInvocation { Command = "create", Name = p.GetValue(nameArgument), Minimal = p.GetValue(minimal), Js = p.GetValue(createJs), Ts = p.GetValue(createTs), ConfigFile = p.GetValue(file), Environment = p.GetValue(env), Json = p.GetValue(json) });
 
             var runtime = new Option<string?>("--runtime", "-r") { Description = "Runtime identifier to bundle for, e.g. linux-x64 (default: this machine's)." };
             var output = new Option<string>("--output", "-o") { Description = "Directory to write the bundle to.", DefaultValueFactory = _ => "bundle" };
-            Add(new Command("bundle", "Publish the migrations project as a self-contained single-file executable for machines without .NET.") { runtime, output },
+            Add(new Command("bundle", "Publish a C# migrations project as a self-contained single-file executable for machines without .NET.") { runtime, output },
                 p => new CliInvocation
                 {
                     Command = "bundle",

@@ -58,10 +58,13 @@ A MongoDB migration toolkit for .NET inspired by [migrate-mongo](https://www.npm
 >   spawns itself as the runner over the same protocol, so script-only projects need no .NET SDK and run in the
 >   `-bundle` image. The driver and Jint are rooted for Native AOT; their trim warnings are accepted in the tool's
 >   ILC step only, as our assemblies are `IsAotCompatible`. This carves out §3.2's "the tool never loads user code"
->   for scripts: they run in a sandbox with no CLR access, so there's no version coupling. `init --js` writes
->   hand-written `.d.ts` typings (documents are `Record<string, any>`), a `jsconfig.json` and `npm run typecheck`.
->   See `wiki/guides/JavaScript-Migrations.md`.
-> * Deferred: the JSON-command loader, `.ts` files, npm packages in scripts, and scripts in bundles/Hosting.
+>   for scripts: they run in a sandbox with no CLR access, so there's no version coupling. `init --js`/`--ts` writes
+>   a `jsconfig.json`/`tsconfig.json` and a package.json that depends on the `@kevsoft/migrate-mongo` npm package,
+>   which carries the native tool for each platform (as optional dependencies) and the hand-written `.d.ts` typings
+>   (documents are `Record<string, any>`). `.ts` files run through an in-house type eraser
+>   (`TypeScriptEraser`) that blanks type-only syntax, keeping positions, and rejects non-erasable syntax like
+>   TypeScript's `erasableSyntaxOnly`. See `wiki/guides/JavaScript-Migrations.md` and `TypeScript-Migrations.md`.
+> * Deferred: the JSON-command loader, npm packages in scripts, and scripts in bundles/Hosting.
 
 ---
 

@@ -17,18 +17,18 @@ if (args.Length > 0 && args[0] is ProtocolVersions.HandshakeArgument or Protocol
 }
 
 using var cancellation = new CancellationTokenSource();
-var cancelRequests = 0;
+var cancelRequests = new CancelRequests();
 
-// First Ctrl+C/SIGTERM asks the runner to stop gracefully; the second one lets the process die.
+// First Ctrl+C/SIGTERM asks the runner to stop gracefully; a later one lets the process die.
 bool CancelGracefully()
 {
-    if (Interlocked.Increment(ref cancelRequests) != 1)
+    var graceful = cancelRequests.Request(out var first);
+    if (first)
     {
-        return false;
+        cancellation.Cancel();
     }
 
-    cancellation.Cancel();
-    return true;
+    return graceful;
 }
 
 Console.CancelKeyPress += (_, e) => e.Cancel = CancelGracefully();

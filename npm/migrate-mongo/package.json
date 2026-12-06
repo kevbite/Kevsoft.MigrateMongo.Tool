@@ -1,0 +1,48 @@
+{
+  "name": "@kevsoft/migrate-mongo",
+  "version": "0.0.0",
+  "description": "MongoDB migrations in JavaScript or TypeScript, with collection and index definitions, run by a single native binary.",
+  "keywords": [
+    "mongodb",
+    "mongo",
+    "migrations",
+    "migrate",
+    "schema",
+    "indexes",
+    "typescript"
+  ],
+  "homepage": "https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki",
+  "bugs": "https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kevbite/Kevsoft.MigrateMongo.Tool.git",
+    "directory": "npm/migrate-mongo"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "migrate-mongo": "bin/migrate-mongo.js",
+    "kevsoft-migrate-mongo": "bin/migrate-mongo.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json",
+    "./globals": {
+      "types": "./globals.d.ts"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "bin",
+    "lib",
+    "index.js",
+    "index.d.ts",
+    "globals.d.ts"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
