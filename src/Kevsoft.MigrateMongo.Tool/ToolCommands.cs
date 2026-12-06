@@ -275,7 +275,9 @@ internal sealed class ToolCommands(string workingDirectory)
 
     private async Task<int> CreateScriptAsync(CliInvocation invocation, string configPath, ResolvedConfig config, string className, CancellationToken cancellationToken)
     {
-        var scripts = config.Scripts ?? throw new ConfigException($"'scripts' is not set in {configPath}; add `scripts: <folder>` for JavaScript migrations.");
+        var flag = invocation.Ts ? "--ts" : "--js";
+        var scripts = config.Scripts ?? throw new ConfigException(
+            $"{flag} needs a JavaScript project (`scripts` in {configPath}), but this is a C# project; leave out {flag}, or run `migrate-mongo init {flag}` for a JavaScript one.");
         var migrationsDirectory = Path.Combine(scripts, ScriptMigrationSource.MigrationsFolder);
         Directory.CreateDirectory(migrationsDirectory);
 

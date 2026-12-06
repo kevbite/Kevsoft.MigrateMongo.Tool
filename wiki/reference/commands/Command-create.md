@@ -16,8 +16,8 @@ Created src/MyApp.Migrations/Migrations/M20261014164028_AddEmailIndexToUsers.cs
 |---|---|
 | `<name>` | The migration's name in PascalCase, e.g. `AddEmailIndexToUsers`. It becomes the class name, and in kebab-case (`add-email-index-to-users`) the migration's name. |
 | `--minimal` | Write bare `UpAsync` and `DownAsync` methods, without the commented results and tracking examples. Ignores `migrationTemplate`. |
-| `--js` | Write a JavaScript migration. Needs `scripts` in the config. |
-| `--ts` | Write a TypeScript migration. |
+| `--js` | Write a JavaScript migration. Only in a project with `scripts`; in a C# project it's an error. |
+| `--ts` | Write a TypeScript migration. Only in a project with `scripts`; in a C# project it's an error. |
 
 ## What it writes
 

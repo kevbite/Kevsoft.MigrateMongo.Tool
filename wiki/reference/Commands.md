@@ -14,7 +14,7 @@ Every command, with a page each for the details.
 | [`unlock`](./commands/Command-unlock.md) | Remove an expired (or, with `--force`, any) lock. | Yes |
 | [`history [id]`](./commands/Command-history.md) | Show the audit log. | No |
 | [`show <id>`](./commands/Command-show.md) | Show one migration or collection in detail. | No |
-| [`bundle`](./commands/Command-bundle.md) | Publish the migrations project as a self-contained executable. | No |
+| [`bundle`](./commands/Command-bundle.md) | Publish a C# migrations project as a self-contained executable. | No |
 | [`version`](./commands/Command-version.md) | Show the tool's version. | No |
 
 The commands that only read work with a read-only database user. The commands that write (`up`, `down`, `mark` and
