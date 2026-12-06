@@ -769,14 +769,7 @@ internal sealed class ScriptHost : IDisposable
                         Hint = options.GetValue("hint", null),
                         Collation = Collation(options),
                     };
-                    return Async(() => tracked.ReplaceOneAsync(filter, replacement, replaceOptions, _cancellation), r => r.IsAcknowledged
-                        ? Result(
-                            ("acknowledged", JsBoolean.True),
-                            ("matchedCount", new JsNumber(r.MatchedCount)),
-                            ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
-                            ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
-                            ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
-                        : Result(("acknowledged", JsBoolean.False)));
+                    return Async(() => tracked.ReplaceOneAsync(filter, replacement, replaceOptions, _cancellation), UpdateResult);
                 }
 
             case "deleteOne" or "deleteMany":
@@ -790,7 +783,7 @@ internal sealed class ScriptHost : IDisposable
                             : tracked.DeleteManyAsync(filter, deleteOptions, _cancellation),
                         r => r.IsAcknowledged
                             ? Result(("acknowledged", JsBoolean.True), ("deletedCount", new JsNumber(r.DeletedCount)))
-                            : Result(("acknowledged", JsBoolean.False)));
+                            : Result(("acknowledged", JsBoolean.False), ("deletedCount", new JsNumber(0))));
                 }
 
             case "bulkWrite":
@@ -815,7 +808,15 @@ internal sealed class ScriptHost : IDisposable
                             ("upsertedCount", new JsNumber(r.Upserts.Count)),
                             ("insertedIds", IdsByIndex(insertedIds)),
                             ("upsertedIds", IdsByIndex(r.Upserts.Select(u => (u.Index, u.Id)))))
-                        : Result(("acknowledged", JsBoolean.False)));
+                        : Result(
+                            ("acknowledged", JsBoolean.False),
+                            ("insertedCount", new JsNumber(0)),
+                            ("matchedCount", new JsNumber(0)),
+                            ("modifiedCount", new JsNumber(0)),
+                            ("deletedCount", new JsNumber(0)),
+                            ("upsertedCount", new JsNumber(0)),
+                            ("insertedIds", IdsByIndex(insertedIds)),
+                            ("upsertedIds", IdsByIndex([]))));
                 }
 
             case "createIndex":
@@ -864,6 +865,7 @@ internal sealed class ScriptHost : IDisposable
             ? JsBoolean.True
             : JsBoolean.False;
 
+    // An unacknowledged (w: 0) write reports zero counts, as the Node.js driver does, so every typed field is present.
     private JsObject UpdateResult(UpdateResult r) => r.IsAcknowledged
         ? Result(
             ("acknowledged", JsBoolean.True),
@@ -871,7 +873,26 @@ internal sealed class ScriptHost : IDisposable
             ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
             ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
             ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
-        : Result(("acknowledged", JsBoolean.False));
+        : Result(
+            ("acknowledged", JsBoolean.False),
+            ("matchedCount", new JsNumber(0)),
+            ("modifiedCount", new JsNumber(0)),
+            ("upsertedCount", new JsNumber(0)),
+            ("upsertedId", JsValue.Null));
+
+    private JsObject UpdateResult(ReplaceOneResult r) => r.IsAcknowledged
+        ? Result(
+            ("acknowledged", JsBoolean.True),
+            ("matchedCount", new JsNumber(r.MatchedCount)),
+            ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
+            ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
+            ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
+        : Result(
+            ("acknowledged", JsBoolean.False),
+            ("matchedCount", new JsNumber(0)),
+            ("modifiedCount", new JsNumber(0)),
+            ("upsertedCount", new JsNumber(0)),
+            ("upsertedId", JsValue.Null));
 
     private UpdateDefinition<BsonDocument> Update(JsValue value) => ToBson(value) switch
     {
@@ -937,12 +958,21 @@ internal sealed class ScriptHost : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Gives the document the id the driver would: it replaces a missing <c>_id</c> or an empty ObjectId, so the id
+    /// is known before the write and is the one stored.
+    /// </summary>
     private static BsonValue EnsureId(BsonDocument document)
     {
         if (!document.TryGetValue("_id", out var id))
         {
             id = ObjectId.GenerateNewId();
             document.InsertAt(0, new BsonElement("_id", id));
+        }
+        else if (id is BsonObjectId { Value: var objectId } && objectId == ObjectId.Empty)
+        {
+            id = ObjectId.GenerateNewId();
+            document["_id"] = id;
         }
 
         return id;

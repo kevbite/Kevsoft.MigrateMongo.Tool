@@ -201,6 +201,7 @@ public static class MigrateMongoRunner
                                ?? ConfigLoader.Find(null, AppContext.BaseDirectory)
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
+                    EnsureRunnable(config, options);
                     using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct);
                     result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct);
                 }
@@ -219,6 +220,15 @@ public static class MigrateMongoRunner
 
         // System.CommandLine's own handler would end the process 2s after Ctrl+C/SIGTERM, before the lock is released.
         return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token);
+    }
+
+    private static void EnsureRunnable(ResolvedConfig config, MigrateMongoRunnerOptions options)
+    {
+        if (config.Scripts is not null && (options.ScriptsLoader is null || config.Project is not null))
+        {
+            throw new ConfigException(
+                "The config sets 'scripts', which a C# runner can't run; run it with the migrate-mongo tool, or remove 'scripts' for a C# project.");
+        }
     }
 
     private static async Task<IMongoTunnel?> OpenTunnelAsync(
@@ -275,12 +285,7 @@ public static class MigrateMongoRunner
 
         try
         {
-            if (config.Scripts is not null && (options.ScriptsLoader is null || config.Project is not null))
-            {
-                throw new ConfigException(
-                    "The config sets 'scripts', which a C# runner can't run; run it with the migrate-mongo tool, or remove 'scripts' for a C# project.");
-            }
-
+            EnsureRunnable(config, options);
             ConfigLoader.EnsureConnectable(config);
             var engineOptions = CreateEngineOptions(config, tool);
 

@@ -181,6 +181,10 @@ public sealed class UpAndDownTests(IntegrationEnvironment environment)
             mongodb:
               url: {environment.MongoUrl}
               databaseName: {workspace.DatabaseName}
+            tunnel:
+              host: unreachable.invalid
+              user: tunnel
+              password: unused
             """);
 
         var up = await ProcessHelper.RunAsync("dotnet", [runner, "up", "--file", "scripts-only.yaml"], workspace.Directory, environment.ProcessEnvironment, TimeSpan.FromMinutes(2));

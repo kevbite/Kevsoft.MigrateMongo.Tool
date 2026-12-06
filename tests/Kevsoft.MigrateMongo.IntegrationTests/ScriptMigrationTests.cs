@@ -401,6 +401,32 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
+    public async Task An_empty_object_id_is_replaced_and_the_stored_id_is_returned()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScripts(workspace, "scripts", ("migrations/20260301000001-seed.js", """
+            import { ObjectId } from '@kevsoft/migrate-mongo';
+            export async function up(db, context) {
+              const empty = () => new ObjectId('000000000000000000000000');
+              const products = db.collection('products');
+              const one = await products.insertOne({ _id: empty(), n: 1 });
+              const many = await products.insertMany([{ _id: empty(), n: 2 }]);
+              const bulk = await products.bulkWrite([{ insertOne: { document: { _id: empty(), n: 3 } } }]);
+              context.results.set('ids', [one.insertedId, many.insertedIds[0], bulk.insertedIds[0]]);
+            }
+            """));
+        WriteScriptConfig(workspace, "scripts");
+
+        var up = await workspace.RunAsync("up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        var returned = workspace.Find("_migrations").ShouldHaveSingleItem()["results"]["ids"].AsBsonArray;
+        var stored = workspace.Find("products").OrderBy(p => p["n"].AsInt32).Select(p => p["_id"]).ToList();
+        returned.ShouldBe(stored);
+        stored.ShouldAllBe(id => id.AsObjectId != ObjectId.Empty);
+    }
+
+    [Fact]
     public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
     {
         await using var workspace = Workspace.Empty(environment);

@@ -543,6 +543,10 @@ public sealed class ScriptMigrationTests : IDisposable
                 "get_DocumentSerializer" => BsonDocumentSerializer.Instance,
                 "get_Settings" => new MongoCollectionSettings { WriteConcern = WriteConcern.Unacknowledged },
                 "InsertOneAsync" or "InsertManyAsync" => Task.CompletedTask,
+                "UpdateOneAsync" => Task.FromResult<UpdateResult>(UpdateResult.Unacknowledged.Instance),
+                "DeleteOneAsync" => Task.FromResult<DeleteResult>(DeleteResult.Unacknowledged.Instance),
+                "BulkWriteAsync" => Task.FromResult<BulkWriteResult<BsonDocument>>(
+                    new BulkWriteResult<BsonDocument>.Unacknowledged(2, Array.Empty<WriteModel<BsonDocument>>())),
                 var name => throw new NotSupportedException(name),
             }),
             _ => throw new NotSupportedException(method.Name),
@@ -550,13 +554,30 @@ public sealed class ScriptMigrationTests : IDisposable
 
         var context = await Run("""
             export async function up(db, context) {
-              context.results.set('one', (await db.collection('orders').insertOne({ _id: 1 })).acknowledged);
-              context.results.set('many', (await db.collection('orders').insertMany([{ _id: 2 }])).acknowledged);
+              const orders = db.collection('orders');
+              context.results.set('one', await orders.insertOne({ _id: 1 }));
+              context.results.set('many', await orders.insertMany([{ _id: 2 }]));
+              context.results.set('update', await orders.updateOne({ _id: 1 }, { $set: { n: 1 } }));
+              context.results.set('delete', await orders.deleteOne({ _id: 2 }));
+              context.results.set('bulk', await orders.bulkWrite([
+                { insertOne: { document: { _id: 3 } } },
+                { deleteOne: { filter: { _id: 1 } } },
+              ]));
             }
             """, database);
 
-        context.Results["one"].ShouldBe(BsonBoolean.False);
-        context.Results["many"].ShouldBe(BsonBoolean.False);
+        context.Results["one"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "insertedId", 1 } });
+        context.Results["many"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "insertedCount", 1 }, { "insertedIds", new BsonDocument("0", 2) } });
+        context.Results["update"].ShouldBe(new BsonDocument
+        {
+            { "acknowledged", false }, { "matchedCount", 0 }, { "modifiedCount", 0 }, { "upsertedCount", 0 }, { "upsertedId", BsonNull.Value },
+        });
+        context.Results["delete"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "deletedCount", 0 } });
+        context.Results["bulk"].ShouldBe(new BsonDocument
+        {
+            { "acknowledged", false }, { "insertedCount", 0 }, { "matchedCount", 0 }, { "modifiedCount", 0 }, { "deletedCount", 0 },
+            { "upsertedCount", 0 }, { "insertedIds", new BsonDocument("0", 3) }, { "upsertedIds", new BsonDocument() },
+        });
     }
 
     [Fact]

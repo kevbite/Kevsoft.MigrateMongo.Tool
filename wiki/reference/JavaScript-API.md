@@ -53,7 +53,7 @@ migration's session and transaction for you.
 | `deleteOne` / `deleteMany(filter, options?)` | `{ acknowledged, deletedCount }`. Options: `hint`, `collation`. |
 | `bulkWrite(operations, { ordered }?)` | `{ acknowledged, insertedCount, matchedCount, modifiedCount, deletedCount, upsertedCount, insertedIds, upsertedIds }`, where `insertedIds` and `upsertedIds` map each operation's index to its document's `_id`. Operations are the Node.js driver's: `{ insertOne: { document } }`, `{ updateOne: { filter, update } }`, ... |
 
-Update, replace and delete filters are required: a missing (`undefined` or `null`) filter throws a `TypeError` rather than matching every document, so pass `{}` to mean "all". The same goes for a `bulkWrite` operation's `filter`. `acknowledged` is `false` under an unacknowledged (`w: 0`) write concern. A failed write rejects with an `Error` carrying the server's `code` and `codeName` (e.g. `11000` for a duplicate key).
+Update, replace and delete filters are required: a missing (`undefined` or `null`) filter throws a `TypeError` rather than matching every document, so pass `{}` to mean "all". The same goes for a `bulkWrite` operation's `filter`. `acknowledged` is `false` under an unacknowledged (`w: 0`) write concern; the counts are then `0`, as with the Node.js driver, but inserted ids are still returned. A failed write rejects with an `Error` carrying the server's `code` and `codeName` (e.g. `11000` for a duplicate key).
 
 | Method | Returns |
 |---|---|
