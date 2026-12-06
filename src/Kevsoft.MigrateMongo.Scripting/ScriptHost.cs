@@ -21,6 +21,7 @@ internal sealed class ScriptHost : IDisposable
     private readonly ScriptConsole _console;
     private readonly MigrationContext? _context;
     private readonly CursorTable? _cursors;
+    private readonly JsObject _natives;
     private ObjectInstance? _runtime;
 
     public ScriptHost(string root, MigrationContext? context, CancellationToken cancellation)
@@ -32,7 +33,8 @@ internal sealed class ScriptHost : IDisposable
         _loop = new EventLoop(_engine, _errors, _console.Format);
         _context = context;
 
-        var natives = new JsObject(_engine.Jint);
+        var natives = _natives = new JsObject(_engine.Jint);
+        natives.Set("api", ScriptApi.ToJavaScript(_engine));
         BsonTypeNatives.Register(natives, _engine, _errors, _bson);
         if (context is not null)
         {
@@ -76,8 +78,15 @@ internal sealed class ScriptHost : IDisposable
 
     public JsValue Call(JsValue function, params JsValue[] arguments) => _engine.Call(function, arguments);
 
-    /// <summary>The <c>db</c> a migration's <c>up</c> and <c>down</c> receive.</summary>
-    public JsValue CreateDb() => Call(Runtime.Get("createDb"));
+    /// <summary>
+    /// The <c>db</c> a migration's <c>up</c> and <c>down</c> receive. The runtime hands the host what only the host
+    /// calls through <c>__mm.host</c> rather than exporting it, so scripts can't import it.
+    /// </summary>
+    public JsValue CreateDb()
+    {
+        _ = Runtime;
+        return Call(((ObjectInstance)_natives.Get("host")).Get("createDb"));
+    }
 
     /// <summary>The <c>context</c> a migration's <c>up</c> and <c>down</c> receive.</summary>
     public ObjectInstance CreateContext(string id, string name) =>

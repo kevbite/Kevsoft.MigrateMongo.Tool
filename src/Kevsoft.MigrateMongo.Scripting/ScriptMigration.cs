@@ -51,15 +51,9 @@ internal sealed class ScriptMigration(string root, string file, string source, s
         var transaction = module.Get("transaction");
         var mode = transaction.IsUndefined()
             ? TransactionMode.Auto
-            : transaction.IsString() ? transaction.AsString() switch
-            {
-                "auto" => TransactionMode.Auto,
-                "always" => TransactionMode.Always,
-                "never" => TransactionMode.Never,
-                _ => (TransactionMode?)null,
-            } : null;
+            : transaction.IsString() ? ScriptApi.Parse<TransactionMode>(transaction.AsString()) : null;
 
         return new MigrationExports(up, down.IsUndefined() ? null : down,
-            mode ?? throw new ScriptException($"{file}: transaction must be 'auto', 'always' or 'never', not {transaction}."));
+            mode ?? throw new ScriptException($"{file}: transaction must be {ScriptApi.Describe(ScriptApi.TransactionModes)}, not {transaction}."));
     }
 }

@@ -221,7 +221,7 @@ async function dropCollection(name, tracking) {
   }
 }
 
-export function createDb() {
+function createDb() {
   return Object.freeze({
     get databaseName() { return n.databaseName; },
     collection: (name, options) => new Collection(name, options),
@@ -241,6 +241,9 @@ export function createDb() {
   });
 }
 
+// What only the host calls goes on __mm.host rather than being exported, so scripts can't import it.
+n.host = Object.freeze({ createDb });
+
 // ---- Migrations ----
 
 /** Identity function, so editors infer the types of `up`, `down` and `transaction`. */
@@ -248,13 +251,11 @@ export function defineMigration(migration) { return migration; }
 
 // ---- Collection definitions: fluent builders mirroring the C# CollectionBuilder ----
 
-const indexOptions = new Set([
-  'name', 'unique', 'sparse', 'hidden', 'expireAfterSeconds', 'expireAfter', 'partialFilterExpression', 'collation', 'weights',
-  'default_language', 'language_override', 'textIndexVersion', '2dsphereIndexVersion', 'bits', 'min', 'max',
-  'wildcardProjection', 'storageEngine', 'onRebuild',
-]);
+// The index options and the values each string option takes come from the host (ScriptApi), from the C# it becomes.
+const indexOptions = new Set(n.api.indexOptions);
 
-function check(value, allowed, what) {
+function check(value, what) {
+  const allowed = n.api.choices[what];
   if (value !== undefined && !allowed.includes(value)) {
     throw new TypeError(`${what} must be ${allowed.map(a => `'${a}'`).join(' or ')}, not '${value}'.`);
   }
@@ -267,9 +268,9 @@ class IndexesBuilder {
   #prune;
   #onRebuild;
   get prune() { return this.#prune; }
-  set prune(value) { this.#prune = check(value, ['report', 'hide', 'drop'], 'indexes.prune'); }
+  set prune(value) { this.#prune = check(value, 'indexes.prune'); }
   get onRebuild() { return this.#onRebuild; }
-  set onRebuild(value) { this.#onRebuild = check(value, ['allow', 'fail'], 'indexes.onRebuild'); }
+  set onRebuild(value) { this.#onRebuild = check(value, 'indexes.onRebuild'); }
 
   add(keys, options = {}) {
     if (keys === null || typeof keys !== 'object' || Array.isArray(keys) || Object.keys(keys).length === 0) {
@@ -282,7 +283,7 @@ class IndexesBuilder {
       if (rest.expireAfterSeconds !== undefined) throw new TypeError('Set expireAfter or expireAfterSeconds, not both.');
       rest.expireAfterSeconds = seconds(expireAfter, 'expireAfter');
     }
-    this.#declared.push({ keys, options: rest, onRebuild: check(onRebuild, ['allow', 'fail'], 'onRebuild') });
+    this.#declared.push({ keys, options: rest, onRebuild: check(onRebuild, 'onRebuild') });
     return this;
   }
 
@@ -295,7 +296,7 @@ class SearchIndexesBuilder {
   #ignored = [];
   #prune;
   get prune() { return this.#prune; }
-  set prune(value) { this.#prune = check(value, ['report', 'drop'], 'searchIndexes.prune'); }
+  set prune(value) { this.#prune = check(value, 'searchIndexes.prune'); }
   add(name, definition) { this.#declared.push({ name, type: 'search', definition }); return this; }
   addVector(name, definition) { this.#declared.push({ name, type: 'vectorSearch', definition }); return this; }
   ignore(pattern) { this.#ignored.push(String(pattern)); return this; }
@@ -307,14 +308,14 @@ class OptionsBuilder {
   #onUnchangeable;
   #onConvertToCapped;
   get onUnchangeable() { return this.#onUnchangeable; }
-  set onUnchangeable(value) { this.#onUnchangeable = check(value, ['fail', 'skip'], 'options.onUnchangeable'); }
+  set onUnchangeable(value) { this.#onUnchangeable = check(value, 'options.onUnchangeable'); }
   get onConvertToCapped() { return this.#onConvertToCapped; }
-  set onConvertToCapped(value) { this.#onConvertToCapped = check(value, ['allow', 'fail'], 'options.onConvertToCapped'); }
+  set onConvertToCapped(value) { this.#onConvertToCapped = check(value, 'options.onConvertToCapped'); }
 
   capped({ maxSize, maxDocuments } = {}) { this.#options.capped = { maxSize, maxDocuments }; return this; }
 
   timeSeries(time, { meta, granularity, bucketMaxSpan, bucketRounding } = {}) {
-    check(granularity, ['seconds', 'minutes', 'hours'], 'granularity');
+    check(granularity, 'granularity');
     this.#options.timeSeries = {
       time,
       meta,
@@ -342,8 +343,8 @@ class ValidatorBuilder {
   #level;
   #action;
   jsonSchema(schema) { this.#schema = schema; return this; }
-  level(level) { this.#level = check(level, ['strict', 'moderate', 'constraint', 'off'], 'validator.level'); return this; }
-  action(action) { this.#action = check(action, ['error', 'warn', 'errorAndLog'], 'validator.action'); return this; }
+  level(level) { this.#level = check(level, 'validator.level'); return this; }
+  action(action) { this.#action = check(action, 'validator.action'); return this; }
   _build() { return { jsonSchema: this.#schema, level: this.#level, action: this.#action }; }
 }
 

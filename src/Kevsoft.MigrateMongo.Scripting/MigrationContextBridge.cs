@@ -39,12 +39,8 @@ internal sealed class MigrationContextBridge(ScriptEngine engine, ScriptErrors e
         errors.Define(o, "note", a =>
         {
             var level = a.Arg(1).IsUndefined() ? "info" : a.Arg(1).ToString();
-            results.Note(a.Arg(0).ToString(), level switch
-            {
-                "info" => NoteLevel.Info,
-                "warning" or "warn" => NoteLevel.Warning,
-                _ => throw engine.TypeError($"A note's level must be 'info' or 'warning', not '{level}'."),
-            });
+            results.Note(a.Arg(0).ToString(), ScriptApi.Parse<NoteLevel>(level)
+                ?? throw engine.TypeError($"A note's level must be {ScriptApi.Describe(ScriptApi.NoteLevels)}, not '{level}'."));
             return JsValue.Undefined;
         });
         return o;
