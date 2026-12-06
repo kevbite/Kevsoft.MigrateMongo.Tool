@@ -96,7 +96,7 @@ environments:
 | `transaction` | `auto` | `auto` (use transactions when the deployment supports them), `always` or `never`. A migration's own `Transaction` setting overrides this. See [Transactions](../guides/Transactions.md). |
 | `transactionRetryTimeout` | `120` | Seconds to keep retrying transient transaction errors. `0` disables retries. |
 | `allowOutOfOrder` | `false` | Allow pending migrations older than the newest applied one (e.g. from a merged branch). |
-| `migrationTemplate` | | A file `create` uses instead of the built-in template. See [Custom Templates](../guides/Custom-Templates.md). |
+| `migrationTemplate` | | A file `create` uses instead of the built-in template: C#, or `.js`/`.ts` in a script project. See [Custom Templates](../guides/Custom-Templates.md). |
 
 ## results
 

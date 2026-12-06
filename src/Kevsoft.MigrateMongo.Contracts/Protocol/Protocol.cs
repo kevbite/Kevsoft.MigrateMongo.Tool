@@ -19,7 +19,7 @@ internal static class ProtocolVersions
 {
     public const int Current = 2;
 
-    /// <summary>1: the original protocol. 2: the runner also runs JavaScript migrations from <c>scripts</c>.</summary>
+    /// <summary>1: the original protocol. 2: the config may set <c>scripts</c>, which only the migrate-mongo tool, as its own runner, loads; C# runners refuse it.</summary>
     public static readonly int[] Supported = [1, 2];
 
     public const string HandshakeArgument = "--mm-handshake";

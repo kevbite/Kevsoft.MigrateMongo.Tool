@@ -93,6 +93,8 @@ The tool doesn't type check: it removes the types and runs the code. Check them 
 ```json
 {
   "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
     "noEmit": true,
     "strict": true,
     "erasableSyntaxOnly": true,
@@ -104,14 +106,14 @@ The tool doesn't type check: it removes the types and runs the code. Check them 
     "lib": ["es2022"],
     "types": ["@kevsoft/migrate-mongo/globals"]
   },
-  "include": ["migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.ts", "collections/**/*.mts"]
+  "include": ["migrations/**/*.js", "migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.js", "collections/**/*.ts", "collections/**/*.mts"]
 }
 ```
 
 `erasableSyntaxOnly`, `verbatimModuleSyntax` and `allowImportingTsExtensions` make TypeScript accept only what the tool
 runs. `"types": ["@kevsoft/migrate-mongo/globals"]` and `"lib": ["es2022"]` give you the runtime's globals (such as
-`console`) and keep Node.js and browser types out, as scripts can't use them. Add your helper folders to `include` to
-check them too. `erasableSyntaxOnly` needs TypeScript 5.8 or later.
+`console`) and keep Node.js and browser types out, as scripts can't use them. `allowJs` and `checkJs` check any
+JavaScript migrations alongside the TypeScript ones. Add your helper folders to `include` to check them too. `erasableSyntaxOnly` needs TypeScript 5.8 or later.
 
 ## Checksums
 
@@ -120,6 +122,16 @@ an applied migration (adding an annotation, renaming an interface) doesn't trip
 [`onChecksumMismatch`](../reference/Configuration.md#migrations), and nor does renaming an applied `.js` migration to
 `.ts` and adding types to it. Changing what it does still does. See
 [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#checksums).
+
+## Running in Docker
+
+TypeScript migrations run in the `-bundle` image the same as JavaScript ones, with no Node.js or compile step:
+
+```bash
+docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0-bundle up --env prod
+```
+
+See [Docker](./Docker.md#javascript-and-typescript-projects).
 
 ## See also
 

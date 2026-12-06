@@ -308,6 +308,45 @@ public sealed class ScriptMigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Long_and_timestamp_cover_their_whole_range()
+    {
+        var context = await Run("""
+            import { Long, Timestamp } from '@kevsoft/migrate-mongo';
+
+            export async function up(db, context) {
+              context.results.set('values', [
+                String(Long.fromNumber(9e18)),
+                String(Long.fromNumber(-(2 ** 63))),
+                String(Long(-12)),
+                String(Long('-9223372036854775808')),
+                String(Timestamp({ t: 4294967295, i: 2147483648 })),
+              ]);
+            }
+            """);
+
+        context.Results["values"].ShouldBe(new BsonArray
+        {
+            "9000000000000000000", "-9223372036854775808", "-12", "-9223372036854775808", "Timestamp(4294967295, 2147483648)",
+        });
+    }
+
+    [Theory]
+    [InlineData("Long.fromNumber(1e21)", "RangeError: Long.fromNumber(1e+21): outside the range of a 64-bit integer.")]
+    [InlineData("Long(1.5)", "RangeError: Long(1.5): not a whole number; use Long.fromNumber to drop the fraction.")]
+    [InlineData("Long('9223372036854775808')", "TypeError: Long('9223372036854775808'): not a 64-bit integer.")]
+    [InlineData("Timestamp({ t: 4294967296, i: 0 })", "RangeError: Timestamp t must be a whole number from 0 to 4294967295, not 4294967296.")]
+    [InlineData("Timestamp({ t: 1, i: -1 })", "RangeError: Timestamp i must be a whole number from 0 to 4294967295, not -1.")]
+    public async Task Long_and_timestamp_refuse_values_they_cant_hold(string code, string message)
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run($$"""
+            import { Long, Timestamp } from '@kevsoft/migrate-mongo';
+            export async function up() { {{code}}; }
+            """));
+
+        error.Message.ShouldContain(message);
+    }
+
+    [Fact]
     public async Task Object_ids_from_a_time_have_only_the_timestamp()
     {
         var context = await Run("""
@@ -504,6 +543,10 @@ public sealed class ScriptMigrationTests : IDisposable
                 "get_DocumentSerializer" => BsonDocumentSerializer.Instance,
                 "get_Settings" => new MongoCollectionSettings { WriteConcern = WriteConcern.Unacknowledged },
                 "InsertOneAsync" or "InsertManyAsync" => Task.CompletedTask,
+                "UpdateOneAsync" => Task.FromResult<UpdateResult>(UpdateResult.Unacknowledged.Instance),
+                "DeleteOneAsync" => Task.FromResult<DeleteResult>(DeleteResult.Unacknowledged.Instance),
+                "BulkWriteAsync" => Task.FromResult<BulkWriteResult<BsonDocument>>(
+                    new BulkWriteResult<BsonDocument>.Unacknowledged(2, Array.Empty<WriteModel<BsonDocument>>())),
                 var name => throw new NotSupportedException(name),
             }),
             _ => throw new NotSupportedException(method.Name),
@@ -511,13 +554,30 @@ public sealed class ScriptMigrationTests : IDisposable
 
         var context = await Run("""
             export async function up(db, context) {
-              context.results.set('one', (await db.collection('orders').insertOne({ _id: 1 })).acknowledged);
-              context.results.set('many', (await db.collection('orders').insertMany([{ _id: 2 }])).acknowledged);
+              const orders = db.collection('orders');
+              context.results.set('one', await orders.insertOne({ _id: 1 }));
+              context.results.set('many', await orders.insertMany([{ _id: 2 }]));
+              context.results.set('update', await orders.updateOne({ _id: 1 }, { $set: { n: 1 } }));
+              context.results.set('delete', await orders.deleteOne({ _id: 2 }));
+              context.results.set('bulk', await orders.bulkWrite([
+                { insertOne: { document: { _id: 3 } } },
+                { deleteOne: { filter: { _id: 1 } } },
+              ]));
             }
             """, database);
 
-        context.Results["one"].ShouldBe(BsonBoolean.False);
-        context.Results["many"].ShouldBe(BsonBoolean.False);
+        context.Results["one"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "insertedId", 1 } });
+        context.Results["many"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "insertedCount", 1 }, { "insertedIds", new BsonDocument("0", 2) } });
+        context.Results["update"].ShouldBe(new BsonDocument
+        {
+            { "acknowledged", false }, { "matchedCount", 0 }, { "modifiedCount", 0 }, { "upsertedCount", 0 }, { "upsertedId", BsonNull.Value },
+        });
+        context.Results["delete"].ShouldBe(new BsonDocument { { "acknowledged", false }, { "deletedCount", 0 } });
+        context.Results["bulk"].ShouldBe(new BsonDocument
+        {
+            { "acknowledged", false }, { "insertedCount", 0 }, { "matchedCount", 0 }, { "modifiedCount", 0 }, { "deletedCount", 0 },
+            { "upsertedCount", 0 }, { "insertedIds", new BsonDocument("0", 3) }, { "upsertedIds", new BsonDocument() },
+        });
     }
 
     [Fact]

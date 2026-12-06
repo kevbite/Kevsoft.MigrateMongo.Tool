@@ -4,6 +4,7 @@ using System.Text;
 using Kevsoft.MigrateMongo;
 using Kevsoft.MigrateMongo.Cli;
 using Kevsoft.MigrateMongo.Protocol;
+using Kevsoft.MigrateMongo.Scripting;
 using Kevsoft.MigrateMongo.Tool;
 
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -11,7 +12,14 @@ Console.OutputEncoding = new UTF8Encoding(false);
 // For JavaScript-only projects the tool is its own runner: it spawns itself, speaking the runner protocol.
 if (args.Length > 0 && args[0] is ProtocolVersions.HandshakeArgument or ProtocolVersions.ProtocolArgument)
 {
-    var runnerOptions = new MigrateMongoRunnerOptions();
+    var runnerOptions = new MigrateMongoRunnerOptions
+    {
+        ScriptsLoader = new ScriptsLoader
+        {
+            CreateSource = (folder, ct) => new ScriptMigrationSource(folder, ct),
+            NothingFoundMessage = ScriptMigrationSource.NothingFoundMessage,
+        },
+    };
     runnerOptions.Assemblies.Add(typeof(ToolCommands).Assembly);
     return await MigrateMongoRunner.RunAsync(args, runnerOptions);
 }

@@ -144,6 +144,13 @@ internal static class Scaffolding
             .Replace("{{className}}", className, StringComparison.Ordinal)
             .Replace("{{name}}", name, StringComparison.Ordinal);
 
+    /// <summary>Renders a JavaScript or TypeScript <c>migrationTemplate</c>, which has no namespace.</summary>
+    public static string RenderScriptMigrationTemplate(string template, string id, string className, string name) =>
+        template
+            .Replace("{{id}}", id, StringComparison.Ordinal)
+            .Replace("{{className}}", className, StringComparison.Ordinal)
+            .Replace("{{name}}", name, StringComparison.Ordinal);
+
     /// <summary>Turns user input such as <c>add email-index</c> into a C# class name (<c>AddEmailIndex</c>).</summary>
     public static string? ToClassName(string input)
     {
@@ -256,32 +263,42 @@ internal static class Scaffolding
     private static string WithoutTsCheck(bool typeScript, string template) =>
         typeScript ? template[(template.IndexOf('\n') + 1)..] : template;
 
-    /// <summary>Type checks JavaScript migrations against the types in the <c>@kevsoft/migrate-mongo</c> package.</summary>
+    /// <summary>
+    /// Type checks JavaScript migrations against the types in the <c>@kevsoft/migrate-mongo</c> package. TypeScript files
+    /// are checked too, with the same limits as <see cref="TsConfigFile"/>, as a project can mix the two.
+    /// </summary>
     public static string JsConfigFile => """
         {
           "compilerOptions": {
+            "allowJs": true,
             "checkJs": true,
             "noEmit": true,
             "strict": true,
             "noImplicitAny": false,
+            "erasableSyntaxOnly": true,
+            "verbatimModuleSyntax": true,
+            "allowImportingTsExtensions": true,
             "module": "preserve",
             "moduleResolution": "bundler",
             "target": "es2022",
             "lib": ["es2022"],
             "types": ["@kevsoft/migrate-mongo/globals"]
           },
-          "include": ["migrations/**/*.js", "collections/**/*.js"]
+          "include": ["migrations/**/*.js", "migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.js", "collections/**/*.ts", "collections/**/*.mts"]
         }
 
         """;
 
     /// <summary>
     /// Type checks TypeScript migrations, allowing only the TypeScript that the tool runs: types that can be erased
-    /// (<c>erasableSyntaxOnly</c>) and imports with their <c>.ts</c> extension.
+    /// (<c>erasableSyntaxOnly</c>) and imports with their <c>.ts</c> extension. JavaScript files are checked too, as a
+    /// project can mix the two.
     /// </summary>
     public static string TsConfigFile => """
         {
           "compilerOptions": {
+            "allowJs": true,
+            "checkJs": true,
             "noEmit": true,
             "strict": true,
             "erasableSyntaxOnly": true,
@@ -293,7 +310,7 @@ internal static class Scaffolding
             "lib": ["es2022"],
             "types": ["@kevsoft/migrate-mongo/globals"]
           },
-          "include": ["migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.ts", "collections/**/*.mts"]
+          "include": ["migrations/**/*.js", "migrations/**/*.ts", "migrations/**/*.mts", "collections/**/*.js", "collections/**/*.ts", "collections/**/*.mts"]
         }
 
         """;

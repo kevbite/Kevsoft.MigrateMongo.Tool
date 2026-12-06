@@ -30,7 +30,8 @@ See [Custom Templates](../../guides/Custom-Templates.md).
 
 A script migration goes in `<scripts>/migrations/` as `<id>-<kebab-name>.js` or `.ts`, e.g.
 `migrations/20261014164028-add-email-index-to-users.ts`. Without `--js` or `--ts`, it's in the language of the newest
-migration there, or TypeScript if there are none yet and the scripts folder has a `tsconfig.json`. See
+migration there, or TypeScript if there are none yet and the scripts folder has a `tsconfig.json`. A `.js` or `.ts`
+`migrationTemplate` sets the language instead. See
 [JavaScript Migrations](../../guides/JavaScript-Migrations.md) and
 [TypeScript Migrations](../../guides/TypeScript-Migrations.md).
 

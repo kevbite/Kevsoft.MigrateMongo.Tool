@@ -87,7 +87,7 @@ You still need a .NET SDK to *build* a C# migrations project. Without one, run a
 ## Docker
 
 `ghcr.io/kevbite/migrate-mongo` has the tool with the .NET SDK (to build and run your project) and a `-bundle` variant
-without .NET (to run bundles). See [Docker](../guides/Docker.md).
+without .NET (to run bundles, and JavaScript and TypeScript migrations). See [Docker](../guides/Docker.md).
 
 ## Next
 

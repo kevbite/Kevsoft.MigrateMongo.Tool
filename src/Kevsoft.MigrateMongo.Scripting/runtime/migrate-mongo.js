@@ -11,13 +11,30 @@ ObjectId.createFromTime = seconds => n.objectIdFromTime(Number(seconds));
 export function Decimal128(value) { return n.decimal128(String(value)); }
 Decimal128.fromString = value => n.decimal128(String(value));
 
-export function Long(value) { return n.long(String(value)); }
-Long.fromNumber = value => n.long(String(Math.trunc(value)));
+const longMin = -(2 ** 63);
+const longMax = 2 ** 63;
+
+export function Long(value) {
+  if (typeof value === 'number' && !Number.isInteger(value)) throw new RangeError(`Long(${value}): not a whole number; use Long.fromNumber to drop the fraction.`);
+  return typeof value === 'number' ? Long.fromNumber(value) : n.long(String(value));
+}
+Long.fromNumber = value => {
+  const whole = Math.trunc(Number(value));
+  if (!Number.isFinite(whole) || whole < longMin || whole >= longMax) throw new RangeError(`Long.fromNumber(${value}): outside the range of a 64-bit integer.`);
+  // BigInt prints every digit, where String() switches to exponents (1e+21) for large numbers.
+  return n.long(BigInt(whole).toString());
+};
 Long.fromString = value => n.long(String(value));
 
 export function UUID(value) { return n.uuid(value === undefined || value === null ? null : String(value)); }
 
-export function Timestamp({ t, i }) { return n.timestamp(Number(t), Number(i)); }
+function uint32(value, what) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > 0xFFFFFFFF) throw new RangeError(`Timestamp ${what} must be a whole number from 0 to 4294967295, not ${value}.`);
+  return number;
+}
+
+export function Timestamp({ t, i }) { return n.timestamp(uint32(t, 't'), uint32(i, 'i')); }
 
 // ---- Durations ----
 
@@ -50,8 +67,9 @@ class Cursor {
   #buffer = [];
   #done = false;
   #closed = false;
+  #map;
 
-  constructor(open) { this.#open = open; }
+  constructor(open, map) { this.#open = open; this.#map = map; }
 
   async #fill() {
     while (this.#buffer.length === 0 && !this.#done) {
@@ -63,7 +81,7 @@ class Cursor {
       if (batch === null) {
         this.#done = true;
       } else {
-        this.#buffer.push(...batch);
+        this.#buffer.push(...(this.#map === undefined ? batch : batch.map(this.#map)));
       }
     }
   }
@@ -209,7 +227,12 @@ export function createDb() {
     },
     dropCollection: name => dropCollection(name),
     renameCollection: (from, to, options = {}) => new Collection(from).rename(to, options),
-    listCollections(filter = {}, options = {}) { return new Cursor(() => n.openCursor('listCollections', null, filter, options)); },
+    listCollections(filter = {}, options = {}) {
+      const { nameOnly, ...rest } = options;
+      return new Cursor(
+        () => n.openCursor('listCollections', null, filter, rest),
+        nameOnly ? ({ name, type }) => ({ name, type }) : undefined);
+    },
   });
 }
 

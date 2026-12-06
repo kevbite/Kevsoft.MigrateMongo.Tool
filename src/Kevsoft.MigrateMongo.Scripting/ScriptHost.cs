@@ -410,7 +410,7 @@ internal sealed class ScriptHost : IDisposable
         {
             BsonBinaryData { SubType: BsonBinarySubType.UuidStandard } uuid => uuid.ToGuid(GuidRepresentation.Standard).ToString(),
             BsonBinaryData binary => Convert.ToBase64String(binary.Bytes),
-            BsonTimestamp timestamp => $"Timestamp({timestamp.Timestamp}, {timestamp.Increment})",
+            BsonTimestamp timestamp => $"Timestamp({(uint)timestamp.Timestamp}, {(uint)timestamp.Increment})",
             _ => value.ToString() ?? "",
         };
     }
@@ -565,9 +565,11 @@ internal sealed class ScriptHost : IDisposable
         Fn(n, "objectId", a => Box(Arg(a, 0).IsNull() ? ObjectId.GenerateNewId() : ObjectId.Parse(a[0].AsString())));
         Fn(n, "objectIdFromTime", a => Box(ObjectIdFromTime((long)Arg(a, 0).AsNumber())));
         Fn(n, "decimal128", a => Box(new BsonDecimal128(Decimal128.Parse(Arg(a, 0).AsString()))));
-        Fn(n, "long", a => Box(new BsonInt64(long.Parse(Arg(a, 0).AsString(), NumberStyles.Integer, CultureInfo.InvariantCulture))));
+        Fn(n, "long", a => long.TryParse(Arg(a, 0).AsString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+            ? Box(new BsonInt64(value))
+            : throw new JavaScriptException(_engine.Intrinsics.TypeError, $"Long('{a[0].AsString()}'): not a 64-bit integer."));
         Fn(n, "uuid", a => Box(new BsonBinaryData(Arg(a, 0).IsNull() ? Guid.NewGuid() : Guid.Parse(a[0].AsString()), GuidRepresentation.Standard)));
-        Fn(n, "timestamp", a => Box(new BsonTimestamp((int)Arg(a, 0).AsNumber(), (int)Arg(a, 1).AsNumber())));
+        Fn(n, "timestamp", a => Box(new BsonTimestamp(((long)(uint)Arg(a, 0).AsNumber() << 32) | (uint)Arg(a, 1).AsNumber())));
 
         if (_context is not null)
         {
@@ -709,36 +711,30 @@ internal sealed class ScriptHost : IDisposable
             case "insertOne":
                 {
                     var document = RequiredDocument(a, "insertOne needs a document.");
-                    var id = EnsureId(document);
+                    EnsureId(document);
                     var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertOneAsync(document, null, _cancellation);
-                        return id;
+                        return document["_id"];
                     }, inserted => Result(("acknowledged", acknowledged), ("insertedId", FromBson(inserted))));
                 }
 
             case "insertMany":
                 {
                     var documents = Documents(a, "The documents");
-                    var ids = documents.Select(EnsureId).ToList();
+                    documents.ForEach(EnsureId);
                     var options = Document(b, "The options");
                     var insertOptions = new InsertManyOptions { IsOrdered = options.GetValue("ordered", true).ToBoolean() };
                     var acknowledged = Acknowledged(tracked);
                     return Async(async () =>
                     {
                         await tracked.InsertManyAsync(documents, insertOptions, _cancellation);
-                        return ids;
-                    }, inserted =>
-                    {
-                        var insertedIds = new JsObject(_engine);
-                        for (var i = 0; i < inserted.Count; i++)
-                        {
-                            insertedIds.Set(i.ToString(CultureInfo.InvariantCulture), FromBson(inserted[i]));
-                        }
-
-                        return Result(("acknowledged", acknowledged), ("insertedCount", new JsNumber(inserted.Count)), ("insertedIds", insertedIds));
-                    });
+                        return documents.Select(d => d["_id"]).ToList();
+                    }, inserted => Result(
+                        ("acknowledged", acknowledged),
+                        ("insertedCount", new JsNumber(inserted.Count)),
+                        ("insertedIds", IdsByIndex(inserted.Select((id, index) => (index, id))))));
                 }
 
             case "updateOne" or "updateMany":
@@ -773,14 +769,7 @@ internal sealed class ScriptHost : IDisposable
                         Hint = options.GetValue("hint", null),
                         Collation = Collation(options),
                     };
-                    return Async(() => tracked.ReplaceOneAsync(filter, replacement, replaceOptions, _cancellation), r => r.IsAcknowledged
-                        ? Result(
-                            ("acknowledged", JsBoolean.True),
-                            ("matchedCount", new JsNumber(r.MatchedCount)),
-                            ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
-                            ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
-                            ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
-                        : Result(("acknowledged", JsBoolean.False)));
+                    return Async(() => tracked.ReplaceOneAsync(filter, replacement, replaceOptions, _cancellation), UpdateResult);
                 }
 
             case "deleteOne" or "deleteMany":
@@ -794,7 +783,7 @@ internal sealed class ScriptHost : IDisposable
                             : tracked.DeleteManyAsync(filter, deleteOptions, _cancellation),
                         r => r.IsAcknowledged
                             ? Result(("acknowledged", JsBoolean.True), ("deletedCount", new JsNumber(r.DeletedCount)))
-                            : Result(("acknowledged", JsBoolean.False)));
+                            : Result(("acknowledged", JsBoolean.False), ("deletedCount", new JsNumber(0))));
                 }
 
             case "bulkWrite":
@@ -802,6 +791,13 @@ internal sealed class ScriptHost : IDisposable
                     var requests = (ToBson(a) as BsonArray ?? throw new JavaScriptException(_engine.Intrinsics.TypeError, "bulkWrite needs an array of operations."))
                         .Select(WriteModel)
                         .ToList();
+                    var inserts = requests
+                        .Select((request, index) => (Index: index, Request: request))
+                        .Where(r => r.Request is InsertOneModel<BsonDocument>)
+                        .Select(r => (r.Index, ((InsertOneModel<BsonDocument>)r.Request).Document))
+                        .ToList();
+                    inserts.ForEach(i => EnsureId(i.Document));
+                    var insertedIds = () => inserts.Select(i => (i.Index, Id: i.Document["_id"]));
                     var options = Document(b, "The options");
                     var bulkOptions = new BulkWriteOptions { IsOrdered = options.GetValue("ordered", true).ToBoolean() };
                     return Async(() => tracked.BulkWriteAsync(requests, bulkOptions, _cancellation), r => r.IsAcknowledged
@@ -811,8 +807,18 @@ internal sealed class ScriptHost : IDisposable
                             ("matchedCount", new JsNumber(r.MatchedCount)),
                             ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
                             ("deletedCount", new JsNumber(r.DeletedCount)),
-                            ("upsertedCount", new JsNumber(r.Upserts.Count)))
-                        : Result(("acknowledged", JsBoolean.False)));
+                            ("upsertedCount", new JsNumber(r.Upserts.Count)),
+                            ("insertedIds", IdsByIndex(insertedIds())),
+                            ("upsertedIds", IdsByIndex(r.Upserts.Select(u => (u.Index, u.Id)))))
+                        : Result(
+                            ("acknowledged", JsBoolean.False),
+                            ("insertedCount", new JsNumber(0)),
+                            ("matchedCount", new JsNumber(0)),
+                            ("modifiedCount", new JsNumber(0)),
+                            ("deletedCount", new JsNumber(0)),
+                            ("upsertedCount", new JsNumber(0)),
+                            ("insertedIds", IdsByIndex(insertedIds())),
+                            ("upsertedIds", IdsByIndex([]))));
                 }
 
             case "createIndex":
@@ -861,6 +867,7 @@ internal sealed class ScriptHost : IDisposable
             ? JsBoolean.True
             : JsBoolean.False;
 
+    // An unacknowledged (w: 0) write reports zero counts, as the Node.js driver does, so every typed field is present.
     private JsObject UpdateResult(UpdateResult r) => r.IsAcknowledged
         ? Result(
             ("acknowledged", JsBoolean.True),
@@ -868,7 +875,26 @@ internal sealed class ScriptHost : IDisposable
             ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
             ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
             ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
-        : Result(("acknowledged", JsBoolean.False));
+        : Result(
+            ("acknowledged", JsBoolean.False),
+            ("matchedCount", new JsNumber(0)),
+            ("modifiedCount", new JsNumber(0)),
+            ("upsertedCount", new JsNumber(0)),
+            ("upsertedId", JsValue.Null));
+
+    private JsObject UpdateResult(ReplaceOneResult r) => r.IsAcknowledged
+        ? Result(
+            ("acknowledged", JsBoolean.True),
+            ("matchedCount", new JsNumber(r.MatchedCount)),
+            ("modifiedCount", new JsNumber(r.IsModifiedCountAvailable ? r.ModifiedCount : 0)),
+            ("upsertedCount", new JsNumber(r.UpsertedId is null ? 0 : 1)),
+            ("upsertedId", r.UpsertedId is null ? JsValue.Null : FromBson(r.UpsertedId)))
+        : Result(
+            ("acknowledged", JsBoolean.False),
+            ("matchedCount", new JsNumber(0)),
+            ("modifiedCount", new JsNumber(0)),
+            ("upsertedCount", new JsNumber(0)),
+            ("upsertedId", JsValue.Null));
 
     private UpdateDefinition<BsonDocument> Update(JsValue value) => ToBson(value) switch
     {
@@ -922,15 +948,28 @@ internal sealed class ScriptHost : IDisposable
         };
     }
 
-    private static BsonValue EnsureId(BsonDocument document)
+    /// <summary>Ids keyed by the index of the operation or document they're from, as the Node.js driver returns them.</summary>
+    private JsObject IdsByIndex(IEnumerable<(int Index, BsonValue Id)> ids)
     {
-        if (!document.TryGetValue("_id", out var id))
+        var result = new JsObject(_engine);
+        foreach (var (index, id) in ids)
         {
-            id = ObjectId.GenerateNewId();
-            document.InsertAt(0, new BsonElement("_id", id));
+            result.Set(index.ToString(CultureInfo.InvariantCulture), FromBson(id));
         }
 
-        return id;
+        return result;
+    }
+
+    /// <summary>
+    /// Gives a document without an <c>_id</c> an ObjectId, as the Node.js driver does. The driver may still replace an
+    /// empty id (e.g. an all-zero ObjectId or UUID) while writing, so inserted ids are read from the documents afterwards.
+    /// </summary>
+    private static void EnsureId(BsonDocument document)
+    {
+        if (!document.Contains("_id"))
+        {
+            document.InsertAt(0, new BsonElement("_id", ObjectId.GenerateNewId()));
+        }
     }
 
     /// <summary>Like the Node.js driver's <c>ObjectId.createFromTime</c>: the timestamp (big-endian) then eight zero bytes.</summary>
@@ -1020,7 +1059,19 @@ internal sealed class ScriptHost : IDisposable
 
             case "listCollections":
                 {
-                    var listOptions = new ListCollectionsOptions { Filter = new BsonDocumentFilterDefinition<BsonDocument>(Document(a, "The filter")) };
+                    var options = Document(b, "The options");
+                    var unknown = options.Names.Where(name => name != "batchSize").ToList();
+                    if (unknown.Count > 0)
+                    {
+                        throw new JavaScriptException(_engine.Intrinsics.TypeError,
+                            $"Unknown listCollections option(s): {string.Join(", ", unknown)}. Use nameOnly or batchSize.");
+                    }
+
+                    var listOptions = new ListCollectionsOptions
+                    {
+                        Filter = new BsonDocumentFilterDefinition<BsonDocument>(Document(a, "The filter")),
+                        BatchSize = options.TryGetValue("batchSize", out var batchSize) ? batchSize.ToInt32() : null,
+                    };
                     open = () => session is null
                         ? context.Database.ListCollectionsAsync(listOptions, _cancellation)
                         : context.Database.ListCollectionsAsync(session, listOptions, _cancellation);
