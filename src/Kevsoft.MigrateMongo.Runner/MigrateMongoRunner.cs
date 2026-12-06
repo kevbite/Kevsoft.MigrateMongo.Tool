@@ -15,6 +15,7 @@ using MongoDB.Driver;
 
 namespace Kevsoft.MigrateMongo;
 
+/// <summary>Configures <see cref="MigrateMongoRunner"/>.</summary>
 public sealed class MigrateMongoRunnerOptions
 {
     /// <summary>Register services that migrations take as constructor dependencies.</summary>
@@ -58,11 +59,14 @@ internal sealed class ScriptsLoader
 /// </summary>
 public static class MigrateMongoRunner
 {
+    /// <summary>Runs the command in <paramref name="args"/> with the source-generated migrations and returns the exit code.</summary>
     public static Task<int> RunAsync(string[] args) => RunAsync(args, new MigrateMongoRunnerOptions());
 
+    /// <summary>Runs the command in <paramref name="args"/>, registering the services migrations depend on with <paramref name="configureServices"/>, and returns the exit code.</summary>
     public static Task<int> RunAsync(string[] args, Action<IServiceCollection> configureServices) =>
         RunAsync(args, new MigrateMongoRunnerOptions { ConfigureServices = configureServices });
 
+    /// <summary>Runs the command in <paramref name="args"/> with <paramref name="options"/> and returns the exit code. When the migrate-mongo tool starts the runner, it talks to it over stdin and stdout instead.</summary>
     public static async Task<int> RunAsync(string[] args, MigrateMongoRunnerOptions options)
     {
         var entryAssembly = Assembly.GetEntryAssembly();
@@ -81,6 +85,7 @@ public static class MigrateMongoRunner
         return await RunStandaloneAsync(args, options, entryAssembly).ConfigureAwait(false);
     }
 
+    /// <summary>The version of the Kevsoft.MigrateMongo libraries the runner was built with.</summary>
     public static string LibraryVersion => VersionOf(typeof(MigrateMongoRunner).Assembly);
 
     internal static HandshakeInfo Handshake() => new()

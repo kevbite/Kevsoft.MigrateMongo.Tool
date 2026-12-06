@@ -36,13 +36,16 @@ public sealed class TrackedCollection<T>
     /// <summary>The underlying collection, for operations that don't need recording.</summary>
     public IMongoCollection<T> Collection { get; }
 
+    /// <summary>The results key each operation's counts are added under, or null to record the operations only.</summary>
     public string? Label { get; }
 
     private string Name => Collection.CollectionNamespace.CollectionName;
 
+    /// <summary>Updates the first matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateOneAsync(Expression<Func<T, bool>> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         UpdateOneAsync(new ExpressionFilterDefinition<T>(filter), update, options, cancellationToken);
 
+    /// <summary>Updates the first matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateOneAsync(FilterDefinition<T> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "updateOne",
@@ -52,9 +55,11 @@ public sealed class TrackedCollection<T>
                 : Collection.UpdateOneAsync(_session, filter, update, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Updates every matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateManyAsync(Expression<Func<T, bool>> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         UpdateManyAsync(new ExpressionFilterDefinition<T>(filter), update, options, cancellationToken);
 
+    /// <summary>Updates every matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateManyAsync(FilterDefinition<T> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "updateMany",
@@ -78,9 +83,11 @@ public sealed class TrackedCollection<T>
                 : Collection.ReplaceOneAsync(_session, filter, replacement, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Deletes the first matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteOneAsync(Expression<Func<T, bool>> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         DeleteOneAsync(new ExpressionFilterDefinition<T>(filter), options, cancellationToken);
 
+    /// <summary>Deletes the first matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteOneAsync(FilterDefinition<T> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "deleteOne",
@@ -90,9 +97,11 @@ public sealed class TrackedCollection<T>
                 : Collection.DeleteOneAsync(_session, filter, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Deletes every matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteManyAsync(Expression<Func<T, bool>> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         DeleteManyAsync(new ExpressionFilterDefinition<T>(filter), options, cancellationToken);
 
+    /// <summary>Deletes every matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteManyAsync(FilterDefinition<T> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "deleteMany",

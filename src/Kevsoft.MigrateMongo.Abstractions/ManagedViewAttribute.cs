@@ -9,6 +9,7 @@ namespace Kevsoft.MigrateMongo;
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class ManagedViewAttribute(string name, string on) : Attribute
 {
+    /// <summary>The view's name.</summary>
     public string Name { get; } = name;
 
     /// <summary>The collection or view the view reads from.</summary>
@@ -24,5 +25,6 @@ public sealed class ManagedViewAttribute(string name, string on) : Attribute
 /// </typeparam>
 public interface IViewDefinition<TDocument>
 {
+    /// <summary>Declares the view's pipeline and collation on <paramref name="view"/>.</summary>
     void Define(ViewBuilder<TDocument> view);
 }

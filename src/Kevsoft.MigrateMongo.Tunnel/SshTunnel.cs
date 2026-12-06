@@ -10,6 +10,7 @@ namespace Kevsoft.MigrateMongo.Tunnel;
 /// <summary>Opens SSH tunnels with SSH.NET: <c>TunnelProvider = new SshTunnelProvider()</c>.</summary>
 public sealed class SshTunnelProvider : IMongoTunnelProvider
 {
+    /// <inheritdoc />
     public async Task<IMongoTunnel> OpenAsync(TunnelConfig config, string mongoUrl, MongoTunnelOptions options, CancellationToken cancellationToken) =>
         await SshTunnel.OpenAsync(config, mongoUrl, options.DriverVersion, options.SkipHostKeyCheck, options.Warn ?? (_ => { }), cancellationToken).ConfigureAwait(false);
 }

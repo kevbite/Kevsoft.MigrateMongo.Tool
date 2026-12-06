@@ -32,6 +32,7 @@ public sealed class TrackedDatabase
     /// <summary>The underlying database, for operations that don't need recording.</summary>
     public IMongoDatabase Database { get; }
 
+    /// <summary>The results key each command's counts are added under, or null to record the commands only.</summary>
     public string? Label { get; }
 
     /// <summary>

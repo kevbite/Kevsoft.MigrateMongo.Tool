@@ -21,6 +21,7 @@ public enum IndexPrune
 /// </summary>
 public enum IndexRebuild
 {
+    /// <summary>Drop and create the index again.</summary>
     Allow,
 
     /// <summary>Fail instead. The run stops before anything changes, and <c>--allow-rebuild</c> approves one index.</summary>
@@ -32,8 +33,10 @@ public sealed class CollectionBuilder<TDocument>
 {
     internal CollectionBuilder(string name) => Name = name;
 
+    /// <summary>The collection's name, from <see cref="ManagedCollectionAttribute"/>.</summary>
     public string Name { get; }
 
+    /// <summary>Declares the collection's indexes.</summary>
     public IndexesBuilder<TDocument> Indexes { get; } = new();
 
     /// <summary>The collection's Atlas Search and Vector Search indexes (Atlas and Atlas Local only).</summary>

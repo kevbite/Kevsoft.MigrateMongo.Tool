@@ -1,5 +1,6 @@
 namespace Kevsoft.MigrateMongo;
 
+/// <summary>Whether a migration runs inside a transaction.</summary>
 public enum TransactionMode
 {
     /// <summary>Use the project-level setting (which defaults to "transaction when the topology supports it").</summary>

@@ -26,11 +26,13 @@ public interface IMongoMigrationRunner
     /// </summary>
     Task<CommandResult> DryRunUpAsync(string? to = null, CancellationToken cancellationToken = default);
 
+    /// <summary>Each migration's state, the collection definitions and how the database compares with them. Changes nothing.</summary>
     Task<CommandResult> StatusAsync(CancellationToken cancellationToken = default);
 
     /// <summary>What <see cref="UpAsync"/> would do. The exit code is <see cref="ExitCodes.PendingMigrations"/> when there is work.</summary>
     Task<CommandResult> PlanAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Checks applied migrations against the code (checksums, missing or out-of-order migrations) and the collection definitions. The exit code is <see cref="ExitCodes.ValidationFailed"/> when there are errors.</summary>
     Task<CommandResult> ValidateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>

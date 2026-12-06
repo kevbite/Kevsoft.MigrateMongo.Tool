@@ -4,6 +4,8 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- Not every public member is documented yet; remove this once they are (CS1591 is on for the other libraries). -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Description>MongoDB C# driver adapter for the Kevsoft.MigrateMongo engine: migration state, the lock and collection definitions, stored and applied with the MongoDB driver. It sticks to long-standing, non-obsolete driver APIs so it keeps working on newer driver versions.</Description>
   </PropertyGroup>
 

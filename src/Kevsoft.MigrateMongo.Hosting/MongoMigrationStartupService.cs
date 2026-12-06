@@ -7,6 +7,7 @@ namespace Kevsoft.MigrateMongo.Hosting;
 public sealed class MongoMigrationException(CommandResult result)
     : Exception(result.Message ?? $"Migrations failed with exit code {result.ExitCode}.")
 {
+    /// <summary>The failed run's result, with its exit code, message and issues.</summary>
     public CommandResult Result { get; } = result;
 }
 
