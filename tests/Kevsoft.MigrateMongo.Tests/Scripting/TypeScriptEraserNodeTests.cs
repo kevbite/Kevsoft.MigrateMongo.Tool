@@ -7,7 +7,7 @@ using Shouldly;
 namespace Kevsoft.MigrateMongo.Tests.Scripting;
 
 /// <summary>
-/// Compares <see cref="TypeScriptEraser"/> with Node.js's own type stripping (<c>module.stripTypeScriptTypes</c>, Node 22.13+),
+/// Compares <see cref="TypeScriptEraser"/> with Node.js's own type stripping (<c>module.stripTypeScriptTypes</c>, Node 22.15+ and 24+),
 /// an independent implementation that also replaces types with spaces, so the outputs should match exactly. Skipped
 /// when Node.js (with type stripping) isn't installed.
 /// </summary>
@@ -19,8 +19,11 @@ public sealed class TypeScriptEraserNodeTests
         process.stdin.setEncoding('utf8');
         process.stdin.on('data', d => input += d);
         process.stdin.on('end', () => {
-          // Node.js before 22.13 has no type stripping: exit with an error so the test is skipped rather than failing.
-          if (typeof stripTypeScriptTypes !== 'function') process.exit(2);
+          // Older Node.js has no type stripping, or a stripper that differs from TypeScript's (22.14 and 23.x before
+          // the stripper was updated): exit with an error so the test is skipped rather than failing.
+          const [major, minor] = process.versions.node.split('.').map(Number);
+          const supported = major === 22 ? minor >= 15 : major >= 24;
+          if (!supported || typeof stripTypeScriptTypes !== 'function') process.exit(2);
           const results = JSON.parse(input).map(source => {
             try { return { output: stripTypeScriptTypes(source) }; } catch (e) { return { error: String(e.message) }; }
           });
@@ -248,7 +251,7 @@ public sealed class TypeScriptEraserNodeTests
     public async Task Erasing_matches_node()
     {
         var node = await StripWithNode(Corpus);
-        Assert.SkipWhen(node is null, "Node.js with module.stripTypeScriptTypes (22.13+) isn't installed.");
+        Assert.SkipWhen(node is null, "Node.js with module.stripTypeScriptTypes (22.15+ or 24+) isn't installed.");
 
         var mismatches = new List<string>();
         for (var i = 0; i < Corpus.Length; i++)
