@@ -7,15 +7,11 @@ to.
 The tool has a JavaScript engine built in ([Jint](https://github.com/sebastienros/jint), an interpreter written in
 .NET), so no Node.js, .NET SDK or build is needed:
 
-- **A JavaScript-only project** (a config with `scripts` and no `project`) runs in the `migrate-mongo` tool itself,
-  with the MongoDB driver the tool was built with. That works with the npm package, the .NET tool, the release
-  binaries and both [Docker images](../guides/Docker.md), including `-bundle`, which has no .NET at all.
-- **A [mixed project](../guides/Mixed-CSharp-and-JavaScript-Projects.md)** (both `project` and `scripts`) runs its
-  scripts in your migrations project's runner, alongside the C# migrations, with your project's driver version. The
-  runner needs to speak protocol 2, the first with JavaScript migrations; an older `Kevsoft.MigrateMongo.Runner` stops
-  the run with [exit code `5`](../reference/Exit-Codes.md) rather than leaving the scripts out.
+A project is either JavaScript or C#: a config sets `scripts` or `project`, not both. A JavaScript project runs in the
+`migrate-mongo` tool itself, with the MongoDB driver the tool was built with. That works with the npm package, the .NET
+tool, the release binaries and both [Docker images](../guides/Docker.md), including `-bundle`, which has no .NET at all.
 
-Either way they go through the same engine as C# migrations: the same lock, state, history, checksums, transactions,
+They go through the same engine as C# migrations: the same lock, state, history, checksums, transactions,
 recorded results and collection reconciliation. See [How It Works](./How-It-Works.md).
 
 ## What's discovered
@@ -110,9 +106,8 @@ the file is edited while the command waits for the lock or runs earlier migratio
 - No npm packages and no Node.js APIs (above).
 - TypeScript that needs compiling rather than erasing (`enum`, `namespace`, parameter properties, decorators) is
   rejected; see [TypeScript Migrations](../guides/TypeScript-Migrations.md#what-isnt-supported).
-- [Running from your application](../guides/Running-from-Your-Application.md) only runs C# migrations. A mixed
-  project's [bundle](../guides/Bundles.md) carries a copy of its scripts and runs both. A JavaScript-only project needs
-  neither: the tool runs it anywhere.
+- [Running from your application](../guides/Running-from-Your-Application.md) and [bundles](../guides/Bundles.md) only
+  run C# migrations. A JavaScript project needs neither: the tool runs it anywhere.
 - [AWS IAM authentication](../guides/AWS-IAM-Authentication.md) needs a C# migrations project.
 - C#-only features have no JavaScript equivalent: [dependency injection](../guides/Dependency-Injection.md),
   [custom `create` templates](../guides/Custom-Templates.md) and typed (class-mapped) collection definitions.

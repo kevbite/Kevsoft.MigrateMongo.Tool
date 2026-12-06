@@ -42,7 +42,7 @@ scenario and a full reference.
   [JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Migrations) and
   [TypeScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/TypeScript-Migrations) migrations and
   collection definitions with editor types and type checking. The `@kevsoft/migrate-mongo` npm package installs a native
-  binary that runs them itself, with no .NET at all and no build step, and they can sit alongside C# ones. See
+  binary that runs them itself, with no .NET at all and no build step. See
   [Getting Started with JavaScript](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Getting-Started-JavaScript).
 
 ## Getting started
@@ -188,7 +188,6 @@ The [wiki](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki) covers eve
   [Project Setup](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Project-Setup)
 - **JavaScript and TypeScript:** [JavaScript Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Migrations),
   [TypeScript Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/TypeScript-Migrations),
-  [Mixed C# and JavaScript Projects](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Mixed-CSharp-and-JavaScript-Projects),
   [JavaScript API](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-API) and
   [The JavaScript Runtime](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/JavaScript-Runtime)
 - **Migrations:** [Writing Migrations](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Writing-Migrations),

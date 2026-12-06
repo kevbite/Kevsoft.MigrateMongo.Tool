@@ -5,8 +5,7 @@ reconciliation, and every command works with them.
 
 New to it? [Getting Started with JavaScript](../getting-started/Getting-Started-JavaScript.md) takes five minutes. This
 page covers writing migrations; the [JavaScript API](../reference/JavaScript-API.md) lists everything they can use,
-and [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains how they run. To add JavaScript to a C#
-project, see [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md).
+and [The JavaScript Runtime](../concepts/JavaScript-Runtime.md) explains how they run.
 
 ## Setting up
 
@@ -206,5 +205,4 @@ See [Docker](./Docker.md).
 - [JavaScript API](../reference/JavaScript-API.md)
 - [TypeScript Migrations](./TypeScript-Migrations.md)
 - [The JavaScript Runtime](../concepts/JavaScript-Runtime.md)
-- [Mixed C# and JavaScript Projects](./Mixed-CSharp-and-JavaScript-Projects.md)
 - [Writing Migrations](./Writing-Migrations.md) for the C# equivalent

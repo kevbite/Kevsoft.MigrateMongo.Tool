@@ -145,39 +145,6 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
-    public async Task Csharp_and_javascript_migrations_run_in_one_timeline()
-    {
-        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        WriteScripts(workspace, "scripts",
-            ("migrations/20260101000004-tag-admins.js", """
-                export async function up(db) {
-                  await db.collection('users').updateMany({ roles: 'admin' }, { $set: { tagged: true } });
-                }
-                """),
-            ("collections/audit.js", """
-                import { collection } from '@kevsoft/migrate-mongo';
-                export default collection('audit', c => c.indexes.add({ at: 1 }));
-                """));
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}");
-
-        var up = await workspace.RunAsync("up");
-
-        up.ExitCode.ShouldBe(0, up.ToString());
-        workspace.Find("_migrations").Select(s => (s["_id"].AsString, s["source"].AsString)).ShouldBe([
-            ("20260101000001", "csharp"),
-            ("20260101000002", "csharp"),
-            ("20260101000003", "csharp"),
-            ("20260101000004", "js"),
-        ]);
-        workspace.Find("users").ShouldHaveSingleItem()["tagged"].AsBoolean.ShouldBeTrue();
-        workspace.Database.GetCollection<BsonDocument>("audit").Indexes.List().ToList().Select(i => i["name"].AsString).ShouldContain("at_1");
-
-        var create = await workspace.RunAsync("create", "AddAuditTrail", "--js");
-        create.ExitCode.ShouldBe(0, create.ToString());
-        Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-audit-trail.js").ShouldHaveSingleItem();
-    }
-
-    [Fact]
     public async Task Init_js_create_and_up()
     {
         await using var workspace = Workspace.Empty(environment);
@@ -363,80 +330,6 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
-    public async Task A_mixed_project_bundle_carries_the_scripts_of_every_environment()
-    {
-        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        WriteScripts(workspace, "scripts",
-            ("migrations/20260101000004-tag-admins.js", """
-                export async function up(db) {
-                  await db.collection('users').updateMany({ roles: 'admin' }, { $set: { tagged: true } });
-                }
-                """),
-            ("node_modules/ignored/index.js", "export {};"));
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}environments:{Environment.NewLine}  prod:{Environment.NewLine}    scripts: scripts{Environment.NewLine}");
-        // Left over from an earlier bundle of a script that's since been deleted.
-        WriteScripts(workspace, Path.Combine("out", "scripts"), ("migrations/20260101000005-deleted.js", "export async function up() { throw new Error('stale'); }"));
-
-        var bundle = await workspace.RunAsync("bundle", "-o", "out");
-
-        bundle.ExitCode.ShouldBe(0, bundle.ToString());
-        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000004-tag-admins.js")).ShouldBeTrue();
-        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000005-deleted.js")).ShouldBeFalse();
-        Directory.Exists(workspace.PathOf("out", "scripts", "node_modules")).ShouldBeFalse();
-
-        var executable = workspace.PathOf("out", OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations");
-        var up = await ProcessHelper.RunAsync(executable, ["up", "--env", "prod"], workspace.PathOf("out"), new Dictionary<string, string?> { ["NO_COLOR"] = "1" }, TimeSpan.FromMinutes(2));
-
-        up.ExitCode.ShouldBe(0, up.ToString());
-        workspace.Find("_migrations").Select(s => (s["_id"].AsString, s["source"].AsString)).ShouldBe([
-            ("20260101000001", "csharp"),
-            ("20260101000002", "csharp"),
-            ("20260101000003", "csharp"),
-            ("20260101000004", "js"),
-        ]);
-        workspace.Find("users").ShouldHaveSingleItem()["tagged"].AsBoolean.ShouldBeTrue();
-    }
-
-    [Theory]
-    [InlineData("../elsewhere", "out", "is outside the folder of migrate-mongo.yaml, so a bundle can't carry it")]
-    [InlineData("ABSOLUTE", "out", "is an absolute path, which won't exist where the bundle is deployed")]
-    [InlineData("scripts", "scripts", "overlaps scripts: scripts, so the scripts would be copied into themselves")]
-    [InlineData(".", "out", "is the folder of migrate-mongo.yaml itself")]
-    public async Task Bundle_refuses_scripts_it_cant_carry(string scripts, string output, string message)
-    {
-        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        Directory.CreateDirectory(workspace.PathOf("scripts"));
-        if (scripts == "ABSOLUTE")
-        {
-            scripts = workspace.PathOf("scripts");
-        }
-
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: '{scripts}'{Environment.NewLine}");
-
-        var bundle = await workspace.RunAsync("bundle", "-o", output);
-
-        bundle.ExitCode.ShouldNotBe(0);
-        (bundle.Output + bundle.Error).ShouldContain(message);
-        File.Exists(workspace.PathOf(output, OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations")).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task Bundle_refuses_an_output_where_one_environments_copy_would_replace_anothers_scripts()
-    {
-        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        WriteScripts(workspace, "scripts", ("migrations/20260101000001-base.js", "export async function up() {}"));
-        WriteScripts(workspace, Path.Combine("out", "scripts"), ("migrations/20260101000002-prod.js", "export async function up() {}"));
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}environments:{Environment.NewLine}  prod:{Environment.NewLine}    scripts: out/scripts{Environment.NewLine}");
-
-        var bundle = await workspace.RunAsync("bundle", "-o", "out");
-
-        bundle.ExitCode.ShouldNotBe(0);
-        (bundle.Output + bundle.Error).ShouldContain("overlaps scripts (environment prod): out/scripts (the copy of scripts: scripts), so the scripts would be copied into themselves");
-        File.Exists(workspace.PathOf("out", "scripts", "migrations", "20260101000002-prod.js")).ShouldBeTrue();
-        File.Exists(workspace.PathOf("out", OperatingSystem.IsWindows() ? "BasicMigrations.exe" : "BasicMigrations")).ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task Init_js_creates_the_folder_for_a_config_kept_elsewhere()
     {
         await using var workspace = Workspace.Empty(environment);
@@ -448,66 +341,22 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
     }
 
     [Fact]
-    public async Task Create_picks_ids_unused_by_both_csharp_and_javascript_migrations()
+    public async Task Create_picks_ids_unused_by_javascript_and_typescript_migrations()
     {
-        await using var workspace = Workspace.FromFixture(environment, "BasicMigrations");
-        File.AppendAllText(workspace.ConfigPath, $"{Environment.NewLine}scripts: scripts{Environment.NewLine}");
+        await using var workspace = Workspace.Empty(environment);
+        WriteScriptConfig(workspace, "scripts");
         var start = DateTime.UtcNow.AddSeconds(-5);
         var taken = Enumerable.Range(0, 120).Select(s => start.AddSeconds(s).ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)).ToList();
 
+        // Ids are taken by .ts files as well as .js ones.
         WriteScripts(workspace, "scripts", [.. taken.Select((id, i) => ($"migrations/{id}-placeholder{(i % 2 == 0 ? ".js" : ".ts")}", "export async function up() {}"))]);
-        var csharp = await workspace.RunAsync("create", "AddOrders");
-        csharp.ExitCode.ShouldBe(0, csharp.ToString());
-        var csharpId = Regex.Match(Path.GetFileName(Directory.GetFiles(workspace.PathOf("BasicMigrations", "Migrations"), "*_AddOrders.cs").Single()), @"^M(\d{14})_").Groups[1].Value;
-        taken.ShouldNotContain(csharpId);
+        var create = await workspace.RunAsync("create", "AddAudit", "--js");
 
-        Directory.Delete(workspace.PathOf("scripts", "migrations"), recursive: true);
-        foreach (var id in taken)
-        {
-            File.WriteAllText(workspace.PathOf("BasicMigrations", "Migrations", $"M{id}_Placeholder.cs"), "");
-        }
-
-        var script = await workspace.RunAsync("create", "AddAudit", "--js");
-        script.ExitCode.ShouldBe(0, script.ToString());
-        var scriptId = Path.GetFileName(Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-audit.js").Single())[..14];
-        taken.ShouldNotContain(scriptId);
-
-        // Script ids are taken by .ts files as well as .js ones.
-        foreach (var file in Directory.GetFiles(workspace.PathOf("BasicMigrations", "Migrations"), "M*_Placeholder.cs"))
-        {
-            File.Delete(file);
-        }
-
-        WriteScripts(workspace, "scripts", [.. taken.Select(id => ($"migrations/{id}-placeholder.ts", "export async function up() {}"))]);
-        var typeScript = await workspace.RunAsync("create", "AddReports", "--ts");
-        typeScript.ExitCode.ShouldBe(0, typeScript.ToString());
-        var typeScriptId = Path.GetFileName(Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-reports.ts").Single())[..14];
-        taken.ShouldNotContain(typeScriptId);
+        create.ExitCode.ShouldBe(0, create.ToString());
+        var id = Path.GetFileName(Directory.GetFiles(workspace.PathOf("scripts", "migrations"), "*-add-audit.js").Single())[..14];
+        taken.ShouldNotContain(id);
     }
 
-    [Fact]
-    public async Task A_runner_too_old_for_scripts_is_refused_rather_than_skipping_them()
-    {
-        await using var workspace = ScriptWorkspace();
-        const string handshake = """{"protocol":[1],"library":"0.2.0","driver":"3.12.0","runtime":"10.0.0"}""";
-        string runner;
-        if (OperatingSystem.IsWindows())
-        {
-            runner = workspace.PathOf("old-runner.cmd");
-            File.WriteAllText(runner, $"@echo {handshake}\r\n");
-        }
-        else
-        {
-            runner = workspace.PathOf("old-runner");
-            File.WriteAllText(runner, $"#!/bin/sh\necho '{handshake}'\n");
-            File.SetUnixFileMode(runner, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        var status = await workspace.RunAsync("status", "--runner", runner);
-
-        status.ExitCode.ShouldBe(5, status.ToString());
-        (status.Output + status.Error).ShouldContain("can't run JavaScript migrations");
-    }
 
     private Workspace ScriptWorkspace()
     {

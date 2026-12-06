@@ -33,8 +33,7 @@ How `migrate-mongo`, your migrations project and your app fit together, and why 
    `--no-build` or a pre-built `--runner` such as a [bundle](../guides/Bundles.md).
 3. **Handshake.** It runs the project with `--mm-handshake`. The project replies with the protocol versions it speaks
    and its library, driver and runtime versions, printed as the `Runner:` line. The tool picks the highest protocol
-   version both understand. A config with `scripts` needs protocol 2 or later, so an older runner fails rather than
-   running only the C# migrations.
+   version both understand.
 4. It runs the project again with the command and the resolved settings on standard input, so connection strings and
    keys aren't on its command line.
 5. The project takes the [lock](./Safety.md#locking), does the work, and streams events (`migrationStarted`,

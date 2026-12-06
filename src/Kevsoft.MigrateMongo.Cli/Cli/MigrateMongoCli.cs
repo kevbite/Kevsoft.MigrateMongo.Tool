@@ -113,8 +113,8 @@ internal static class MigrateMongoCli
 
             var nameArgument = new Argument<string>("name") { Description = "Name of the migration, e.g. AddEmailIndexToUsers." };
             var minimal = new Option<bool>("--minimal") { Description = "Use the minimal template, without the results and tracking examples." };
-            var createJs = new Option<bool>("--js") { Description = "Create a JavaScript migration (default for scripts: the language of the newest migration)." };
-            var createTs = new Option<bool>("--ts") { Description = "Create a TypeScript migration (default for scripts: the language of the newest migration)." };
+            var createJs = new Option<bool>("--js") { Description = "Create a JavaScript migration (default: the language of the newest migration)." };
+            var createTs = new Option<bool>("--ts") { Description = "Create a TypeScript migration (default: the language of the newest migration)." };
             Add(new Command("create", "Create a new migration file.") { nameArgument, minimal, createJs, createTs },
                 p => new CliInvocation { Command = "create", Name = p.GetValue(nameArgument), Minimal = p.GetValue(minimal), Js = p.GetValue(createJs), Ts = p.GetValue(createTs), ConfigFile = p.GetValue(file), Environment = p.GetValue(env), Json = p.GetValue(json) });
 
