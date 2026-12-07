@@ -1115,6 +1115,9 @@ internal static class TypeScriptEraser
 
         private void Class()
         {
+            // A superclass can be another class expression (`class extends class extends ...`), which nests through
+            // LeftHandSide and Primary alone, so it's checked here.
+            EnsureStack();
             ExpectId("class");
             if (_tok.Kind == Kind.Identifier && !AtId("extends") && !AtId("implements"))
             {

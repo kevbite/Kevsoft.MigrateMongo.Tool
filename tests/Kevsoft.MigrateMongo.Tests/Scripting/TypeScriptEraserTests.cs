@@ -299,4 +299,19 @@ public sealed class TypeScriptEraserTests
             "migrations/1-x.ts:1:1: TypeScript enums aren't supported: they generate code, so they can't be erased. " +
             "Use an object with 'as const' instead, e.g. const Color = { Red: 'red', Green: 'green' } as const;");
     }
+
+    /// <summary>
+    /// A class expression's superclass can be another class expression, which nests without going through any of the
+    /// expression productions (<c>class extends class extends ... {} {}</c>).
+    /// </summary>
+    [Fact]
+    public void Deeply_nested_class_expressions_are_an_error_rather_than_a_crash()
+    {
+        var source = "let x = " + string.Concat(Enumerable.Repeat("class extends ", 1_000_000)) + "Object" + string.Concat(Enumerable.Repeat(" {}", 1_000_000)) + ";";
+
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
+
+        error.Message.ShouldStartWith("test.ts:1:");
+        error.Message.ShouldContain("nested too deeply");
+    }
 }
