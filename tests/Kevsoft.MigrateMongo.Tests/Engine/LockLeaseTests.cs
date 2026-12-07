@@ -1,0 +1,163 @@
+using Kevsoft.MigrateMongo.Engine;
+using Kevsoft.MigrateMongo.Protocol;
+using Shouldly;
+
+namespace Kevsoft.MigrateMongo.Tests.Engine;
+
+public sealed class LockLeaseTests
+{
+    private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(3);
+
+    private readonly ManualTime _time = new();
+    private readonly RecordingSink _sink = new();
+    private readonly FakeStore _store;
+
+    public LockLeaseTests() => _store = new FakeStore(() => _time.GetUtcNow().UtcDateTime);
+
+    private DateTime Now => _time.GetUtcNow().UtcDateTime;
+
+    private async Task<LockLease> AcquireAsync() =>
+        (await LockLease.AcquireAsync(_store, "run-1", new EngineOptions { LockTtl = Ttl, LockWaitTimeout = TimeSpan.Zero }, _sink, _time, CancellationToken.None))!;
+
+    /// <summary>Lets the heartbeat get to its next timer, then moves the clock on.</summary>
+    private async Task AdvanceAsync(TimeSpan by)
+    {
+        await _time.WaitForTimersAsync();
+        _time.Advance(by);
+    }
+
+    private static async Task EventuallyAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        condition().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Renews_the_lock_every_third_of_its_ttl()
+    {
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+
+        for (var i = 1; i <= 3; i++)
+        {
+            await AdvanceAsync(TimeSpan.FromSeconds(1));
+            await EventuallyAsync(() => _store.Renewals == i);
+        }
+
+        _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
+        lease.Lost.IsCancellationRequested.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_renewal_that_never_answers_counts_as_lost_while_a_third_of_the_ttl_is_left()
+    {
+        _store.RenewOverride = _ => new TaskCompletionSource<bool>().Task;
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await EventuallyAsync(() => _store.Renewals == 1);
+        await AdvanceAsync(TimeSpan.FromMilliseconds(900));
+        lease.Lost.IsCancellationRequested.ShouldBeFalse();
+
+        await AdvanceAsync(TimeSpan.FromMilliseconds(100));
+
+        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (no answer within 1s); cancelling.");
+    }
+
+    [Fact]
+    public async Task A_failed_renewal_is_retried_sooner_and_the_lock_kept_when_that_works()
+    {
+        _store.RenewFailure = () => _store.Renewals == 1 ? new TimeoutException("blip") : null;
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await EventuallyAsync(() => _sink.Events.Any(e => e.Level == "warning"));
+        await AdvanceAsync(TimeSpan.FromMilliseconds(500));
+        await EventuallyAsync(() => _store.Renewals == 2);
+
+        _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
+        lease.Lost.IsCancellationRequested.ShouldBeFalse();
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "Couldn't renew the migration lock (blip); retrying.");
+    }
+
+    [Fact]
+    public async Task Renewals_that_keep_failing_count_as_lost_while_a_third_of_the_ttl_is_left()
+    {
+        _store.RenewFailure = () => new TimeoutException("down");
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await EventuallyAsync(() => _store.Renewals == 1);
+        await AdvanceAsync(TimeSpan.FromMilliseconds(500));
+        await EventuallyAsync(() => _store.Renewals == 2);
+        lease.Lost.IsCancellationRequested.ShouldBeFalse();
+
+        await AdvanceAsync(TimeSpan.FromMilliseconds(500));
+
+        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        _store.Renewals.ShouldBe(2);
+        _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (down); cancelling.");
+    }
+
+    [Fact]
+    public async Task A_renewal_another_run_has_taken_over_counts_as_lost_at_once()
+    {
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+        _store.Lock = new LockInfo { RunId = "other", ExpiresAt = Now.AddMinutes(5) };
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+
+        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Lost the migration lock; cancelling.");
+    }
+
+    [Fact]
+    public async Task Disposing_stops_the_heartbeat_and_releases_the_lock()
+    {
+        var lease = await AcquireAsync();
+
+        await lease.DisposeAsync();
+        _time.Advance(TimeSpan.FromSeconds(10));
+
+        _store.Lock.ShouldBeNull();
+        _store.ReleaseCount.ShouldBe(1);
+        _store.Renewals.ShouldBe(0);
+        _time.PendingTimers.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task A_release_that_fails_is_reported_rather_than_thrown()
+    {
+        var lease = await AcquireAsync();
+        _store.WriteFailure = write => write == "ReleaseLock" ? new TimeoutException("store unreachable") : null;
+
+        await lease.DisposeAsync();
+
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "Couldn't release the migration lock (store unreachable); it expires on its own within 3s.");
+    }
+
+    [Fact]
+    public async Task Gives_up_waiting_for_another_runs_lock_after_the_wait_timeout()
+    {
+        _store.Lock = new LockInfo { RunId = "other", Host = "elsewhere", ExpiresAt = Now.AddMinutes(5) };
+        var options = new EngineOptions { LockTtl = Ttl, LockWaitTimeout = TimeSpan.FromSeconds(2), LockPollInterval = TimeSpan.FromSeconds(1) };
+
+        var acquiring = LockLease.AcquireAsync(_store, "run-1", options, _sink, _time, CancellationToken.None);
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+
+        (await acquiring).ShouldBeNull();
+        _sink.Events.Where(e => e.Type == "lockWaiting").ShouldHaveSingleItem();
+    }
+}

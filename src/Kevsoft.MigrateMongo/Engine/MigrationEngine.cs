@@ -975,17 +975,20 @@ internal sealed partial class MigrationEngine
         {
             var error = Describe(e);
             output = Committed((e as MigrationExecutionException)?.Output ?? output, CommittedAfterFailure(e, transactional));
-            if (!transactional)
+            await RecordFailureAsync(migration, async () =>
             {
-                var failed = NewState(migration, MigrationStates.Failed, batch, false);
-                failed.AppliedAt = null;
-                failed.Error = error;
-                failed.DurationMs = stopwatch.ElapsedMilliseconds;
-                failed.Output = output;
-                await _store.SaveStateAsync(failed, null, CancellationToken.None).ConfigureAwait(false);
-            }
+                if (!transactional)
+                {
+                    var failed = NewState(migration, MigrationStates.Failed, batch, false);
+                    failed.AppliedAt = null;
+                    failed.Error = error;
+                    failed.DurationMs = stopwatch.ElapsedMilliseconds;
+                    failed.Output = output;
+                    await _store.SaveStateAsync(failed, null, CancellationToken.None).ConfigureAwait(false);
+                }
 
-            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "up", batch, migration.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "up", batch, migration.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
+            }).ConfigureAwait(false);
             Emit(EventTypes.MigrationFailed, migration, "up", transactional, stopwatch.ElapsedMilliseconds, error, output, e);
             return error;
         }
@@ -1037,22 +1040,43 @@ internal sealed partial class MigrationEngine
         {
             var error = Describe(e);
             output = Committed((e as MigrationExecutionException)?.Output ?? output, CommittedAfterFailure(e, transactional));
-            if (!transactional)
+            await RecordFailureAsync(migration, async () =>
             {
-                state.State = MigrationStates.Failed;
-                state.Error = error;
-                state.UpdatedAt = Now;
-                state.Output = output;
-                await _store.SaveStateAsync(state, null, CancellationToken.None).ConfigureAwait(false);
-            }
+                if (!transactional)
+                {
+                    state.State = MigrationStates.Failed;
+                    state.Error = error;
+                    state.UpdatedAt = Now;
+                    state.Output = output;
+                    await _store.SaveStateAsync(state, null, CancellationToken.None).ConfigureAwait(false);
+                }
 
-            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
+            }).ConfigureAwait(false);
             Emit(EventTypes.MigrationFailed, migration, "down", transactional, stopwatch.ElapsedMilliseconds, error, output, e);
             return error;
         }
 
         Emit(EventTypes.MigrationCompleted, migration, "down", transactional, stopwatch.ElapsedMilliseconds, null, output);
         return null;
+    }
+
+    /// <summary>
+    /// Records that a migration failed (its state and a history entry). If that fails too (say the database became
+    /// unreachable, which may be why the migration failed), it's logged as an error, and the migration's own failure is
+    /// still what's reported: the record is the secondary problem.
+    /// </summary>
+    private async Task RecordFailureAsync(MigrationDescriptor migration, Func<Task> record)
+    {
+        try
+        {
+            await record().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Log("error", $"Couldn't record that migration {migration.Id} {migration.Name} failed ({e.GetType().Name}: {OneFullStop(e.Message)}). " +
+                "Check its state with 'status' before running it again.");
+        }
     }
 
     private async Task EnsureLockFenceAsync(IExecutionScope scope, CancellationToken cancellationToken)
@@ -1157,8 +1181,8 @@ internal sealed partial class MigrationEngine
 
     private async Task<CommandResult> WithLockAsync(Func<CancellationToken, Task<CommandResult>> action, CancellationToken cancellationToken)
     {
-        var acquired = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
-        if (acquired is null)
+        var lease = await LockLease.AcquireAsync(_store, RunId, _options, _events, _time, cancellationToken).ConfigureAwait(false);
+        if (lease is null)
         {
             var holder = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
             return new CommandResult
@@ -1170,16 +1194,16 @@ internal sealed partial class MigrationEngine
             };
         }
 
+        // The heartbeat runs until the action returns, not until cancellation is requested: migration code that doesn't
+        // stop straight away is still changing the database, and the lock must not expire under it. Releasing the lock
+        // can't throw, so the action's own result or exception is what the caller gets.
+        await using var releaseLease = lease.ConfigureAwait(false);
+
         // The database may have changed while we waited for the lock, so re-read any cached namespace listing before the
         // action previews or applies anything under it.
         _executor.RefreshCollectionCache();
 
-        // The heartbeat runs until the action returns, not until cancellation is requested: migration code that doesn't
-        // stop straight away is still changing the database, and the lock must not expire under it.
-        using var lockLost = new CancellationTokenSource();
-        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lockLost.Token);
-        using var finished = new CancellationTokenSource();
-        var heartbeat = HeartbeatAsync(lockLost, acquired.Value.Requested, finished.Token);
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.Lost);
         try
         {
             return await action(cancelled.Token).ConfigureAwait(false);
@@ -1187,105 +1211,6 @@ internal sealed partial class MigrationEngine
         catch (MigrationEngineException e)
         {
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = e.Message };
-        }
-        finally
-        {
-            await finished.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
-            await _store.ReleaseLockAsync(RunId, CancellationToken.None).ConfigureAwait(false);
-        }
-    }
-
-    /// <returns>
-    /// The lock and when the request that took it was sent (a <see cref="TimeProvider.GetTimestamp"/>), or null if the wait
-    /// timed out.
-    /// </returns>
-    private async Task<(LockInfo Lock, long Requested)?> AcquireLockAsync(CancellationToken cancellationToken)
-    {
-        var waiting = _time.GetTimestamp();
-        string? reportedHolder = null;
-        while (true)
-        {
-            var requested = _time.GetTimestamp();
-            if (await _store.TryAcquireLockAsync(RunId, _options.Provenance.Host, _options.LockTtl, cancellationToken).ConfigureAwait(false) is { } acquired)
-            {
-                _events.OnEvent(new RunnerEvent { Type = EventTypes.LockAcquired, Message = $"Acquired lock (run {RunId})." });
-                return (acquired, requested);
-            }
-
-            if (_time.GetElapsedTime(waiting) >= _options.LockWaitTimeout)
-            {
-                return null;
-            }
-
-            var holder = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
-            if (holder is not null && holder.RunId != reportedHolder)
-            {
-                reportedHolder = holder.RunId;
-                _events.OnEvent(new RunnerEvent
-                {
-                    Type = EventTypes.LockWaiting,
-                    Message = $"Waiting for lock held by run {holder.RunId} ({holder.Host}), which expires at {holder.ExpiresAt:u}.",
-                });
-            }
-
-            var remaining = _options.LockWaitTimeout - _time.GetElapsedTime(waiting);
-            var delay = remaining < _options.LockPollInterval ? remaining : _options.LockPollInterval;
-            if (delay > TimeSpan.Zero)
-            {
-                await Task.Delay(delay, _time, cancellationToken).ConfigureAwait(false);
-            }
-        }
-    }
-
-    /// <param name="lockLost">Cancelled by the heartbeat when the lock is lost.</param>
-    /// <param name="renewed">When the request that took the lock was sent (a <see cref="TimeProvider.GetTimestamp"/>).</param>
-    /// <param name="finished">Cancelled when the work holding the lock has finished.</param>
-    private async Task HeartbeatAsync(CancellationTokenSource lockLost, long renewed, CancellationToken finished)
-    {
-        var interval = _options.LockTtl / 3;
-        while (!finished.IsCancellationRequested)
-        {
-            try
-            {
-                await Task.Delay(interval, _time, finished).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            var requested = _time.GetTimestamp();
-            try
-            {
-                if (await _store.RenewLockAsync(RunId, _options.LockTtl, finished).ConfigureAwait(false))
-                {
-                    renewed = requested;
-                    continue;
-                }
-
-                _events.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "error", Message = "Lost the migration lock; cancelling." });
-                await lockLost.CancelAsync().ConfigureAwait(false);
-                return;
-            }
-            catch (OperationCanceledException) when (finished.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception e)
-            {
-                // Transient errors (elections, network blips) are retried while the lock is still ours; stop the run
-                // before it could expire and be taken by someone else. The server set the expiry to LockTtl after it
-                // received the last renewal, so timing from when that renewal was sent is safe whatever its clock says.
-                if (_time.GetElapsedTime(renewed) + interval >= _options.LockTtl)
-                {
-                    _events.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "error", Message = $"Couldn't renew the migration lock before it expires ({e.Message}); cancelling." });
-                    await lockLost.CancelAsync().ConfigureAwait(false);
-                    return;
-                }
-
-                _events.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "warning", Message = $"Couldn't renew the migration lock ({e.Message}); retrying." });
-            }
         }
     }
 
