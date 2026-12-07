@@ -7,6 +7,11 @@
 #   MIGRATE_MONGO_INSTALL_DIR    default: %LOCALAPPDATA%\Programs\migrate-mongo
 #   MIGRATE_MONGO_DOWNLOAD_URL   base URL (or folder) of the release assets, for mirrors and testing
 #   MIGRATE_MONGO_NO_PATH        set to 1 to leave the user PATH alone
+#
+# Downloads use HTTPS only, redirects included, with TLS 1.2 or later; the exceptions are a download URL on this machine
+# (http://127.0.0.1, http://localhost or http://[::1]) or a folder, for testing and local mirrors. The archive is checked
+# against SHA256SUMS, which comes from the same place: that catches a damaged download, not a tampered release. To check
+# where a release came from, see https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Verifying-Downloads.
 param(
     [string]$Version = $env:MIGRATE_MONGO_VERSION,
     [string]$InstallDir = $env:MIGRATE_MONGO_INSTALL_DIR,
@@ -16,7 +21,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# Windows PowerShell: TLS 1.2, and 1.3 where it's already on, but nothing older. (PowerShell 7 is given -SslProtocol.)
+$oldProtocols = [Net.SecurityProtocolType]::Ssl3 -bor [Net.SecurityProtocolType]::Tls -bor [Net.SecurityProtocolType]::Tls11
+[Net.ServicePointManager]::SecurityProtocol = ([Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12) -band -bnot $oldProtocols
 
 $repository = 'kevbite/Kevsoft.MigrateMongo.Tool'
 if ($Version) { $Version = $Version.TrimStart('v') }
@@ -28,6 +35,11 @@ if (-not $DownloadUrl) {
     }
 }
 $DownloadUrl = $DownloadUrl.TrimEnd('/', '\')
+
+function Test-LocalHttp([string]$Url) { $Url -match '^http://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)' }
+if ($DownloadUrl -match '^[a-z][a-z0-9+.-]+://' -and $DownloadUrl -notmatch '^https://' -and -not (Test-LocalHttp $DownloadUrl) -and $DownloadUrl -notmatch '^file://') {
+    throw "migrate-mongo install: the download URL must start with https:// (http:// only for this machine), not $DownloadUrl"
+}
 
 $architecture = try { [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch { $env:PROCESSOR_ARCHITECTURE }
 $arch = switch -Regex ($architecture) {
@@ -42,7 +54,18 @@ if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\migr
 function Get-Asset([string]$Name, [string]$Destination) {
     $source = "$DownloadUrl/$Name"
     if ($source -match '^https?://') {
-        Invoke-WebRequest -Uri $source -OutFile $Destination -UseBasicParsing
+        $request = @{ Uri = $source; OutFile = $Destination; UseBasicParsing = $true; PassThru = $true }
+        $sslProtocol = (Get-Command Invoke-WebRequest).Parameters['SslProtocol']
+        if ($sslProtocol) {
+            $request.SslProtocol = if ([Enum]::IsDefined($sslProtocol.ParameterType, 'Tls13')) { 'Tls12, Tls13' } else { 'Tls12' }
+        }
+        $response = Invoke-WebRequest @request
+        # Where the redirects ended: PowerShell 7 won't follow one from HTTPS to HTTP, Windows PowerShell has no option.
+        $final = if ($response.BaseResponse.ResponseUri) { $response.BaseResponse.ResponseUri } else { $response.BaseResponse.RequestMessage.RequestUri }
+        if ($final -and $final.Scheme -ne 'https' -and -not (Test-LocalHttp $final.AbsoluteUri)) {
+            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+            throw "migrate-mongo install: $source redirected to $final, which isn't HTTPS"
+        }
     } else {
         Copy-Item -LiteralPath (($source -replace '^file:///?', '') -replace '/', '\') -Destination $Destination
     }
