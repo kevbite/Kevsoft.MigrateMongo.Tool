@@ -8,10 +8,32 @@ namespace Kevsoft.MigrateMongo.IntegrationTests;
 /// The <c>ghcr.io/kevbite/migrate-mongo</c> images. CI builds them from the AOT binaries and sets
 /// <c>MIGRATE_MONGO_TEST_TOOL_IMAGE</c> / <c>MIGRATE_MONGO_TEST_BUNDLE_IMAGE</c>; locally the tests skip unless those are set.
 /// </summary>
+/// <remarks>
+/// Both images run as a non-root user (app, UID 1654). The tool image's tests run it as the user running the tests, an
+/// arbitrary UID the image doesn't know, as the docs say to on Linux; the bundle image's run it as its own user, on a
+/// mounted folder owned by the user running the tests.
+/// </remarks>
 public sealed class DockerImageTests(IntegrationEnvironment environment)
 {
     private const string UrlVariable = "MIGRATE_MONGO_IT_URL";
+    private const string ImageUser = "1654";
     private static readonly string[] AppliedIds = ["20260101000001", "20260101000002", "20260101000003"];
+
+    [Theory]
+    [InlineData("MIGRATE_MONGO_TEST_TOOL_IMAGE")]
+    [InlineData("MIGRATE_MONGO_TEST_BUNDLE_IMAGE")]
+    public async Task Images_run_as_a_non_root_user_with_a_home_any_user_can_write(string variable)
+    {
+        var image = ImageOrSkip(variable);
+
+        var inspect = await ProcessHelper.RunAsync("docker", ["image", "inspect", image, "--format", "{{.Config.User}}{{range .Config.Env}}|{{.}}{{end}}"],
+            environment.RepositoryRoot, null, TimeSpan.FromMinutes(1));
+
+        inspect.ExitCode.ShouldBe(0, inspect.ToString());
+        var config = inspect.Output.Trim().Split('|');
+        config[0].ShouldBe(ImageUser, "The image must name a non-root user, by number so a platform that refuses root can check it.");
+        config.ShouldContain("HOME=/tmp", "Any UID given with --user needs a writable HOME for the .NET CLI and NuGet.");
+    }
 
     [Fact]
     public async Task Tool_image_builds_and_runs_a_migrations_project()
@@ -27,6 +49,46 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         run.ExitCode.ShouldBe(0, run.ToString());
         run.Output.ShouldContain("✔ 20260101000003");
         AppliedIds.ShouldBe(workspace.Find("_migrations").Select(s => s["_id"].AsString));
+        // The build output is in the mounted folder, owned by the user the container ran as.
+        if (OperatingSystem.IsLinux())
+        {
+            (await OwnerAsync(workspace, "BasicMigrations/obj")).ShouldBe(await IdAsync(workspace, "-u"));
+            (await OwnerAsync(workspace, "BasicMigrations/bin")).ShouldBe(await IdAsync(workspace, "-u"));
+        }
+    }
+
+    [Fact]
+    public async Task Tool_image_builds_a_project_as_its_own_user_in_a_folder_it_can_write()
+    {
+        var image = ImageOrSkip("MIGRATE_MONGO_TEST_TOOL_IMAGE");
+        await using var workspace = CreateWorkspace();
+        File.WriteAllText(workspace.PathOf("nuget.config"), File.ReadAllText(workspace.PathOf("nuget.config")).Replace(environment.PackageFeed, "/feed"));
+        File.Delete(workspace.PathOf("global.json"));
+        string[] feed = ["-v", $"{environment.PackageFeed}:/feed:ro"];
+        // A folder owned by another user that the image's user can write to, as Docker Desktop's mounts are.
+        if (OperatingSystem.IsLinux())
+        {
+            (await ProcessHelper.RunAsync("chmod", ["-R", "a+rwX", workspace.Directory], workspace.Directory, null, TimeSpan.FromMinutes(1))).ExitCode.ShouldBe(0);
+        }
+
+        try
+        {
+            var run = await DockerRunAsync(image, workspace, feed, RunAs.ImageUser, "up");
+
+            run.ExitCode.ShouldBe(0, run.ToString());
+            run.Output.ShouldContain("✔ 20260101000003");
+            AppliedIds.ShouldBe(workspace.Find("_migrations").Select(s => s["_id"].AsString));
+            if (OperatingSystem.IsLinux())
+            {
+                (await OwnerAsync(workspace, "BasicMigrations/obj")).ShouldBe(ImageUser);
+            }
+        }
+        finally
+        {
+            // Let the user running the tests delete what the image's user wrote.
+            await ProcessHelper.RunAsync("docker", ["run", "--rm", "--entrypoint", "chmod", "-v", $"{workspace.Directory}:/src", image, "-R", "a+rwX", "/src"],
+                workspace.Directory, null, TimeSpan.FromMinutes(1));
+        }
     }
 
     [Fact]
@@ -72,7 +134,7 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         var bundle = await workspace.RunAsync(["bundle", "-r", runtimeIdentifier, "-o", "out"], new Dictionary<string, string?> { [UrlVariable] = environment.MongoUrl });
         bundle.ExitCode.ShouldBe(0, bundle.ToString());
 
-        var run = await DockerRunAsync(image, workspace, [], "up", "--runner", "out/BasicMigrations");
+        var run = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "up", "--runner", "out/BasicMigrations");
 
         run.ExitCode.ShouldBe(0, run.ToString());
         run.Output.ShouldContain("✔ 20260101000003");
@@ -93,7 +155,7 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
             lockWaitTimeout: 5
             """);
 
-        var up = await DockerRunAsync(image, workspace, [], "up");
+        var up = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "up");
 
         up.ExitCode.ShouldBe(0, up.ToString());
         up.Output.ShouldContain("✔ 20260201000003 normalise-emails");
@@ -101,7 +163,7 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         workspace.Find("_migrations").Select(s => s["_id"].AsString).ShouldBe(["20260201000001", "20260201000002", "20260201000003"]);
         workspace.Find("users").Select(u => u["email"].AsString).Order().ShouldBe(["ann@example.com", "bob@example.com", "cat@example.com"]);
 
-        var down = await DockerRunAsync(image, workspace, [], "down", "--batch");
+        var down = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "down", "--batch");
 
         down.ExitCode.ShouldBe(0, down.ToString());
         workspace.Find("_migrations").ShouldBeEmpty();
@@ -113,7 +175,7 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         var image = ImageOrSkip("MIGRATE_MONGO_TEST_BUNDLE_IMAGE");
         await using var workspace = CreateWorkspace();
 
-        var run = await DockerRunAsync(image, workspace, [], "up");
+        var run = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "up");
 
         run.ExitCode.ShouldBe(1, run.ToString());
         run.Error.ShouldContain("Couldn't run dotnet");
@@ -143,18 +205,35 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         return workspace;
     }
 
-    private async Task<ProcessResult> DockerRunAsync(string image, Workspace workspace, string[] dockerArguments, params string[] arguments)
+    private Task<ProcessResult> DockerRunAsync(string image, Workspace workspace, string[] dockerArguments, params string[] arguments) =>
+        DockerRunAsync(image, workspace, dockerArguments, RunAs.CurrentUser, arguments);
+
+    private async Task<ProcessResult> DockerRunAsync(string image, Workspace workspace, string[] dockerArguments, RunAs runAs, params string[] arguments)
     {
         var url = new MongoUrlBuilder(environment.MongoUrl) { Server = new MongoServerAddress("host.docker.internal", new MongoUrl(environment.MongoUrl).Server.Port) };
         List<string> run = ["run", "--rm", "--add-host", "host.docker.internal:host-gateway", "-e", $"{UrlVariable}={url}", "-e", "NO_COLOR=1", "-v", $"{workspace.Directory}:/src"];
-        if (OperatingSystem.IsLinux())
+        if (runAs == RunAs.CurrentUser && OperatingSystem.IsLinux())
         {
-            // Run as the current user so the build output in the bind mount can be cleaned up.
-            var id = await ProcessHelper.RunAsync("id", ["-u"], workspace.Directory, null, TimeSpan.FromSeconds(10));
-            var group = await ProcessHelper.RunAsync("id", ["-g"], workspace.Directory, null, TimeSpan.FromSeconds(10));
-            run.AddRange(["--user", $"{id.Output.Trim()}:{group.Output.Trim()}", "-e", "HOME=/tmp"]);
+            // As the docs say to on Linux: the build output in the mount is then the current user's, so it can be cleaned
+            // up. The image doesn't know the UID, so this also checks it works for any user (HOME comes from the image).
+            run.AddRange(["--user", $"{await IdAsync(workspace, "-u")}:{await IdAsync(workspace, "-g")}"]);
         }
 
         return await ProcessHelper.RunAsync("docker", [.. run, .. dockerArguments, image, .. arguments], workspace.Directory, null, TimeSpan.FromMinutes(10));
+    }
+
+    private static async Task<string> IdAsync(Workspace workspace, string option) =>
+        (await ProcessHelper.RunAsync("id", [option], workspace.Directory, null, TimeSpan.FromSeconds(10))).Output.Trim();
+
+    private static async Task<string> OwnerAsync(Workspace workspace, string path) =>
+        (await ProcessHelper.RunAsync("stat", ["-c", "%u", workspace.PathOf(path)], workspace.Directory, null, TimeSpan.FromSeconds(10))).Output.Trim();
+
+    private enum RunAs
+    {
+        /// <summary>The user running the tests (on Linux; Docker Desktop's mounts don't care).</summary>
+        CurrentUser,
+
+        /// <summary>The image's own user.</summary>
+        ImageUser,
     }
 }
