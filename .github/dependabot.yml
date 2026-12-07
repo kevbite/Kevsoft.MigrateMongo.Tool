@@ -28,7 +28,8 @@ updates:
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions they share.
+    directories: ['/', '/.github/actions/*']
     schedule:
       interval: weekly
     cooldown:
