@@ -31,10 +31,16 @@ internal sealed class ManualTime : TimeProvider
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+    private int _timersCreated;
+
+    /// <summary>How many timers have been created, so a test can wait for code to set its next one.</summary>
+    public int TimersCreated => Volatile.Read(ref _timersCreated);
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new Timer(this, callback, state);
         timer.Change(dueTime, period);
+        Interlocked.Increment(ref _timersCreated);
         return timer;
     }
 

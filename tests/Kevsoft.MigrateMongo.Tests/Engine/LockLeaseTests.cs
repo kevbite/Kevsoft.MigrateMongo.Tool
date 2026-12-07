@@ -188,30 +188,52 @@ public sealed class LockLeaseTests
     /// Renewals are a third of the TTL apart from when each was sent, not from when it was answered: waiting a full third
     /// after a 600ms answer left the next renewal 400ms before the deadline, and the lease was lost to a working store.
     /// </summary>
+    /// <remarks>
+    /// The test answers each renewal itself, and only moves the clock once the heartbeat is waiting on the timer it's
+    /// expected to be: the renewal's timeout while it's unanswered, then (once the answer is handled) the wait for the next.
+    /// </remarks>
     [Fact]
     public async Task Renewals_that_answer_slowly_are_still_sent_a_third_of_the_ttl_apart()
     {
-        _store.RenewOverride = async cancellationToken =>
+        var sent = new List<TimeSpan>();
+        var answers = new List<TaskCompletionSource<bool>>();
+        _store.RenewOverride = _ =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(600), _time, cancellationToken).ConfigureAwait(false);
-            return true;
+            var answer = new TaskCompletionSource<bool>();
+            lock (answers)
+            {
+                sent.Add(_time.GetUtcNow() - ManualTime.Start);
+                answers.Add(answer);
+            }
+
+            return answer.Task;
         };
         var lease = await AcquireAsync();
         await using var disposeLease = lease;
 
-        for (var i = 0; i < 95; i++)
+        for (var i = 1; i <= 9; i++)
         {
-            await EventuallyAsync(() => _time.PendingTimers > 0 || lease.Lost.IsCancellationRequested);
-            if (lease.Lost.IsCancellationRequested)
+            // Waiting for the next renewal: 1s after the last was sent, which is 400ms after it was answered.
+            await EventuallyAsync(() => _time.PendingTimers == 1);
+            _time.Advance(i == 1 ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(400));
+            await EventuallyAsync(() => _store.Renewals == i);
+
+            // Waiting for the answer, with a timeout; it comes 600ms later.
+            await EventuallyAsync(() => _time.PendingTimers == 1);
+            _time.Advance(TimeSpan.FromMilliseconds(600));
+            var created = _time.TimersCreated;
+            TaskCompletionSource<bool> answer;
+            lock (answers)
             {
-                break;
+                answer = answers[i - 1];
             }
 
-            _time.Advance(TimeSpan.FromMilliseconds(100));
+            answer.SetResult(true);
+            await EventuallyAsync(() => _time.TimersCreated > created && _time.PendingTimers == 1);
+            lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
         }
 
-        lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
-        _store.Renewals.ShouldBe(9);
+        sent.Select(t => t.TotalMilliseconds).ShouldBe([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000]);
         _sink.Events.ShouldNotContain(e => e.Level == "warning" || e.Level == "error");
     }
 }
