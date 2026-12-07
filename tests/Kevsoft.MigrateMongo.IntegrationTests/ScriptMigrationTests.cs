@@ -400,6 +400,101 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
         results["error"].AsString.ShouldBe("TypeError: Unknown listCollections option(s): authorizedCollections. Use nameOnly or batchSize.");
     }
 
+    /// <summary>
+    /// The operations that only had unit tests against a fake: distinct, db.command, the index operations, renaming, and
+    /// the arrayFilters and hint options, run by the tool against the server. A hint naming no index fails on the
+    /// server, which shows the hint got there.
+    /// </summary>
+    [Fact]
+    public async Task A_script_reads_indexes_runs_commands_renames_and_passes_hints_and_array_filters()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScripts(workspace, "scripts", ("migrations/20260301000001-tidy.js", """
+            export const transaction = 'never';
+            export async function up(db, context) {
+              const r = context.results;
+              const orders = db.collection('orders');
+              await orders.insertMany([
+                { _id: 1, status: 'open', region: 'eu', items: [{ sku: 'a', qty: 1 }, { sku: 'b', qty: 2 }] },
+                { _id: 2, status: 'paid', region: 'eu', items: [{ sku: 'b', qty: 3 }] },
+                { _id: 3, status: 'open', region: 'us', items: [] },
+              ]);
+              await orders.createIndex({ status: 1 }, { name: 'by_status' });
+              await orders.createIndex({ region: 1 }, { name: 'by_region' });
+
+              r.set('distinct', (await orders.distinct('status', { region: 'eu' })).sort());
+              r.set('command', (await db.command({ count: 'orders', query: { status: 'open' } })).n);
+              r.set('indexes', (await orders.listIndexes().toArray()).map(i => i.name).sort());
+              r.set('exists', [await orders.indexExists('by_status'), await orders.indexExists(['by_status', 'by_region']), await orders.indexExists('missing')]);
+
+              const zeroed = await orders.updateMany({}, { $set: { 'items.$[i].qty': 0 } }, { arrayFilters: [{ 'i.sku': 'b' }] });
+              r.set('arrayFilters', zeroed.modifiedCount);
+
+              r.set('hinted', await orders.countDocuments({ status: 'open' }, { hint: 'by_status' }));
+              await orders.updateOne({ _id: 3 }, { $set: { hinted: true } }, { hint: { status: 1 } });
+              try { await orders.deleteMany({ status: 'paid' }, { hint: 'no_such_index' }); r.set('badHint', 'accepted'); }
+              catch (e) { r.set('badHint', e.message); }
+
+              await orders.dropIndex('by_status');
+              r.set('afterDropIndex', await orders.indexExists('by_status'));
+              await orders.dropIndexes();
+              r.set('afterDropIndexes', (await orders.listIndexes().toArray()).map(i => i.name));
+
+              const archived = await db.renameCollection('orders', 'archived_orders');
+              r.set('renamed', archived.collectionName);
+              await db.collection('spare').insertOne({ _id: 'x' });
+              await db.collection('spare').rename('archived_orders', { dropTarget: true });
+            }
+            """));
+        WriteScriptConfig(workspace, "scripts");
+
+        var up = await workspace.RunAsync("up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        var results = workspace.Find("_migrations").ShouldHaveSingleItem()["results"].AsBsonDocument;
+        results["distinct"].ShouldBe(new BsonArray { "open", "paid" });
+        results["command"].ToInt32().ShouldBe(2);
+        results["indexes"].ShouldBe(new BsonArray { "_id_", "by_region", "by_status" });
+        results["exists"].ShouldBe(new BsonArray { true, true, false });
+        results["arrayFilters"].ToInt32().ShouldBe(2);
+        results["hinted"].ToInt32().ShouldBe(2);
+        results["badHint"].AsString.ShouldContain("hint");
+        results["afterDropIndex"].AsBoolean.ShouldBeFalse();
+        results["afterDropIndexes"].ShouldBe(new BsonArray { "_id_" });
+        results["renamed"].AsString.ShouldBe("archived_orders");
+
+        workspace.CollectionNames().ShouldNotContain("orders");
+        workspace.CollectionNames().ShouldNotContain("spare");
+        // rename with dropTarget replaced the archived orders with the spare collection.
+        workspace.Find("archived_orders").ShouldBe([new BsonDocument("_id", "x")]);
+    }
+
+    /// <summary>An update with arrayFilters and a hint, in a transaction: only the array elements the filter matches change.</summary>
+    [Fact]
+    public async Task Array_filters_and_hints_change_only_what_they_match()
+    {
+        await using var workspace = Workspace.Empty(environment);
+        WriteScripts(workspace, "scripts", ("migrations/20260301000001-zero.js", """
+            export async function up(db) {
+              const orders = db.collection('orders');
+              await orders.updateMany({}, { $set: { 'items.$[i].qty': 0 } }, { arrayFilters: [{ 'i.sku': 'b' }], hint: { _id: 1 } });
+            }
+            """));
+        WriteScriptConfig(workspace, "scripts");
+        await workspace.Database.GetCollection<BsonDocument>("orders").InsertManyAsync([
+            BsonDocument.Parse("{ _id: 1, items: [{ sku: 'a', qty: 1 }, { sku: 'b', qty: 2 }] }"),
+            BsonDocument.Parse("{ _id: 2, items: [{ sku: 'b', qty: 3 }, { sku: 'b', qty: 4 }] }"),
+        ], cancellationToken: TestContext.Current.CancellationToken);
+
+        var up = await workspace.RunAsync("up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        workspace.Find("orders").ShouldBe([
+            BsonDocument.Parse("{ _id: 1, items: [{ sku: 'a', qty: 1 }, { sku: 'b', qty: 0 }] }"),
+            BsonDocument.Parse("{ _id: 2, items: [{ sku: 'b', qty: 0 }, { sku: 'b', qty: 0 }] }"),
+        ]);
+    }
+
     [Fact]
     public async Task An_empty_id_is_replaced_and_the_stored_id_is_returned()
     {
