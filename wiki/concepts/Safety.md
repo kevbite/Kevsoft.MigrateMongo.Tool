@@ -1,6 +1,11 @@
 How `migrate-mongo` keeps concurrent runs, edited code, crashes and cancellations from corrupting your database or its
 record of what ran.
 
+None of this protects you from the migrations themselves: they run with the connection's full database rights, and the
+tool runs a JavaScript migration's top-level code for every command, `status` included. Review migrations like
+application code. [Trust model](./JavaScript-Runtime.md#trust-model) says what a script can and can't reach, and what
+that means for C# migrations.
+
 ## Locking
 
 Every command that changes something (`up`, `down`, `mark`, `baseline`) first takes a lock: a document in

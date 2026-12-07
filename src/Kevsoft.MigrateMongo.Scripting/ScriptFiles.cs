@@ -31,4 +31,80 @@ internal static class ScriptFiles
         (fileName.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".mts", StringComparison.OrdinalIgnoreCase))
         && !fileName.EndsWith(".d.ts", StringComparison.OrdinalIgnoreCase)
         && !fileName.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is inside <paramref name="root"/> once symbolic links and junctions are followed,
+    /// so a link in the scripts folder can't hand a script a file from outside it. Both are compared as real paths
+    /// (<see cref="RealPath"/>), so a scripts folder that is itself reached through a link still works. A path that can't
+    /// be resolved (a loop of links) is not inside.
+    /// </summary>
+    public static bool IsInside(string root, string path) =>
+        RealPath(root) is { } realRoot && RealPath(path) is { } realPath
+        && (realPath.Equals(realRoot, PathComparison)
+            || realPath.StartsWith(realRoot.EndsWith(Path.DirectorySeparatorChar) ? realRoot : realRoot + Path.DirectorySeparatorChar, PathComparison));
+
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>The most links followed resolving one path, as Linux allows (<c>MAXSYMLINKS</c>); more is taken to be a loop.</summary>
+    private const int MaxLinks = 40;
+
+    /// <summary>
+    /// The path with every symbolic link and junction along it followed, one part at a time as the operating system does
+    /// (a <c>..</c> after a link leaves the link's target, not the link), or <see langword="null"/> when the links loop.
+    /// Parts that don't exist are kept as they are.
+    /// </summary>
+    internal static string? RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var real = Path.GetPathRoot(full)!;
+        var parts = new LinkedList<string>(Split(full[real.Length..]));
+        var links = 0;
+        while (parts.First is { } first)
+        {
+            parts.RemoveFirst();
+            var part = first.Value;
+            if (part == ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                real = Path.GetDirectoryName(real) ?? real;
+                continue;
+            }
+
+            var next = Path.Combine(real, part);
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            if (info.LinkTarget is not { } target)
+            {
+                real = next;
+                continue;
+            }
+
+            if (++links > MaxLinks)
+            {
+                return null;
+            }
+
+            // The target's parts are resolved in place of the link's: from the root for an absolute target, otherwise
+            // from the folder the link is in.
+            if (Path.GetPathRoot(target) is { Length: > 0 } targetRoot)
+            {
+                real = targetRoot;
+                target = target[targetRoot.Length..];
+            }
+
+            foreach (var targetPart in Split(target).Reverse())
+            {
+                parts.AddFirst(targetPart);
+            }
+        }
+
+        return real;
+    }
+
+    private static string[] Split(string path) =>
+        path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
 }
