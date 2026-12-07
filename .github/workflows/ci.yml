@@ -47,9 +47,31 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dotnet format Kevsoft.MigrateMongo.slnx --verify-no-changes --severity warn --no-restore
 
-      # On both target frameworks, so the libraries' net10.0 and net11.0 builds are each tested.
+      # On both target frameworks, so the libraries' net10.0 and net11.0 builds are each tested. The run takes about a
+      # minute: --timeout fails a hung test after 10 rather than holding the job to its timeout, and a change that breaks
+      # everything stops after 20 failures. TRX and Cobertura reports go to artifacts/test-results/<project>/<run>.
       - name: Unit tests
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release --no-build
+        run: >-
+          dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release --no-build
+          --timeout 10m --maximum-failed-tests 20
+          --results-directory artifacts/test-results --results-directory-layout per-module --no-artifact-post-processing
+          --report-trx --report-trx-filename tests.trx
+          --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+
+      # Test counts and each library's coverage, in the job summary. It fails the job if line coverage drops under the
+      # minimum (the last argument), which is a couple of points under what the tests measured when it was set.
+      - name: Test summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: dotnet run --file .github/scripts/test-summary.cs -- "Unit tests (${{ matrix.os }})" artifacts/test-results 78
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-unit-${{ matrix.os }}
+          path: artifacts/test-results
+          if-no-files-found: warn
 
       - name: Pack
         if: matrix.os == 'ubuntu-latest'
@@ -92,7 +114,24 @@ jobs:
         run: echo "version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})" >> "$GITHUB_OUTPUT"
 
       - name: Build and test against MongoDB.Driver ${{ steps.driver.outputs.version }}
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release -p:MongoDriverVersion=${{ steps.driver.outputs.version }}
+        run: >-
+          dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release -p:MongoDriverVersion=${{ steps.driver.outputs.version }}
+          --timeout 10m --maximum-failed-tests 20
+          --results-directory artifacts/test-results --results-directory-layout per-module --no-artifact-post-processing
+          --report-trx --report-trx-filename tests.trx
+
+      - name: Test summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: dotnet run --file .github/scripts/test-summary.cs -- "Unit tests (MongoDB.Driver ${{ steps.driver.outputs.version }})" artifacts/test-results
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-driver-${{ matrix.driver }}
+          path: artifacts/test-results
+          if-no-files-found: warn
 
   aot:
     name: Native AOT (${{ matrix.rid }})
@@ -484,9 +523,29 @@ jobs:
           echo "MIGRATE_MONGO_TEST_TOOL_IMAGE=migrate-mongo:ci" >> "$GITHUB_ENV"
           echo "MIGRATE_MONGO_TEST_BUNDLE_IMAGE=migrate-mongo:ci-bundle" >> "$GITHUB_ENV"
 
-      # net10.0 only here to keep pull requests quick; the nightly workflow runs them on net11.0 too.
+      # net10.0 only here to keep pull requests quick; the nightly workflow runs them on net11.0 too. They take three to
+      # five minutes, so --timeout stops a hang after 20, and a lost MongoDB container stops the run after 20 failures.
+      # Coverage is of the code the tests run in their own process (MongoDriver's collection appliers, mostly): the tool
+      # and the C# runners they start are separate processes.
       - name: Integration tests
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0
+        run: >-
+          dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0
+          --timeout 20m --maximum-failed-tests 20
+          --results-directory artifacts/test-results --results-directory-layout per-module --no-artifact-post-processing
+          --report-trx --report-trx-filename tests.trx
+          --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+
+      - name: Test summary
+        if: ${{ !cancelled() }}
+        run: dotnet run --file .github/scripts/test-summary.cs -- "Integration tests (MongoDB.Driver ${{ matrix.driver }})" artifacts/test-results
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-integration-${{ matrix.driver }}
+          path: artifacts/test-results
+          if-no-files-found: warn
 
   smoke:
     name: Tool install (${{ matrix.name }}, .NET ${{ matrix.sdk }} SDK)
