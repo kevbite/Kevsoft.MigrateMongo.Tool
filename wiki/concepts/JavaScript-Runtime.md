@@ -40,6 +40,8 @@ Scripts can be ES modules (`import` / `export`) or CommonJS (`module.exports`, `
 - Helpers are imported by relative path with their extension, e.g. `import { normalise } from '../lib/emails.js'` or
   `'../lib/emails.ts'`, and can't be outside the scripts folder.
 - A CommonJS file can only `require('@kevsoft/migrate-mongo')`. Write helpers you want to share as ES modules.
+- A symbolic link or junction in the scripts folder works if it leads to somewhere else in the folder. One that leads
+  outside it is refused, whether a script imports it or it's in `migrations/` or `collections/`.
 
 The language is modern JavaScript: `async`/`await`, classes, destructuring, optional chaining, `BigInt`, `Map` and
 `Set`, generators and `for await`, `JSON`, `Math`, `Date` and so on. What's missing is the Node.js and browser
@@ -50,6 +52,61 @@ TypeScript (`.ts`) files run too: the tool removes their types before running th
 it was, so errors point at your `.ts` file. Only TypeScript whose types can be removed is supported, the same as
 TypeScript's `erasableSyntaxOnly` and Node.js's type stripping. See
 [TypeScript Migrations](../guides/TypeScript-Migrations.md).
+
+## Trust model
+
+A script runs with your database credentials, inside the tool's process. The tool keeps it away from the machine it
+runs on, but not from the database. In short: **review migration scripts as you would application code, and don't
+point the tool at a scripts folder you don't trust**, not even to run `status`.
+
+### What a script can't reach
+
+Scripts get ECMAScript itself (the language and its built-in objects), `console` and the
+[`@kevsoft/migrate-mongo`](../reference/JavaScript-API.md) module, and nothing else of the host:
+
+- **Files:** a script can only import files in the scripts folder. A path that leads outside it (`../..`, an absolute
+  path, a `file:` URL, or a link in the folder to somewhere outside it) is refused, and so is any name other than
+  `@kevsoft/migrate-mongo` (`fs`, `node:fs`, an npm package). There's no other way to read or write a file.
+- **The network:** no `fetch`, sockets or `http:` imports. A script's only connection is the migration's `db`.
+- **Processes and the environment:** no `process`, `require` (beyond `@kevsoft/migrate-mongo` in CommonJS), timers or
+  environment variables. `${VAR}` in `migrate-mongo.yaml` is filled in by the tool before any script runs.
+- **.NET:** the engine's .NET interop is off, so there are no .NET types, objects or reflection. The only functions
+  the host provides are the tool's own: they make BSON values, write to the migration's log and run database
+  operations through the migration's context.
+
+`eval` and `new Function` work, and the code they compile has the same limits.
+
+Getting past any of these (reading a file outside the scripts folder, opening a connection of its own, starting a
+process, reaching .NET) is a vulnerability in the tool; please [report it privately](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/security/policy).
+
+### What a script can do
+
+- **Anything the connection's database user can.** `up` and `down` get the configured database and can run any
+  command on it, and the tool doesn't limit what they ask for. MongoDB's privileges are the boundary: connect as a user
+  with only the roles your migrations need. The commands that only read (`status`, `plan`, `validate`, `history`,
+  `show`) work with a read-only user.
+- **Run code during discovery.** Every command, including `status`, `plan`, `validate` and `up --dry-run`, imports
+  every migration and collection definition, and so runs their top-level code and the top-level code of the helpers
+  they import ([What's discovered](#whats-discovered)). That happens before the tool connects, so top-level code has no
+  database, but it does run: looking at a scripts folder with the tool executes it.
+- **Use time and memory.** There's no time or memory limit, because a migration can rightly run for hours over
+  millions of documents. What stops one:
+  - Cancelling the run (Ctrl+C, `SIGTERM`, losing the lock) stops a script between any two steps, including an
+    endless loop at the top level or in `up`.
+  - One regular expression match that takes longer than 10 seconds (one that backtracks without end) fails the script.
+  - Strings, arrays and buffers beyond JavaScript's limits throw a `RangeError` the script can catch.
+  - `Atomics.wait` throws: a migration has no other thread to wait for, and it would block where cancellation can't
+    reach it.
+
+  A script that runs the process out of memory ends the run like any crash: the lock expires `lockTtl` seconds later
+  ([Locking](./Safety.md#locking)).
+
+### C# migrations
+
+A C# migrations project is ordinary .NET code with no sandbox at all: the tool builds it with your .NET SDK and runs
+it as a process of its own, with every right the user running it has. Building it runs code too (MSBuild targets,
+source generators, NuGet packages' build files). Review it like the scripts above, and the same goes for its
+dependencies.
 
 ## Await every call
 
@@ -88,7 +145,9 @@ JavaScript has one number type, so values are converted at the boundary
 ## Cancellation
 
 Cancelling a run (Ctrl+C, `SIGTERM`, or losing the lock) stops the script straight away, even in the middle of a loop,
-like a C# migration's `CancellationToken`. There's nothing to pass around.
+like a C# migration's `CancellationToken`. There's nothing to pass around. It also stops a file's top-level code while
+it's being discovered. The one thing that finishes first is a single built-in call that's busy computing (a regular
+expression gives up after 10 seconds; see [Trust model](#trust-model)).
 
 ## Checksums
 

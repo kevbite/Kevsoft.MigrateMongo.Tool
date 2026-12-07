@@ -194,6 +194,10 @@ applied; both are reported by `validate`.
 - **Pass `{ captureStatement: false }`** to `db.collection` or `db.command` when filters or commands hold personal data
   or passwords, so they aren't stored in the history. See
   [Tracking options](../reference/JavaScript-API.md#tracking-options).
+- **Review scripts like application code.** A script can't reach files outside the scripts folder, the network or
+  other processes, but it can do anything the connection's database user can, and every command (even `status`) runs
+  each file's top-level code. Don't run the tool on a scripts folder you don't trust. See
+  [Trust model](../concepts/JavaScript-Runtime.md#trust-model).
 
 ## Running in Docker
 

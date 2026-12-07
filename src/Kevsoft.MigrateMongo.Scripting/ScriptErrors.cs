@@ -47,11 +47,18 @@ internal sealed class ScriptErrors
         }
         catch (JintException e)
         {
-            throw new ScriptException($"{file}: {e.Message}", e);
+            // E.g. an import that's refused, whose message names the importing file by its full path.
+            throw new ScriptException($"{file}: {RelativeLocation(e.Message)}", e);
         }
         catch (Acornima.ParseErrorException e)
         {
             throw new ScriptException($"{RelativeLocation(e.SourceFile ?? file)}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException e)
+        {
+            throw new ScriptException(
+                $"{file}: a regular expression took longer than {ScriptEngine.RegexTimeout.TotalSeconds:0} seconds to match and was stopped. " +
+                "It probably backtracks without end (nested quantifiers such as (a+)+); simplify it.", e);
         }
         catch (InsufficientExecutionStackException e)
         {

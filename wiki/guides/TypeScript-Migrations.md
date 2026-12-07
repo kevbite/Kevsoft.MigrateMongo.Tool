@@ -1,6 +1,8 @@
 Migrations, collection definitions and their helpers can be written in TypeScript. There's no build step and no
 compiler to set up: the tool removes the types and runs the JavaScript that's left, like Node.js does with `.ts` files.
-Everything in [JavaScript Migrations](./JavaScript-Migrations.md) applies; this page covers what's different.
+Everything in [JavaScript Migrations](./JavaScript-Migrations.md) applies, including its
+[trust model](../concepts/JavaScript-Runtime.md#trust-model): a TypeScript file runs in the same sandbox, with the
+connection's full database rights. This page covers what's different.
 
 ## Setting up
 
