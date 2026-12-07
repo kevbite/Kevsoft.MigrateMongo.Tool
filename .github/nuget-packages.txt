@@ -1,0 +1,31 @@
+# Every package a release pushes to NuGet, by ID: no more, no fewer. .github/scripts/check-packages.sh compares the
+# packages CI builds (and the release workflow pushes) with this list, so a project that's internal to the tool
+# (Kevsoft.MigrateMongo.Scripting) or a test project can't be published by accident, and a missing package fails the
+# build rather than the release. Adding a package to NuGet means adding it here, in the same pull request.
+
+# Libraries
+Kevsoft.MigrateMongo
+Kevsoft.MigrateMongo.Abstractions
+Kevsoft.MigrateMongo.Aws
+Kevsoft.MigrateMongo.Cli
+Kevsoft.MigrateMongo.Contracts
+Kevsoft.MigrateMongo.Hosting
+Kevsoft.MigrateMongo.MongoDriver
+Kevsoft.MigrateMongo.Runner
+Kevsoft.MigrateMongo.Tunnel
+
+# dotnet new template
+Kevsoft.MigrateMongo.Templates
+
+# The tool: the pointer package, the framework-dependent fallback, and a Native AOT package per runtime identifier
+# (ToolPackageRuntimeIdentifiers in src/Kevsoft.MigrateMongo.Tool/Kevsoft.MigrateMongo.Tool.csproj).
+Kevsoft.MigrateMongo.Tool
+Kevsoft.MigrateMongo.Tool.any
+Kevsoft.MigrateMongo.Tool.linux-arm64
+Kevsoft.MigrateMongo.Tool.linux-musl-arm64
+Kevsoft.MigrateMongo.Tool.linux-musl-x64
+Kevsoft.MigrateMongo.Tool.linux-x64
+Kevsoft.MigrateMongo.Tool.osx-arm64
+Kevsoft.MigrateMongo.Tool.osx-x64
+Kevsoft.MigrateMongo.Tool.win-arm64
+Kevsoft.MigrateMongo.Tool.win-x64
