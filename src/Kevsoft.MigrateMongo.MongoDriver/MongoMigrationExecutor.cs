@@ -8,6 +8,24 @@ using MongoDB.Driver;
 
 namespace Kevsoft.MigrateMongo.MongoDriver;
 
+/// <summary>
+/// Runs migrations and brings collections in line with their definitions using the MongoDB driver; the
+/// <see cref="IMigrationExecutor"/> for MongoDB.
+/// </summary>
+/// <param name="client">The client <paramref name="database"/> came from, which transactions are started on. Must not be null.</param>
+/// <param name="database">
+/// The database migrations run against, with its own read and write settings. Collection definitions are planned from its
+/// primary and applied with majority writes instead. Must not be null.
+/// </param>
+/// <param name="services">Resolves the constructor dependencies of migrations and collection definitions. Must not be null.</param>
+/// <param name="loggerFactory">
+/// Creates each migration's logger (<c>Migration.{id}</c>) and each collection definition's (<c>Collection.{name}</c>). Must
+/// not be null.
+/// </param>
+/// <param name="stateCollection">
+/// The state collection's name, e.g. <c>_migrations</c>, so it and the collections named after it are never reported or
+/// dropped as undeclared. Null (the default) when there's none to leave out.
+/// </param>
 public sealed class MongoMigrationExecutor(
     IMongoClient client,
     IMongoDatabase database,
@@ -60,12 +78,14 @@ public sealed class MongoMigrationExecutor(
     /// <inheritdoc />
     public void RefreshCollectionCache() => NamespacesChanged();
 
+    /// <inheritdoc />
     public async Task<CollectionPlan> PlanUndeclaredAsync(UndeclaredPolicy policy, CancellationToken cancellationToken)
     {
         var (_, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken).ConfigureAwait(false);
         return new CollectionPlan { Changes = changes };
     }
 
+    /// <inheritdoc />
     public async Task<UndeclaredApplyResult> ApplyUndeclaredAsync(UndeclaredPolicy policy, MigrationRunInfo run, OutputOptions options, Func<UndeclaredDrop, Task> onDropped, CancellationToken cancellationToken)
     {
         var (entries, changes) = await PlanUndeclaredChangesAsync(policy, cancellationToken).ConfigureAwait(false);
@@ -197,12 +217,14 @@ public sealed class MongoMigrationExecutor(
     private IMongoDatabase CollectionsDatabase =>
         database.WithReadPreference(ReadPreference.Primary).WithWriteConcern(WriteConcern.WMajority);
 
+    /// <inheritdoc />
     public async Task<CollectionPlan> PlanCollectionAsync(CollectionDescriptor collection, CollectionPolicy policy, CancellationToken cancellationToken)
     {
         var (options, index, search) = await PlanAllAsync(collection, policy, cancellationToken).ConfigureAwait(false);
         return Merge(options, index, search);
     }
 
+    /// <inheritdoc />
     public async Task<CollectionApplyResult> ApplyCollectionAsync(
         CollectionDescriptor collection,
         CollectionPolicy policy,
@@ -541,6 +563,7 @@ public sealed class MongoMigrationExecutor(
         return _maxWireVersion.Value;
     }
 
+    /// <inheritdoc />
     public async Task<bool> SupportsTransactionsAsync(CancellationToken cancellationToken)
     {
         var hello = await database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -549,6 +572,7 @@ public sealed class MongoMigrationExecutor(
         return isReplicaSet || isMongos;
     }
 
+    /// <inheritdoc />
     public async Task<IExecutionScope> BeginAsync(bool transactional, CancellationToken cancellationToken)
     {
         if (!transactional)
@@ -563,6 +587,7 @@ public sealed class MongoMigrationExecutor(
         return new MongoExecutionScope(session);
     }
 
+    /// <inheritdoc />
     public TransactionErrorKind ClassifyTransactionError(Exception exception)
     {
         // Migrations may wrap driver exceptions, so look through inner exceptions too.
@@ -593,6 +618,7 @@ public sealed class MongoMigrationExecutor(
         return TransactionErrorKind.None;
     }
 
+    /// <inheritdoc />
     public async Task<MigrationOutputInfo?> ExecuteAsync(IExecutionScope scope, MigrationDescriptor migration, MigrationRunInfo run, OutputOptions options, CancellationToken cancellationToken)
     {
         var session = ((MongoExecutionScope)scope).Session;
@@ -623,14 +649,26 @@ public sealed class MongoMigrationExecutor(
     }
 }
 
+/// <summary>
+/// The <see cref="IExecutionScope"/> that <see cref="MongoMigrationExecutor.BeginAsync"/> opens: a session with a transaction
+/// started on it, or no session for a scope that isn't transactional. <see cref="MongoMigrationStore"/> writes in the
+/// transaction through <see cref="Session"/>.
+/// </summary>
+/// <param name="session">
+/// A session with a transaction already started, which the scope then owns and disposes; or null for a scope that isn't
+/// transactional.
+/// </param>
 public sealed class MongoExecutionScope(IClientSessionHandle? session) : IExecutionScope
 {
     private bool _committed;
 
+    /// <summary>The session the transaction runs on, or null when the scope isn't transactional.</summary>
     public IClientSessionHandle? Session { get; } = session;
 
+    /// <inheritdoc />
     public bool Transactional => Session is not null;
 
+    /// <inheritdoc />
     public async Task CommitAsync(CancellationToken cancellationToken)
     {
         if (Session is not null)
@@ -641,6 +679,10 @@ public sealed class MongoExecutionScope(IClientSessionHandle? session) : IExecut
         _committed = true;
     }
 
+    /// <summary>
+    /// Aborts the transaction if it hasn't been committed, then disposes the session. A MongoDB error from the abort is
+    /// ignored, since the server may already have aborted the transaction. Does nothing for a scope that isn't transactional.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         if (Session is null)
