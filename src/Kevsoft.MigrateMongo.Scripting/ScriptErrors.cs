@@ -49,6 +49,12 @@ internal sealed class ScriptErrors
         {
             throw new ScriptException($"{RelativeLocation(e.SourceFile ?? file)}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
         }
+        catch (InsufficientExecutionStackException e)
+        {
+            // The parser checks the stack as it nests, so code nested deeper than the stack can take fails here rather
+            // than ending the process. It doesn't say where.
+            throw new ScriptException($"{file}: {ScriptSource.NestedTooDeeply}", e);
+        }
     }
 
     /// <summary>Shortens the absolute file URIs Jint reports to paths relative to the root.</summary>

@@ -29,10 +29,24 @@ public sealed class TypeScriptEraserTests
     [InlineData("let a = b as const;", "let a = b         ;")]
     [InlineData("let a = b satisfies T;", "let a = b            ;")]
     [InlineData("let a = b!.c!;", "let a = b .c ;")]
-    [InlineData("let a = <T>b;", "let a =    b;")]
-    [InlineData("let a = <Array<T>>b;", "let a =           b;")]
     [InlineData("let r = a / b as number / c;", "let r = a / b           / c;")]
+    // A ! is a definite assignment only on the same line, as TypeScript reads it (Node.js rejects the first).
+    [InlineData("let done\n!done && (flag = 'ran')", "let done\n!done && (flag = 'ran')")]
+    [InlineData("let done!: boolean\n!done", "let done          \n!done")]
+    // Generic arrows whose type parameters span lines: ( moves up to where < was when a line break there would end the statement.
+    [InlineData("function f(){ return <T,\n U>(x: T) => x; }", "function f(){ return (  \n    x   ) => x; }")]
+    [InlineData("function f(){ return <T>\n(x: T) => x; }", "function f(){ return (  \n x   ) => x; }")]
+    [InlineData("function f(){ throw <\nT>(x: T) => x; }", "function f(){ throw (\n   x   ) => x; }")]
+    [InlineData("function* g(){ yield <\nT>(x: T) => x; }", "function* g(){ yield (\n   x   ) => x; }")]
+    [InlineData("const x = async <\nT>(x: T) => x;", "const x = async (\n   x   ) => x;")]
+    [InlineData("const x = async <T>\n(x: T) => x;", "const x = async (  \n x   ) => x;")]
+    [InlineData("const x = <\nT>(x: T) => x;", "const x =  \n  (x   ) => x;")]
+    [InlineData("function f(){ return <T,\n U>(x: T): \n T => x; }", "function f(){ return (  \n    x      \n ) => x; }")]
     // Type arguments and comparisons
+    [InlineData("f<<T>(x: T) => T>(g);", "f                (g);")]
+    [InlineData("let f: Foo<<T>() => T> = g; new A<<T>() => T>(); a?.b<<T>() => T>();", "let f                  = g; new A            (); a?.b            ();")]
+    [InlineData("class C extends B<<T>() => T> {}", "class C extends B             {}")]
+    [InlineData("x = a << b; y = a << b > c; z <<= 1;", "x = a << b; y = a << b > c; z <<= 1;")]
     [InlineData("f<T>(x); new A<T>(); f<T>`x`;", "f   (x); new A   (); f   `x`;")]
     [InlineData("const g = f<string>;", "const g = f        ;")]
     [InlineData("a < b > c;", "a < b > c;")]
@@ -77,7 +91,16 @@ public sealed class TypeScriptEraserTests
     [InlineData("import type X = require('x');", "                             ")]
     [InlineData("export type { A } from 'x'; export type * from 'y';", "                                                   ")]
     [InlineData("export { a, type b };", "export { a,        };")]
+    // using declarations
+    [InlineData("using x: Disposable = foo();", "using x             = foo();")]
+    [InlineData("await using x: Disposable = foo();", "await using x             = foo();")]
+    [InlineData("for (using x of xs) {} for (await using y of ys) {}", "for (using x of xs) {} for (await using y of ys) {}")]
+    [InlineData("using\nx = 1; let using = 1; using in x; using[0];", "using\nx = 1; let using = 1; using in x; using[0];")]
     // Contextual keywords used as identifiers
+    [InlineData("module in cache || load();", "module in cache || load();")]
+    [InlineData("declare in x; let declare = 1; declare instanceof X;", "declare in x; let declare = 1; declare instanceof X;")]
+    [InlineData("namespace in x;", "namespace in x;")]
+    [InlineData("type X = (readonly [a]);", "                        ")]
     [InlineData("type\nA = 1", "type\nA = 1")]
     [InlineData("let type = 1; type = 2;", "let type = 1; type = 2;")]
     [InlineData("declare(x); declare.y;", "declare(x); declare.y;")]
@@ -145,7 +168,7 @@ public sealed class TypeScriptEraserTests
     [InlineData("let x = 1;\n  const enum E { A }", "test.ts:2:3: TypeScript enums aren't supported")]
     [InlineData("export enum E { A }", "test.ts:1:8: TypeScript enums aren't supported")]
     [InlineData("namespace N { export const x = 1 }", "test.ts:1:1: TypeScript namespaces with values aren't supported")]
-    [InlineData("\nmodule M { f(); }", "test.ts:2:1: TypeScript namespaces with values aren't supported")]
+    [InlineData("\nnamespace M { f(); }", "test.ts:2:1: TypeScript namespaces with values aren't supported")]
     [InlineData("class C {\n  constructor(private x: number) {}\n}", "test.ts:2:15: TypeScript parameter properties aren't supported")]
     [InlineData("class C { constructor(readonly x) {} }", "test.ts:1:23: TypeScript parameter properties aren't supported")]
     [InlineData("import x = require('x');", "test.ts:1:1: 'import x = ...' isn't supported")]
@@ -155,11 +178,95 @@ public sealed class TypeScriptEraserTests
     [InlineData("class C {\n\t@dec m() {} }", "test.ts:2:2: Decorators aren't supported.")]
     [InlineData("let x: = 1;", "test.ts:1:8: Unexpected token '='")]
     [InlineData("let s = 'abc", "test.ts:1:9: Unterminated string")]
+    // Angle-bracket casts: erasing them can change what the code means, so they're rejected as Node.js rejects them.
+    [InlineData("let a = <T>b;", "test.ts:1:9: Type assertions with angle brackets (<T>expr) aren't supported")]
+    [InlineData("let a = <Array<T>>b;", "test.ts:1:9: Type assertions with angle brackets (<T>expr) aren't supported")]
+    [InlineData("docs.map(d => <User>{ name: d.name });", "test.ts:1:15: Type assertions with angle brackets (<T>expr) aren't supported")]
+    [InlineData("function f() {\n  return <string>\n  bar;\n}", "test.ts:2:10: Type assertions with angle brackets (<T>expr) aren't supported")]
+    [InlineData("x = a + <T>(b);", "test.ts:1:9: Type assertions with angle brackets (<T>expr) aren't supported")]
+    // Parameter modifiers make parameter properties, which only a constructor's implementation can have (and generate code).
+    [InlineData("function f(private x) {}", "test.ts:1:12: 'private' on a parameter makes a parameter property")]
+    [InlineData("class C { m(public x) {} }", "test.ts:1:13: 'public' on a parameter makes a parameter property")]
+    [InlineData("const f = (readonly x: number) => x;", "test.ts:1:12: 'readonly' on a parameter makes a parameter property")]
+    [InlineData("type F = (protected x: number) => void;", "test.ts:1:11: 'protected' on a parameter makes a parameter property")]
+    [InlineData("interface I { m(override x): void }", "test.ts:1:17: 'override' on a parameter makes a parameter property")]
+    [InlineData("declare function f(private x): void;", "test.ts:1:20: 'private' on a parameter makes a parameter property")]
+    [InlineData("declare class C { constructor(private x); }", "test.ts:1:31: TypeScript parameter properties aren't supported")]
+    // module declares a namespace only with a string name now; Node.js rejects the old form.
+    [InlineData("module Foo { type A = 1 }", "test.ts:1:1: 'module Foo' declares a namespace the old way")]
+    [InlineData("declare module Foo.Bar {}", "test.ts:1:9: 'module Foo' declares a namespace the old way")]
+    // A syntax error in an arrow function's body is reported where it is, not where reading it as something else failed.
+    [InlineData("export const helper = async (db: Db) => {\n  const x = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("export const helper = (db: Db) => {\n  const x = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("export const helper = <T>(db: T) => {\n  const x = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("export const helper = async <T>(db: T) => {\n  const x = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("f(async (db: Db) => {\n  if (x) {\n    y(1 2);\n  }\n});", "test.ts:3:9: Unexpected token '2'")]
+    [InlineData("class C {\n  m = (a: number) => {\n    return a +;\n  };\n}", "test.ts:3:15: Unexpected token ';'")]
     public void Rejects_syntax_that_generates_code_with_where_it_is(string source, string expected)
     {
         var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
 
         error.Message.ShouldStartWith(expected);
+    }
+
+    [Fact]
+    public void Suggests_as_for_an_angle_bracket_cast()
+    {
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase("const u = <User>{ name: 'a' };", "migrations/1-x.ts"));
+
+        error.Message.ShouldBe(
+            "migrations/1-x.ts:1:11: Type assertions with angle brackets (<T>expr) aren't supported: " +
+            "erasing them can change what the code means. Use 'expr as T' instead.");
+    }
+
+    [Theory]
+    [InlineData("(", ")")]
+    [InlineData("[", "]")]
+    [InlineData("{a:", "}")]
+    [InlineData("!", "")]
+    [InlineData("-", "")]
+    [InlineData("a**", "")]
+    [InlineData("new ", "")]
+    [InlineData("x=>", "")]
+    [InlineData("a?b:", "")]
+    [InlineData("`${", "}`")]
+    public void Deeply_nested_code_is_an_error_rather_than_a_crash(string open, string close)
+    {
+        var source = "let x = " + string.Concat(Enumerable.Repeat(open, 1_000_000)) + "1" + string.Concat(Enumerable.Repeat(close, 1_000_000)) + ";";
+
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
+
+        error.Message.ShouldStartWith("test.ts:1:");
+        error.Message.ShouldContain("nested too deeply");
+    }
+
+    [Theory]
+    [InlineData("let x: ", "", "Array<", ">")]
+    [InlineData("let x: ", "", "(", ")")]
+    [InlineData("let x: ", "", "keyof ", "")]
+    [InlineData("let ", " = 1", "[", "]")]
+    [InlineData("if (a) ", "", "if (a) ", "")]
+    [InlineData("", "", "{", "}")]
+    public void Deeply_nested_types_and_statements_are_an_error_rather_than_a_crash(string before, string after, string open, string close)
+    {
+        var source = before + string.Concat(Enumerable.Repeat(open, 1_000_000)) + "x" + string.Concat(Enumerable.Repeat(close, 1_000_000)) + after + ";";
+
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
+
+        error.Message.ShouldContain("nested too deeply");
+    }
+
+    [Fact]
+    public void Nesting_that_has_to_be_read_two_ways_takes_polynomial_time()
+    {
+        // Each ( could start an arrow function's parameters, with (a=...) a default value, so each level used to be read
+        // twice: 22 levels took 14 seconds, doubling with each one.
+        var source = "x = " + string.Concat(Enumerable.Repeat("(a=", 200)) + "1" + new string(')', 200) + ";";
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        TypeScriptEraser.Erase(source, "test.ts").ShouldBe(source);
+
+        timer.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
