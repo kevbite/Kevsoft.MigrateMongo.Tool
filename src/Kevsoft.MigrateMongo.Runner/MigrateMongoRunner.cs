@@ -252,7 +252,7 @@ public static class MigrateMongoRunner
         catch (Exception e)
         {
             source = null;
-            failure = new CommandResult { ExitCode = ExitCodes.Failure, Message = e is ConfigException ? e.Message : $"{e.GetType().Name}: {e.Message}" };
+            failure = new CommandResult { ExitCode = ExitCodes.Failure, Message = e is ConfigException ? e.Message : $"{e.GetType().Name}: {Redact.ConnectionStrings(e.Message)}" };
             return false;
         }
     }
@@ -376,7 +376,8 @@ public static class MigrateMongoRunner
         }
         catch (Exception e)
         {
-            return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"{e.GetType().Name}: {e.Message}" };
+            // Anything could be in an unexpected exception's message, including the connection string.
+            return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"{e.GetType().Name}: {Redact.ConnectionStrings(e.Message)}" };
         }
     }
 

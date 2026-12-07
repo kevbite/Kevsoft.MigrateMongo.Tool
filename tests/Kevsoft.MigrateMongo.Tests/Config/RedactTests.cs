@@ -1,0 +1,64 @@
+using CsCheck;
+using Kevsoft.MigrateMongo.Config;
+using Shouldly;
+
+namespace Kevsoft.MigrateMongo.Tests.Config;
+
+public sealed class RedactTests
+{
+    [Theory]
+    [InlineData("mongodb://user:pass@host/db", "mongodb://<redacted>@host/db")]
+    [InlineData("mongodb://user@host", "mongodb://<redacted>@host")]
+    [InlineData("mongodb://u:p%40ss@a:1,b:2/app?replicaSet=rs0&tls=true", "mongodb://<redacted>@a:1,b:2/app?replicaSet=rs0&tls=true")]
+    [InlineData("mongodb+srv://user:pass@cluster0.abc.mongodb.net/?retryWrites=true", "mongodb+srv://<redacted>@cluster0.abc.mongodb.net/?retryWrites=true")]
+    [InlineData("MONGODB://user:pass@host", "MONGODB://<redacted>@host")]
+    // Unescaped characters a password shouldn't hold but users write anyway: everything up to the @ before the hosts goes.
+    [InlineData("mongodb://deploy:sensitive-password/path@db.internal:27017", "mongodb://<redacted>@db.internal:27017")]
+    [InlineData("mongodb://u:p@ss@host/db", "mongodb://<redacted>@host/db")]
+    [InlineData("mongodb://u:p?ss@host/db", "mongodb://<redacted>@host/db")]
+    // An @ in an option's value can't be told from one in a password, so it hides the hosts as well.
+    [InlineData("mongodb://u:p@host/db?appName=a@b", "mongodb://<redacted>@b")]
+    [InlineData("mongodb://host/db?appName=a@b", "mongodb://<redacted>@b")]
+    // No user information: nothing to hide but secret options.
+    [InlineData("mongodb://host:27017/db?w=majority", "mongodb://host:27017/db?w=majority")]
+    [InlineData("mongodb://host/?tls=true&tlsCertificateKeyFilePassword=hunter2", "mongodb://host/?tls=true&tlsCertificateKeyFilePassword=<redacted>")]
+    [InlineData("mongodb://host/?sslPEMKeyPassword=hunter2", "mongodb://host/?sslPEMKeyPassword=<redacted>")]
+    [InlineData(
+        "mongodb://AKIA:secret@host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:t0ken,SERVICE_NAME:x",
+        "mongodb://<redacted>@host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,SERVICE_NAME:x")]
+    [InlineData("mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3At0ken", "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3A<redacted>")]
+    // Not a URL at all (a mistyped config value): an @ still hides what comes before it.
+    [InlineData("localhost:27017", "localhost:27017")]
+    [InlineData("user:pass@localhost", "<redacted>@localhost")]
+    [InlineData("", "")]
+    public void A_connection_string_keeps_where_it_connects_and_hides_its_secrets(string url, string expected)
+    {
+        Redact.ConnectionString(url).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Connection_strings_in_text_are_redacted_wherever_they_are()
+    {
+        const string text = "Couldn't reach mongodb://u:p@db1/app (timed out); tried MONGODB+SRV://x:y@cluster/ too.\nAt line 2.";
+
+        Redact.ConnectionStrings(text).ShouldBe("Couldn't reach mongodb://<redacted>@db1/app (timed out); tried MONGODB+SRV://<redacted>@cluster/ too.\nAt line 2.");
+        Redact.ConnectionStrings("No connection string here.").ShouldBe("No connection string here.");
+        Redact.ConnectionStringsOrNull(null).ShouldBeNull();
+    }
+
+    [Fact]
+    public void No_password_survives_whatever_it_holds()
+    {
+        var passwords = Gen.String[Gen.Char["abcXYZ019:/?#[]@!$&'()*+,;=%-._~"], 1, 24];
+        var users = Gen.String[Gen.Char["abc019-._"], 1, 8];
+        Gen.Select(users, passwords, Gen.Bool, Gen.Bool).Sample((user, password, srv, inText) =>
+        {
+            var url = $"mongodb{(srv ? "+srv" : "")}://{user}:{password}@db.internal:27017/app?w=majority";
+            var redacted = inText ? Redact.ConnectionStrings($"failed: {url} (retrying)") : Redact.ConnectionString(url);
+
+            // Short passwords may also occur elsewhere by chance; the user information as a whole must be gone.
+            redacted.ShouldNotContain($"{user}:{password}@");
+            redacted.ShouldContain("<redacted>@db.internal:27017/app?w=majority");
+        });
+    }
+}

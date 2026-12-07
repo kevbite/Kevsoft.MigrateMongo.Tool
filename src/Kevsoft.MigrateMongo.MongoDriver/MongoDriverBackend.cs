@@ -37,9 +37,11 @@ public sealed class MongoDriverBackend
         {
             settings = MongoClientSettings.FromConnectionString(config.MongoUrl);
         }
-        catch (MongoConfigurationException)
+        catch (MongoConfigurationException e)
         {
-            throw new ConfigException("'mongodb.url' is not a valid MongoDB connection string.");
+            // The driver's reason, and the string with its secrets hidden, to see what ${VAR} substitution made of it.
+            throw new ConfigException(
+                $"'mongodb.url' ({Redact.ConnectionString(config.MongoUrl)}) is not a valid MongoDB connection string: {Redact.ConnectionStrings(e.Message)}");
         }
 
         settings.ApplicationName ??= "Kevsoft.MigrateMongo";

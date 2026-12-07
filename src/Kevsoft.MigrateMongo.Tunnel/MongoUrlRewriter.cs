@@ -16,7 +16,7 @@ internal static class MongoUrlRewriter
             throw new ConfigException("'mongodb.url' already sets proxyHost; remove it or the tunnel.");
         }
 
-        return parts with { Query = AddOptions(parts.Query, $"proxyHost=127.0.0.1&proxyPort={proxyPort}") };
+        return (parts with { Query = AddOptions(parts.Query, $"proxyHost=127.0.0.1&proxyPort={proxyPort}") }).ToConnectionString();
     }
 
     /// <summary>
@@ -34,7 +34,7 @@ internal static class MongoUrlRewriter
         var (host, port) = SplitHost(parts.Hosts.Split(',')[0]);
         var query = RemoveOption(parts.Query, "directConnection");
         var rewritten = parts with { Hosts = $"127.0.0.1:{localPort}", Query = AddOptions(query, "directConnection=true") };
-        return ((string)rewritten, host, port);
+        return (rewritten.ToConnectionString(), host, port);
     }
 
     public static bool UsesTls(string url)
@@ -117,9 +117,18 @@ internal static class MongoUrlRewriter
 
     private static string AddOptions(string query, string options) => query.Length == 0 ? options : $"{query}&{options}";
 
+    /// <summary>
+    /// A connection string in parts. <see cref="UserInfo"/> is the user name and password, and <see cref="Query"/> can hold
+    /// secrets too (an <c>AWS_SESSION_TOKEN</c>), so <see cref="ToString"/> hides them; <see cref="ToConnectionString"/> is
+    /// the only way to the whole string.
+    /// </summary>
     private sealed record UrlParts(string Scheme, string UserInfo, string Hosts, string Path, string Query)
     {
-        public static implicit operator string(UrlParts parts) =>
-            $"{parts.Scheme}://{parts.UserInfo}{parts.Hosts}/{parts.Path}{(parts.Query.Length > 0 ? "?" + parts.Query : "")}";
+        public string ToConnectionString() =>
+            $"{Scheme}://{UserInfo}{Hosts}/{Path}{(Query.Length > 0 ? "?" + Query : "")}";
+
+        // A record's generated ToString would print every part, password included, wherever the parts end up: a log, an
+        // exception message, the debugger.
+        public override string ToString() => Redact.ConnectionString(ToConnectionString());
     }
 }
