@@ -7,8 +7,12 @@
 # - A package version that's already on nuget.org, built from the same commit (the nuspec's repository commit), is
 #   skipped. One built from another commit fails the step before anything is pushed: that version is taken.
 # - The rest are pushed, the tool's runtime-specific packages before the pointer package that refers to them.
-#   --skip-duplicate covers a package pushed moments ago that nuget.org doesn't list yet. Symbol packages (.snupkg)
-#   go with their packages.
+#   --skip-duplicate covers a package pushed moments ago that nuget.org doesn't list yet.
+# - Then the symbol packages (.snupkg, the libraries') that nuget.org doesn't serve yet, whether or not their package
+#   was pushed this time, so a re-run completes symbols that failed after their package went up. They're pushed on
+#   their own: `dotnet nuget push` sends a package's symbols only when it pushes the package, never when nuget.org
+#   already has it. One that nuget.org serves already is skipped, since uploading it again would replace it.
+#   --skip-duplicate covers symbols uploaded moments ago that nuget.org is still validating.
 #
 # DRY_RUN=1 prints the pushes instead of running them.
 set -euo pipefail
@@ -23,6 +27,7 @@ published=$(mktemp)
 trap 'rm -f "$published"' EXIT
 packages=()
 pointers=()
+symbols=()
 failed=0
 for package in "$folder"/*.nupkg; do
   nuspec=$(unzip -p "$package" '*.nuspec')
@@ -34,22 +39,42 @@ for package in "$folder"/*.nupkg; do
   case "$status" in
     200)
       on_nuget=$(commit_of < "$published")
-      if [ -n "$commit" ] && [ "$on_nuget" = "$commit" ]; then
-        echo "$id $version is already on nuget.org"
-      else
+      if [ -z "$commit" ] || [ "$on_nuget" != "$commit" ]; then
         echo "::error::$id $version is already on nuget.org, built from commit ${on_nuget:-unknown}, not ${commit:-unknown}"
         failed=1
+        continue
       fi
-      continue
+      echo "$id $version is already on nuget.org"
+      listed=1
       ;;
-    404) ;;
+    404)
+      listed=0
+      if [ "$id" = Kevsoft.MigrateMongo.Tool ]; then pointers+=("$package"); else packages+=("$package"); fi
+      ;;
     *)
       echo "::error::Couldn't check for $id $version on nuget.org: HTTP $status from $url"
       exit 1
       ;;
   esac
 
-  if [ "$id" = Kevsoft.MigrateMongo.Tool ]; then pointers+=("$package"); else packages+=("$package"); fi
+  # The symbols, if this package has them: nuget.org's symbol package download, which redirects to the file when
+  # nuget.org serves it. One byte is enough to tell.
+  symbol_package="${package%.nupkg}.snupkg"
+  if [ -f "$symbol_package" ]; then
+    url="https://www.nuget.org/api/v2/symbolpackage/$id/$version"
+    status=$(curl -sS --retry 3 -L -r 0-0 -o /dev/null -w '%{http_code}' "$url")
+    case "$status" in
+      200 | 206) echo "$id $version's symbols are already on nuget.org" ;;
+      404)
+        if [ "$listed" -eq 1 ]; then echo "$id $version's symbols aren't on nuget.org"; fi
+        symbols+=("$symbol_package")
+        ;;
+      *)
+        echo "::error::Couldn't check for $id $version's symbols on nuget.org: HTTP $status from $url"
+        exit 1
+        ;;
+    esac
+  fi
 done
 
 if [ "$failed" -ne 0 ]; then
@@ -57,6 +82,9 @@ if [ "$failed" -ne 0 ]; then
 fi
 
 for package in "${packages[@]}" "${pointers[@]}"; do
-  run dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+  run dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate --no-symbols
 done
-echo "$(( ${#packages[@]} + ${#pointers[@]} )) packages pushed${DRY_RUN:+ (dry run)}"
+for symbol_package in "${symbols[@]}"; do
+  run dotnet nuget push "$symbol_package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+done
+echo "$(( ${#packages[@]} + ${#pointers[@]} )) packages and ${#symbols[@]} symbol packages pushed${DRY_RUN:+ (dry run)}"
