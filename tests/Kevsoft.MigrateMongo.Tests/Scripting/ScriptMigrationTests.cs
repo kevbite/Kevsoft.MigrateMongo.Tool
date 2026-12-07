@@ -271,6 +271,24 @@ public sealed class ScriptMigrationTests : IDisposable
 
         error.Message.ShouldContain("RangeError");
         error.Message.ShouldContain("Maximum call stack size exceeded");
+        // Thousands of frames of deeper, shown once with a count: the message is stored with the migration's history.
+        error.Message.Split('\n').Length.ShouldBeLessThan(12);
+        error.Message.ShouldMatch(@"\(the frame above \d+ more times\)");
+        error.Message.ShouldContain("at up (");
+        error.ToString().Length.ShouldBeLessThan(5_000);
+    }
+
+    [Fact]
+    public async Task An_error_shows_at_most_ten_frames_of_its_stack()
+    {
+        // a1 calls a2, and so on to a12, which throws: 15 frames with up and the module's.
+        var chain = string.Join("\n", Enumerable.Range(1, 12).Select(i =>
+            $"function a{i}() {{ const r = {(i < 12 ? $"a{i + 1}()" : "(() => { throw new Error('deep'); })()")}; return r; }}"));
+        var error = await Should.ThrowAsync<ScriptException>(() => Run(chain + "\nexport async function up() { a1(); }"));
+
+        var lines = error.Message.Split('\n');
+        lines.Count(l => l.TrimStart().StartsWith("at ", StringComparison.Ordinal)).ShouldBe(10);
+        lines[^1].Trim().ShouldBe("... 5 more frames");
     }
 
     [Fact]
