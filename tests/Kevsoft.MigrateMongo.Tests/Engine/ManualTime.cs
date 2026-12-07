@@ -5,11 +5,20 @@ namespace Kevsoft.MigrateMongo.Tests.Engine;
 /// fall due, in order. Code waiting on it runs on other threads, so tests wait for it to get to its next timer with
 /// <see cref="WaitForTimersAsync"/> before moving the clock again.
 /// </summary>
+/// <remarks>
+/// Not Microsoft.Extensions.TimeProvider.Testing's FakeTimeProvider, for two things it doesn't do: it moves the clock to
+/// the end of an advance before firing the timers on the way, where this one shows each timer the time it fell due (the
+/// lock heartbeat works out what's left of its lease from that); and it can't say when code on another thread has got
+/// to its next timer, which these tests wait for before each advance.
+/// </remarks>
 internal sealed class ManualTime : TimeProvider
 {
     private readonly Lock _gate = new();
     private readonly List<Timer> _timers = [];
     private TimeSpan _elapsed;
+
+    // Completed (and replaced) each time a timer starts waiting.
+    private TaskCompletionSource _timerAdded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static DateTimeOffset Start { get; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -76,7 +85,7 @@ internal sealed class ManualTime : TimeProvider
                 if (next.Period > TimeSpan.Zero)
                 {
                     next.Due += next.Period;
-                    _timers.Add(next);
+                    Add(next);
                 }
             }
 
@@ -84,19 +93,51 @@ internal sealed class ManualTime : TimeProvider
         }
     }
 
-    /// <summary>Waits (in real time) until at least <paramref name="count"/> timers are waiting to fire.</summary>
-    public async Task WaitForTimersAsync(int count = 1)
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> timers are waiting to fire, or until <paramref name="unless"/>
+    /// finishes, for code that stops using the clock once that happens.
+    /// </summary>
+    /// <returns>True when the timers are waiting, false when <paramref name="unless"/> finished first.</returns>
+    public async Task<bool> WaitForTimersAsync(int count = 1, Task? unless = null)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (PendingTimers < count)
+        // Not a delay: code that never gets to its next timer fails the test after this long rather than hanging it.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
         {
-            if (DateTime.UtcNow > deadline)
+            Task added;
+            lock (_gate)
+            {
+                if (_timers.Count >= count)
+                {
+                    return true;
+                }
+
+                added = _timerAdded.Task;
+            }
+
+            if (unless is { IsCompleted: true })
+            {
+                return false;
+            }
+
+            try
+            {
+                await (unless is null ? added : Task.WhenAny(added, unless)).WaitAsync(deadline.Token);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
                 throw new TimeoutException($"Expected {count} timer(s), but {PendingTimers} are waiting.");
             }
-
-            await Task.Delay(1);
         }
+    }
+
+    // Called holding _gate.
+    private void Add(Timer timer)
+    {
+        _timers.Add(timer);
+        var added = _timerAdded;
+        _timerAdded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        added.SetResult();
     }
 
     private sealed class Timer(ManualTime time, TimerCallback callback, object? state) : ITimer
@@ -119,7 +160,7 @@ internal sealed class ManualTime : TimeProvider
 
                 Due = time._elapsed + dueTime;
                 Period = period == Timeout.InfiniteTimeSpan ? TimeSpan.Zero : period;
-                time._timers.Add(this);
+                time.Add(this);
                 return true;
             }
         }

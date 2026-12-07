@@ -452,9 +452,9 @@ internal sealed class RecordingSink : IMigrationEventSink
     }
 }
 
-internal sealed class TestMigration(Func<Task>? up = null, Func<Task>? down = null) : IMigration
+internal sealed class TestMigration(Func<CancellationToken, Task>? up = null, Func<Task>? down = null) : IMigration
 {
-    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => up?.Invoke() ?? Task.CompletedTask;
+    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => up?.Invoke(cancellationToken) ?? Task.CompletedTask;
 
     public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => down?.Invoke() ?? Task.CompletedTask;
 }
@@ -467,6 +467,7 @@ internal static class Migrations
         string checksum = "sha256:aaaa",
         TransactionMode transaction = TransactionMode.Auto,
         Func<Task>? up = null,
-        Func<Task>? down = null) =>
-        new(id, name, "csharp", $"Test.{name}", checksum, transaction, _ => new TestMigration(up, down));
+        Func<Task>? down = null,
+        Func<CancellationToken, Task>? upWithToken = null) =>
+        new(id, name, "csharp", $"Test.{name}", checksum, transaction, _ => new TestMigration(upWithToken ?? (up is null ? null : _ => up()), down));
 }

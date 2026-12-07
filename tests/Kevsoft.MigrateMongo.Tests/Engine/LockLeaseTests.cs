@@ -26,14 +26,17 @@ public sealed class LockLeaseTests
         _time.Advance(by);
     }
 
-    private static async Task EventuallyAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 500 && !condition(); i++)
-        {
-            await Task.Delay(10);
-        }
+    /// <summary>Waits for the heartbeat to finish what the last advance set off and wait on the clock again.</summary>
+    private async Task HeartbeatWaitingAsync() => await _time.WaitForTimersAsync();
 
-        condition().ShouldBeTrue();
+    /// <summary>Waits for the lease to count as lost, after which the heartbeat stops and has no timer to wait for.</summary>
+    private static async Task LostAsync(LockLease lease)
+    {
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = lease.Lost.Register(lost.SetResult);
+
+        // Not a delay: a lease that's never lost fails the test after this long rather than hanging it.
+        await lost.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -45,7 +48,8 @@ public sealed class LockLeaseTests
         for (var i = 1; i <= 3; i++)
         {
             await AdvanceAsync(TimeSpan.FromSeconds(1));
-            await EventuallyAsync(() => _store.Renewals == i);
+            await HeartbeatWaitingAsync();
+            _store.Renewals.ShouldBe(i);
         }
 
         _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
@@ -60,13 +64,14 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _store.Renewals == 1);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
         await AdvanceAsync(TimeSpan.FromMilliseconds(900));
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
 
         await AdvanceAsync(TimeSpan.FromMilliseconds(100));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (no answer within 1s); cancelling.");
     }
@@ -79,9 +84,11 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _sink.Events.Any(e => e.Level == "warning"));
+        await HeartbeatWaitingAsync();
+        _sink.Events.ShouldContain(e => e.Level == "warning");
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
-        await EventuallyAsync(() => _store.Renewals == 2);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(2);
 
         _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
@@ -96,14 +103,16 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _store.Renewals == 1);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
-        await EventuallyAsync(() => _store.Renewals == 2);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(2);
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
 
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _store.Renewals.ShouldBe(2);
         _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (down); cancelling.");
@@ -118,7 +127,7 @@ public sealed class LockLeaseTests
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Lost the migration lock; cancelling.");
     }
 

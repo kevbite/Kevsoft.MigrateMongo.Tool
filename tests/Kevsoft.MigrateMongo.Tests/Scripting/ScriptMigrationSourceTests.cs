@@ -147,6 +147,8 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     public async Task Loading_scripts_can_be_cancelled()
     {
         _folder.Write("migrations/1-forever.js", "while (true) {} export async function up() {}");
+        // A real 200ms: top-level code has nothing to call that could signal it has started. If it's slow to start, the
+        // cancel comes before the loop does, which still passes; it can't fail when cancelling works.
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 
         await Should.ThrowAsync<OperationCanceledException>(() => new ScriptMigrationSource(_folder.Root).LoadAsync(cancellation.Token).AsTask());

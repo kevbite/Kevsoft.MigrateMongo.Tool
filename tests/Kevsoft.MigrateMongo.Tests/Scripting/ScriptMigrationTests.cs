@@ -241,6 +241,9 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task Writes_that_arent_awaited_still_finish_before_the_migration_does()
     {
         var calls = 0;
+        // A real delay: the write has to be still going when the script returns, and nothing marks that moment for a
+        // signal to wait for. A slow machine can only make the write finish sooner relative to the script, so this can't
+        // fail when the migration does wait; it can only miss it not waiting.
         var database = Shop(name => name == "InsertOneAsync"
             ? Task.Delay(50).ContinueWith(_ => Interlocked.Increment(ref calls), TaskScheduler.Default)
             : throw new NotSupportedException(name));
@@ -254,11 +257,17 @@ public sealed class ScriptMigrationTests : IDisposable
     [Fact]
     public async Task A_cancelled_run_stops_the_script()
     {
-        _folder.Write("migrations/1-forever.js", "export async function up() { while (true) {} }");
+        // The write cancels the run, so it's cancelled while the script runs, just before its endless loop.
+        _folder.Write("migrations/1-forever.js", "export async function up(db) { db.collection('orders').insertOne({ a: 1 }); while (true) {} }");
         var migration = (await _folder.LoadAsync()).Migrations.Single().Create(null!);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        using var cancellation = new CancellationTokenSource();
+        var database = Shop(name =>
+        {
+            cancellation.Cancel();
+            return name == "InsertOneAsync" ? Task.CompletedTask : throw new NotSupportedException(name);
+        });
 
-        await Should.ThrowAsync<OperationCanceledException>(() => migration.UpAsync(Context(Shop(n => throw new NotSupportedException(n))), cancellation.Token));
+        await Should.ThrowAsync<OperationCanceledException>(() => migration.UpAsync(Context(database), cancellation.Token));
     }
 
     [Fact]
@@ -469,6 +478,7 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task Writes_queued_before_a_synchronous_throw_finish_before_the_migration_fails()
     {
         var calls = 0;
+        // A real delay, for the reason in Writes_that_arent_awaited_still_finish_before_the_migration_does.
         var database = Shop(name => name == "InsertOneAsync"
             ? Task.Delay(100).ContinueWith(_ => Interlocked.Increment(ref calls), TaskScheduler.Default)
             : throw new NotSupportedException(name));
