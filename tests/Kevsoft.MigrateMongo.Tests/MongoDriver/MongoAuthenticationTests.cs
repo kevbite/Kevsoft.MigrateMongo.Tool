@@ -42,7 +42,7 @@ public class MongoAuthenticationTests
     [Fact]
     public void A_missing_extension_package_explains_what_to_add()
     {
-        var extensions = Extensions("KEVSOFT-MISSING", new("Kevsoft.MigrateMongo.NotInstalled", "Kevsoft.MigrateMongo.NotInstalled.Auth"));
+        var extensions = Extensions("KEVSOFT-MISSING", new("Kevsoft.MigrateMongo.NotInstalled", "Kevsoft.MigrateMongo.NotInstalled.Auth, Kevsoft.MigrateMongo.NotInstalled"));
 
         var exception = Should.Throw<ConfigException>(() => MongoAuthentication.EnsureSupported("KEVSOFT-MISSING", extensions));
 
@@ -54,7 +54,7 @@ public class MongoAuthenticationTests
     [Fact]
     public void A_referenced_extension_package_is_registered_once()
     {
-        var extensions = Extensions(FakeAuthentication.Mechanism, new(typeof(FakeAuthentication).Assembly.GetName().Name!, typeof(FakeAuthentication).FullName!));
+        var extensions = Extensions(FakeAuthentication.Mechanism, new(typeof(FakeAuthentication).Assembly.GetName().Name!, typeof(FakeAuthentication).AssemblyQualifiedName!));
 
         MongoAuthentication.EnsureSupported(FakeAuthentication.Mechanism, extensions);
         MongoAuthentication.EnsureSupported(FakeAuthentication.Mechanism, extensions);
