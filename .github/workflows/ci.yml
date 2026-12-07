@@ -514,6 +514,9 @@ jobs:
           sh release/install.sh --download-url http://127.0.0.1:8080 --install-dir "$RUNNER_TEMP/bin"
           "$RUNNER_TEMP/bin/migrate-mongo" version | tee version.txt
           grep -F '(${{ matrix.rid }}; aot)' version.txt
+          # Plain HTTP anywhere but this machine is refused before anything is downloaded.
+          if sh release/install.sh --download-url http://example.com --install-dir "$RUNNER_TEMP/refused"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/refused"
 
       - name: install.sh (Alpine, wget only)
         if: ${{ matrix.alpine }}
