@@ -160,4 +160,35 @@ public sealed class LockLeaseTests
         (await acquiring).ShouldBeNull();
         _sink.Events.Where(e => e.Type == "lockWaiting").ShouldHaveSingleItem();
     }
+
+    /// <summary>
+    /// Renewals are a third of the TTL apart from when each was sent, not from when it was answered: waiting a full third
+    /// after a 600ms answer left the next renewal 400ms before the deadline, and the lease was lost to a working store.
+    /// </summary>
+    [Fact]
+    public async Task Renewals_that_answer_slowly_are_still_sent_a_third_of_the_ttl_apart()
+    {
+        _store.RenewOverride = async cancellationToken =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(600), _time, cancellationToken).ConfigureAwait(false);
+            return true;
+        };
+        var lease = await AcquireAsync();
+        await using var disposeLease = lease;
+
+        for (var i = 0; i < 95; i++)
+        {
+            await EventuallyAsync(() => _time.PendingTimers > 0 || lease.Lost.IsCancellationRequested);
+            if (lease.Lost.IsCancellationRequested)
+            {
+                break;
+            }
+
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+        }
+
+        lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
+        _store.Renewals.ShouldBe(9);
+        _sink.Events.ShouldNotContain(e => e.Level == "warning" || e.Level == "error");
+    }
 }
