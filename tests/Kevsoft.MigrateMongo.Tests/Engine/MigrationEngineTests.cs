@@ -23,6 +23,20 @@ public sealed class MigrationEngineTests
         return new MigrationEngine(_store, executor ?? new FakeExecutor(), migrations, options, _sink);
     }
 
+    /// <summary>
+    /// What a long-running migration on a manual clock does: moves the clock on 100ms at a time, each time the lock's
+    /// heartbeat is waiting on it, until <paramref name="until"/> is cancelled.
+    /// </summary>
+    private static async Task AdvanceUntilAsync(ManualTime time, CancellationToken until)
+    {
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = until.Register(cancelled.SetResult);
+        while (await time.WaitForTimersAsync(unless: cancelled.Task))
+        {
+            time.Advance(TimeSpan.FromMilliseconds(100));
+        }
+    }
+
     [Fact]
     public async Task Up_applies_pending_migrations_in_id_order_as_one_batch()
     {
@@ -490,22 +504,24 @@ public sealed class MigrationEngineTests
     [Fact]
     public async Task Up_cancels_when_the_lock_cannot_be_renewed_before_it_expires()
     {
-        _store.RenewFailure = () => new TimeoutException("down");
+        var time = new ManualTime();
+        var store = new FakeStore(() => time.GetUtcNow().UtcDateTime) { RenewFailure = () => new TimeoutException("down") };
         var executor = new FakeExecutor();
-        var engine = Engine(
-            [
-                Migrations.Create("20260101000001", "slow", up: () => Task.Delay(TimeSpan.FromMilliseconds(800))),
-                Migrations.Create("20260101000002", "next"),
-            ],
-            executor,
-            configure: o => o.LockTtl = TimeSpan.FromMilliseconds(300));
+        var migrations = new[]
+        {
+            // Time passes while it runs, until the lock is lost (every renewal fails), which cancels its token. It
+            // doesn't throw: it returns as if it had finished.
+            Migrations.Create("20260101000001", "slow", upWithToken: lockLost => AdvanceUntilAsync(time, lockLost)),
+            Migrations.Create("20260101000002", "next"),
+        };
+        var options = new EngineOptions { LockWaitTimeout = TimeSpan.Zero, LockTtl = TimeSpan.FromSeconds(3) };
 
-        var result = await engine.UpAsync(null, CancellationToken.None);
+        var result = await new MigrationEngine(store, executor, migrations, options, _sink, time).UpAsync(null, CancellationToken.None);
 
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message!.Contains("Couldn't renew the migration lock"));
         executor.Calls.ShouldNotContain(c => c.Contains("20260101000002"));
         result.ExitCode.ShouldNotBe(0);
-        _store.ReleaseCount.ShouldBe(1);
+        store.ReleaseCount.ShouldBe(1);
     }
 
     [Fact]
@@ -544,20 +560,12 @@ public sealed class MigrationEngineTests
         DateTime? expiresWhenLost = null;
         var migrations = new[]
         {
-            Migrations.Create("20260101000001", "slow", transaction: TransactionMode.Never, up: async () =>
+            Migrations.Create("20260101000001", "slow", transaction: TransactionMode.Never, upWithToken: async lockLost =>
             {
-                // Three seconds pass while this runs; the renewal sent after one never answers.
-                for (var i = 0; i < 30 && !_sink.Events.Any(e => e.Level == "error"); i++)
-                {
-                    time.Advance(TimeSpan.FromMilliseconds(100));
-                    await Task.Delay(20);
-                }
-
+                // Time passes while this runs, until the lock counts as lost (the renewal sent after a second never
+                // answers), which cancels its token.
+                await AdvanceUntilAsync(time, lockLost);
                 expiresWhenLost = store.Lock?.ExpiresAt;
-                for (var i = 0; i < 100 && !_sink.Events.Any(e => e.Level == "error"); i++)
-                {
-                    await Task.Delay(20);
-                }
             }),
             Migrations.Create("20260101000002", "next", transaction: TransactionMode.Never),
         };
