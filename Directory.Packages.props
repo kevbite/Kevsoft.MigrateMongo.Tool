@@ -20,7 +20,7 @@
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="System.CommandLine" Version="3.0.0" />
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
-    <PackageVersion Include="Jint" Version="4.18.0" />
+    <PackageVersion Include="Jint" Version="4.18.2" />
 
     <!--
       Source generator: this is the oldest compiler that can load it. A compiler older than this skips the generator
