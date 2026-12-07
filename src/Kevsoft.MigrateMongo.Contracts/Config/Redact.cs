@@ -104,7 +104,8 @@ internal static partial class Redact
             return property;
         }
 
-        var key = property[..end];
+        // The driver decodes the property before it splits it, so the key is decoded before it's matched.
+        var key = Uri.UnescapeDataString(property[..end]);
         return SecretPropertyWords.Any(w => key.Contains(w, StringComparison.OrdinalIgnoreCase))
             ? property[..(end + separator)] + Mask
             : property;

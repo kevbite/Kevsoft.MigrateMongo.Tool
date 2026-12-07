@@ -32,6 +32,8 @@ public sealed class RedactTests
     [InlineData("mongodb://host/?tls=true& tlsCertificateKeyFilePassword=hunter2", "mongodb://host/?tls=true& tlsCertificateKeyFilePassword=<redacted>")]
     [InlineData("mongodb://host/?tlsCertificateKeyFile%50assword=hunter2&w=1", "mongodb://host/?tlsCertificateKeyFile%50assword=<redacted>&w=1")]
     [InlineData("mongodb://host/?tls=true;authMechanismProperties=AWS_SESSION_TOKEN:t0ken", "mongodb://host/?tls=true;authMechanismProperties=AWS_SESSION_TOKEN:<redacted>")]
+    // The driver percent-decodes each property before reading its key.
+    [InlineData("mongodb://host/?authMechanismProperties=AWS_SESSION_%54OKEN:t0ken", "mongodb://host/?authMechanismProperties=AWS_SESSION_%54OKEN:<redacted>")]
     // Not a URL at all (a mistyped config value): an @ still hides what comes before it.
     [InlineData("localhost:27017", "localhost:27017")]
     [InlineData("user:pass@localhost", "<redacted>@localhost")]
