@@ -29,9 +29,9 @@ heartbeats.
 
 ## Checksums
 
-Each migration's checksum is taken from its source code, ignoring whitespace and comments, and stored when it's
-applied. If an applied migration's code changes, [`validate`](../reference/commands/Command-validate.md), `plan` and
-`up` report it, because the database no longer matches what the code says happened.
+Each migration's checksum is taken from its source code, ignoring whitespace, comments and line endings (LF or CR LF),
+and stored when it's applied. If an applied migration's code changes, [`validate`](../reference/commands/Command-validate.md),
+`plan` and `up` report it, because the database no longer matches what the code says happened.
 
 | [`onChecksumMismatch`](../reference/Configuration.md#migrations) | |
 |---|---|
@@ -41,6 +41,39 @@ applied. If an applied migration's code changes, [`validate`](../reference/comma
 
 To accept a deliberate edit, run [`mark <id> --applied`](../reference/commands/Command-mark.md), which stores the new
 checksum. Otherwise revert it and write a new migration.
+
+### What a checksum covers
+
+A checksum covers the migration itself and nothing else:
+
+- a JavaScript or TypeScript migration's own file, not the helpers it imports;
+- a C# migration's `[Migration]` class (the declaration with the attribute, if it's `partial`), not the classes and
+  methods it calls.
+
+That's deliberate. Helpers are shared: if a checksum covered them, one edit to a helper would flag every applied
+migration that uses it, including the many whose result the edit doesn't change, and you'd have to accept each one with
+`mark --applied`. The cost is that editing a helper changes what an applied migration would do if it ran again (on a new
+environment, or after `down`) without anything reporting it.
+
+So once a migration that uses a helper has been applied, treat the helper as frozen:
+
+- Fix or extend behaviour in a copy, and use the copy from new migrations. Leave the original for the applied ones.
+- Or copy what the migration needs into the migration itself, so its checksum covers it.
+
+For example, `20261014164027-normalise-emails.js` imports `normalise` from `lib/emails.js` and has been applied. To
+lower-case the domain too, don't change `lib/emails.js`:
+
+```
+scripts/
+  lib/emails.js        ← used by 20261014164027-normalise-emails.js: leave as it is
+  lib/emails-v2.js     ← a copy with the change
+  migrations/
+    20261014164027-normalise-emails.js
+    20261201090000-lowercase-email-domains.js   ← imports from '../lib/emails-v2.js'
+```
+
+C# works the same way: add `EmailRulesV2` (or a new method) next to the `EmailRules` class an applied migration
+calls, rather than changing `EmailRules`.
 
 ## Ordering
 

@@ -126,8 +126,12 @@ import { normalise } from '../lib/emails.js';
 
 There's no `node_modules` and no Node.js API, so npm packages and `fs`, `fetch` or timers aren't available (the
 `@kevsoft/migrate-mongo` package in `package.json` is the tool and its types, and isn't loaded from `node_modules`).
-Changing a helper doesn't change the checksum of the migrations that use it. See
-[The JavaScript Runtime](../concepts/JavaScript-Runtime.md#modules).
+See [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#modules).
+
+A migration's checksum covers its own file only, not the helpers it imports, so changing a helper doesn't flag the
+migrations that use it, even though it changes what they'd do if they ran again. Once a migration that imports a helper
+has been applied, treat the helper as frozen: put changes in a copy (`../lib/emails-v2.js`) that new migrations import,
+or copy the code into the migration. See [Safety](../concepts/Safety.md#what-a-checksum-covers) for why and an example.
 
 ## Running it
 
@@ -170,8 +174,8 @@ JavaScript examples for each part.
 
 ## Don't edit applied migrations
 
-A migration's checksum is taken from its code, ignoring whitespace, comments, semicolon style and trailing commas. If an applied
-migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and
+A migration's checksum is taken from its own file's code, ignoring whitespace, comments, line endings, semicolon style and
+trailing commas, and not covering the helpers it imports ([see above](#sharing-code)). If an applied migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and
 stop, depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead.
 See [Safety](../concepts/Safety.md#checksums).
 

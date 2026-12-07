@@ -93,10 +93,14 @@ See [`up`](../reference/commands/Command-up.md) and [`down`](../reference/comman
 
 ## Don't edit applied migrations
 
-A migration's checksum is taken from its source code, ignoring whitespace and comments. If an applied migration is
-edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and stop, depending on
-[`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead. See
+A migration's checksum is taken from its source code, ignoring whitespace, comments and line endings. If an applied
+migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and stop,
+depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead. See
 [Safety](../concepts/Safety.md#checksums).
+
+Only the `[Migration]` class is in the checksum, not the classes and methods it calls. Once a migration that calls a
+helper has been applied, treat the helper as frozen: add a new class or method for changed behaviour rather than editing
+it, or put the code in the migration. See [Safety](../concepts/Safety.md#what-a-checksum-covers).
 
 Similarly, don't delete an applied migration's class, and don't add a migration with an id older than one that's
 already applied; both are reported by `validate`.
