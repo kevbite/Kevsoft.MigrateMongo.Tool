@@ -57,7 +57,10 @@ public sealed class RedactTests
     }
 
     [Theory]
-    [InlineData("mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:t0ken,broken", "Invalid value AWS_SESSION_TOKEN:t0ken,broken.")]
+    // As MongoDB.Driver 3.9.0 words it.
+    [InlineData(
+        "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:t0ken,broken",
+        "authMechanismProperties has an invalid value of AWS_SESSION_TOKEN:t0ken,broken.")]
     [InlineData("mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3At%2F0ken,broken", "Invalid value AWS_SESSION_TOKEN:t/0ken,broken.")]
     [InlineData("mongodb://u:pa55word@host/?appName=", "pa55word is wrong.")]
     [InlineData("mongodb://host/?tlsCertificateKeyFilePassword=hunter2;x", "Bad option: hunter2;x")]
@@ -71,6 +74,9 @@ public sealed class RedactTests
     {
         Redact.DriverReason("Host 'mongodb://u:p@x' is not valid.", "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:t0ken,SERVICE_NAME:mongodb")
             .ShouldBe("Host 'mongodb://<redacted>@x' is not valid.");
+        // As later drivers word it, without the value.
+        Redact.DriverReason("authMechanismProperties has an invalid value.", "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:t0ken,broken")
+            .ShouldBe("authMechanismProperties has an invalid value.");
     }
 
     [Fact]

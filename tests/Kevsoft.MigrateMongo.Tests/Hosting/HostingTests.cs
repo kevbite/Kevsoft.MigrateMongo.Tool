@@ -360,10 +360,12 @@ public sealed class HostingTests
 
         var error = await Should.ThrowAsync<ConfigException>(() => runner.UpAsync());
 
-        error.Message.ShouldBe(
+        // Driver 3.9.0 quotes the whole authMechanismProperties value in its reason, so that's left out; later drivers
+        // don't, and their reason is kept. Either way the token never shows.
+        error.Message.ShouldStartWith(
             "MongoMigrationOptions.ConnectionString is not a valid MongoDB connection string through the tunnel " +
-            "(mongodb://127.0.0.1:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,broken); " +
-            "the driver's reason is left out because it includes a secret from it.");
+            "(mongodb://127.0.0.1:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,broken)");
+        error.Message.ShouldNotContain("s3cr3t-t0ken");
     }
 
     [Fact]
