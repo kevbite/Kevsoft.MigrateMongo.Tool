@@ -147,6 +147,29 @@ public sealed class LockLeaseTests
         _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "Couldn't release the migration lock (store unreachable); it expires on its own within 3s.");
     }
 
+    /// <summary>
+    /// Losing the lock cancels the command's token, which runs the migration's cancellation callbacks: one that throws
+    /// mustn't fault the heartbeat, which would make disposing throw before the lock was released.
+    /// </summary>
+    [Fact]
+    public async Task A_cancellation_callback_that_throws_when_the_lock_is_lost_doesnt_stop_it_being_released()
+    {
+        _store.RenewOverride = _ => new TaskCompletionSource<bool>().Task;
+        var lease = await AcquireAsync();
+        lease.Lost.Register(() => throw new InvalidOperationException("callback failed"));
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await EventuallyAsync(() => _store.Renewals == 1);
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+
+        await Should.NotThrowAsync(async () => await lease.DisposeAsync());
+        _store.Lock.ShouldBeNull();
+        _store.ReleaseCount.ShouldBe(1);
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (no answer within 1s); cancelling.");
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "A cancellation callback failed when the migration lock was lost (callback failed).");
+    }
+
     [Fact]
     public async Task Gives_up_waiting_for_another_runs_lock_after_the_wait_timeout()
     {

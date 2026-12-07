@@ -104,7 +104,15 @@ internal sealed class LockLease : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _finished.CancelAsync().ConfigureAwait(false);
-        await _heartbeat.ConfigureAwait(false);
+        try
+        {
+            await _heartbeat.ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Log("warning", $"The migration lock's heartbeat failed ({e.Message}).");
+        }
+
         using var abandon = new CancellationTokenSource();
         Task? release = null;
         try
@@ -204,7 +212,17 @@ internal sealed class LockLease : IAsyncDisposable
     private async Task LoseAsync(string message)
     {
         Log("error", message);
-        await _lost.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _lost.CancelAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // Cancelling runs the command's (and the migration's) cancellation callbacks: one that throws is reported,
+            // rather than faulting the heartbeat, which would stop the lock being released.
+            var reason = e is AggregateException all ? string.Join("; ", all.Flatten().InnerExceptions.Select(i => i.Message)) : e.Message;
+            Log("warning", $"A cancellation callback failed when the migration lock was lost ({reason}).");
+        }
     }
 
     private void Log(string level, string message) =>
