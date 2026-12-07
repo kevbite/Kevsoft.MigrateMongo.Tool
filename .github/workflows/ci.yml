@@ -322,7 +322,8 @@ jobs:
           chmod +x aot/aot-linux-x64/migrate-mongo
           version=$(aot/aot-linux-x64/migrate-mongo version | sed -E 's|^migrate-mongo/([^ ]+) .*|\1|')
           echo "Packing npm packages version $version"
-          node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm
+          # The commit goes in each package's gitHead, which a re-run of the release compares with what's published.
+          node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm --commit "$GITHUB_SHA"
           ls artifacts/npm/tarballs
 
       # A Node-only project: no .NET, the binary from npm, TypeScript migrations run against MongoDB.

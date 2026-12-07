@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Builds the npm packages from the Native AOT binaries:
 //
-//   node npm/build.mjs --version 1.2.3 --binaries <dir> --out <dir>
+//   node npm/build.mjs --version 1.2.3 --binaries <dir> --out <dir> [--commit <sha>]
 //
 // <dir> holds a folder per runtime identifier, named aot-<rid> as CI uploads them, each with migrate-mongo or
 // migrate-mongo.exe. Every platform found becomes a @kevsoft/migrate-mongo-<platform> package and an optional dependency
 // of @kevsoft/migrate-mongo. Without --binaries only the main package is built. Tarballs go in <out>/tarballs.
+// --commit records the commit the packages were built from as each package's gitHead, which the release uses to tell a
+// re-run (same commit, skip) from a clash (another commit already published this version).
 
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -29,10 +31,16 @@ export const runtimes = {
 const root = dirname(fileURLToPath(import.meta.url));
 const repository = resolve(root, '..');
 
-export function build({ version, binaries, out, pack = true }) {
+export function build({ version, binaries, out, commit, pack = true }) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
     throw new Error(`--version must be a semantic version such as 1.2.3 or 1.2.3-beta.1, not '${version}'.`);
   }
+
+  if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error(`--commit must be a full commit SHA, not '${commit}'.`);
+  }
+
+  const gitHead = commit ? { gitHead: commit } : {};
 
   // npm pack runs in each package's directory, so relative paths must not reach it.
   out = resolve(out);
@@ -65,6 +73,7 @@ export function build({ version, binaries, out, pack = true }) {
       ...(platform.libc ? { libc: [platform.libc] } : {}),
       files: ['bin'],
       preferUnplugged: true,
+      ...gitHead,
     });
     writeFileSync(
       join(directory, 'README.md'),
@@ -83,6 +92,7 @@ export function build({ version, binaries, out, pack = true }) {
     ...main,
     version,
     ...(Object.keys(optionalDependencies).length ? { optionalDependencies } : {}),
+    ...gitHead,
   });
   // The main package goes last: it's published after the platform packages it depends on.
   directories.push(directory);
@@ -112,10 +122,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       version: { type: 'string' },
       binaries: { type: 'string' },
       out: { type: 'string', default: join(repository, 'artifacts', 'npm') },
+      commit: { type: 'string' },
       'no-pack': { type: 'boolean', default: false },
     },
   });
-  const directories = build({ version: values.version, binaries: values.binaries, out: values.out, pack: !values['no-pack'] });
+  const directories = build({
+    version: values.version,
+    binaries: values.binaries,
+    out: values.out,
+    commit: values.commit,
+    pack: !values['no-pack'],
+  });
   for (const directory of directories) {
     console.log(`Built ${directory}`);
   }
