@@ -184,15 +184,13 @@ public sealed class LockLeaseTests
         };
         var lease = await AcquireAsync();
         await using var disposeLease = lease;
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = lease.Lost.Register(lost.SetResult);
 
-        for (var i = 0; i < 95; i++)
+        // 9.5s in 100ms steps, each once the heartbeat (or the renewal it's waiting for) is waiting on the clock again;
+        // a lost lease stops the heartbeat, and with it the clock.
+        for (var i = 0; i < 95 && await _time.WaitForTimersAsync(unless: lost.Task); i++)
         {
-            await EventuallyAsync(() => _time.PendingTimers > 0 || lease.Lost.IsCancellationRequested);
-            if (lease.Lost.IsCancellationRequested)
-            {
-                break;
-            }
-
             _time.Advance(TimeSpan.FromMilliseconds(100));
         }
 

@@ -78,6 +78,10 @@ public sealed class TypeScriptEraserNodeTests
         "function f(){ throw <\nT>(x: T) => x; }",
         "function* g(){ yield <\nT>(x: T) => x; }",
         "const x = async <\nT>(x: T) => x;",
+        // Generic arrow functions with untyped parameters, which could also be read as a cast of the parameter list
+        "const f = <T>(x) => x;",
+        "const f = <T>(x, y) => { return [x, y]; };",
+        "const f = <T>() => 1;",
         "const x = async <T\n>(x: T) => x;",
         "const x = <\nT>(x: T) => x;",
         "const x = <\nT>(x: T): T => x;",
@@ -195,6 +199,7 @@ public sealed class TypeScriptEraserNodeTests
         "class C { x: number\n ['a'] }",
         "class C { handler = (e: Event): void => {}; }",
         "const C = class<T> implements I { x: T; };",
+        "let x = class extends class extends Object {} {};",
         // Modules
         "import type A from 'a';",
         "import type { A, B } from 'a';",
@@ -306,6 +311,8 @@ public sealed class TypeScriptEraserNodeTests
         "const u = <any>{ name: 'a' };",
         "const n = <number><unknown>x;",
         "let a = <T,>(x) => x; let b = <T>x;",
+        "const v = <T>(x + 1);",
+        "const v = <T>(x) + 1;",
         // import x = ... and export =
         "import x = require('x');",
         "import A = N.B;",
@@ -314,6 +321,11 @@ public sealed class TypeScriptEraserNodeTests
         // Syntax errors
         "let x: number = ;",
         "type A = ;",
+        // ... including in the body of a generic arrow function with untyped parameters
+        "const f = <T>(x) => {\n  const y = 1 +;\n}",
+        "const f = <T>() => {\n  const y = 1 +;\n}",
+        "const f = <T>(x) => 1 +;",
+        "const f = <T>(x, y) => x +;",
     ];
 
     /// <summary>

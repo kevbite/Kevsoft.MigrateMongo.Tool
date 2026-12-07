@@ -107,7 +107,7 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
     {
         // Each target framework's tests run in their own process, at the same time, and take turns here: packing builds
         // the same projects into the same bin and obj folders.
-        await using var turn = await TestProcess.LockAsync(Path.Combine(ArtifactsDirectory, "packages.lock"), TimeSpan.FromMinutes(30));
+        await using var turn = await TestProcess.LockAsync(Path.Combine(ArtifactsDirectory, "packages.lock"), TimeSpan.FromMinutes(30), TestContext.Current.CancellationToken);
 
         var version = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_VERSION");
         var feed = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_FEED");
