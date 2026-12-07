@@ -21,7 +21,6 @@ public sealed class HostingTests
         using var provider = services.BuildServiceProvider();
         provider.GetService<IMongoMigrationRunner>().ShouldNotBeNull();
         provider.GetServices<IHostedService>().ShouldBeEmpty();
-        provider.GetService<IStartupValidator>().ShouldNotBeNull();
     }
 
     [Fact]
@@ -93,19 +92,19 @@ public sealed class HostingTests
     }
 
     [Fact]
-    public void Options_are_validated_at_host_start_without_running_migrations()
+    public async Task Options_are_validated_at_host_start_without_running_migrations()
     {
         var services = new ServiceCollection();
         services.AddMongoMigrations(_ => { });
         using var provider = services.BuildServiceProvider();
 
-        var error = Should.Throw<OptionsValidationException>(() => provider.GetRequiredService<IStartupValidator>().Validate());
+        var error = await Should.ThrowAsync<OptionsValidationException>(() => ValidateOnStartAsync(provider));
 
         error.Message.ShouldBe("MongoMigrationOptions.DatabaseName is required.");
     }
 
     [Fact]
-    public void Options_set_from_services_are_validated_at_host_start()
+    public async Task Options_set_from_services_are_validated_at_host_start()
     {
         var services = new ServiceCollection();
         services.AddSingleton(new AppSettings("app"));
@@ -116,20 +115,20 @@ public sealed class HostingTests
         });
         using var provider = services.BuildServiceProvider();
 
-        var error = Should.Throw<OptionsValidationException>(() => provider.GetRequiredService<IStartupValidator>().Validate());
+        var error = await Should.ThrowAsync<OptionsValidationException>(() => ValidateOnStartAsync(provider));
 
         error.Message.ShouldBe("MongoMigrationOptions.LockTtl must be at least 3 seconds.");
     }
 
     [Fact]
-    public void Named_options_are_validated_at_host_start_with_their_name()
+    public async Task Named_options_are_validated_at_host_start_with_their_name()
     {
         var services = new ServiceCollection();
         services.AddMongoMigrations(o => o.DatabaseName = "app");
         services.AddMongoMigrations("catalog", o => o.LockWaitTimeout = TimeSpan.FromSeconds(-1));
         using var provider = services.BuildServiceProvider();
 
-        var error = Should.Throw<OptionsValidationException>(() => provider.GetRequiredService<IStartupValidator>().Validate());
+        var error = await Should.ThrowAsync<OptionsValidationException>(() => ValidateOnStartAsync(provider));
 
         error.OptionsName.ShouldBe("catalog");
         error.Message.ShouldBe("Migrations 'catalog': MongoMigrationOptions.DatabaseName is required.; " +
@@ -175,7 +174,7 @@ public sealed class HostingTests
     }
 
     [Fact]
-    public void The_shortest_lock_ttl_the_cli_accepts_is_accepted()
+    public async Task The_shortest_lock_ttl_the_cli_accepts_is_accepted()
     {
         var services = new ServiceCollection();
         services.AddMongoMigrations(o =>
@@ -185,7 +184,7 @@ public sealed class HostingTests
         });
         using var provider = services.BuildServiceProvider();
 
-        provider.GetRequiredService<IStartupValidator>().Validate();
+        await ValidateOnStartAsync(provider);
     }
 
     [Fact]
@@ -228,7 +227,7 @@ public sealed class HostingTests
     }
 
     [Fact]
-    public void An_srv_connection_string_is_accepted_without_being_looked_up()
+    public async Task An_srv_connection_string_is_accepted_without_being_looked_up()
     {
         var services = new ServiceCollection();
         services.AddMongoMigrations(o =>
@@ -238,7 +237,7 @@ public sealed class HostingTests
         });
         using var provider = services.BuildServiceProvider();
 
-        provider.GetRequiredService<IStartupValidator>().Validate();
+        await ValidateOnStartAsync(provider);
     }
 
     [Theory]
@@ -520,6 +519,17 @@ public sealed class HostingTests
             (LogLevel.Warning, "orders: superseded."),
             (LogLevel.Error, "Collection events failed: rebuild blocked"),
         ]);
+    }
+
+    // What the host does before it starts anything: .NET 11 runs startup validation asynchronously.
+    private static async Task ValidateOnStartAsync(IServiceProvider provider)
+    {
+#if NET11_0_OR_GREATER
+        await provider.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(TestContext.Current.CancellationToken);
+#else
+        provider.GetRequiredService<IStartupValidator>().Validate();
+        await Task.CompletedTask;
+#endif
     }
 
     private static IMongoMigrationRunner Runner(Action<IServiceCollection> configure)
