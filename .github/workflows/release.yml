@@ -181,27 +181,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/migrate-mongo
-      IMAGE_DESCRIPTION: >-
-        Docker images for Kevsoft.MigrateMongo. The default SDK image builds and runs a migrations project; the -bundle
-        image runs JavaScript or TypeScript migrations, or a prebuilt bundle, without .NET on the host.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aot-linux-x64
-          path: docker/bin/amd64
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aot-linux-arm64
-          path: docker/bin/arm64
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -209,67 +192,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # 1.2.3 → 1.2.3, 1.2, 1 and latest; prereleases (1.2.3-beta.1) only get their own tag.
-      - name: Tool image tags
-        id: tool
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      # The same action CI's docker job builds the images with on every pull request.
+      - name: Build and push the images
+        id: images
+        uses: ./.github/actions/docker-images
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-
-      - name: Bundle image tags
-        id: bundle
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            suffix=-bundle,onlatest=true
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-
-      - name: Push tool image
-        id: push-tool
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: tool
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.tool.outputs.tags }}
-          labels: ${{ steps.tool.outputs.labels }}
-          outputs: >-
-            type=image,name=${{ env.IMAGE }},annotation-index.org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
-
-      - name: Push bundle image
-        id: push-bundle
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: bundle
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.bundle.outputs.tags }}
-          labels: ${{ steps.bundle.outputs.labels }}
-          outputs: >-
-            type=image,name=${{ env.IMAGE }},annotation-index.org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+          version: ${{ github.ref_name }}
+          push: 'true'
 
       - name: Attest build provenance
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push-tool.outputs.digest }}
+          subject-name: ${{ steps.images.outputs.image }}
+          subject-digest: ${{ steps.images.outputs.tool-digest }}
           push-to-registry: true
 
       - name: Attest build provenance (bundle)
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push-bundle.outputs.digest }}
+          subject-name: ${{ steps.images.outputs.image }}
+          subject-digest: ${{ steps.images.outputs.bundle-digest }}
           push-to-registry: true
