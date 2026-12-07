@@ -18,7 +18,7 @@ recorded results and collection reconciliation. See [How It Works](./How-It-Work
 
 | Folder | Holds |
 |---|---|
-| `migrations/` | One `.js` or `.ts` file per migration, named `<id>-<name>.js` (or `<id>_<name>.js`). The id is digits, usually the UTC timestamp `create` gives it. |
+| `migrations/` | One `.js` or `.ts` file per migration, named `<id>-<name>.js` (or `<id>_<name>.js`). The id is digits, usually the UTC timestamp `create` gives it; every id needs the same number of digits. |
 | `collections/` | `.js` or `.ts` files that export [collection and view definitions](../reference/JavaScript-API.md#collection-and-view-definitions). Any file name. |
 | Anything else | Helpers, imported by the files above. |
 

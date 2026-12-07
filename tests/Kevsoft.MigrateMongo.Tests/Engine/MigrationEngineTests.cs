@@ -495,6 +495,33 @@ public sealed class MigrationEngineTests
     }
 
     [Fact]
+    public void Ids_whose_numbers_differ_in_length_are_rejected_rather_than_run_out_of_order()
+    {
+        // As text, which is how ids are ordered, 10 comes before 9.
+        var error = Should.Throw<InvalidOperationException>(() => Engine([
+            Migrations.Create("10", "add-x"),
+            Migrations.Create("9", "add-y"),
+            Migrations.Create("11", "add-z"),
+        ]));
+
+        error.Message.ShouldBe(
+            "Migration ids '9' (Test.add-y) and '10' (Test.add-x) start with numbers of different lengths, so they wouldn't run in " +
+            "number order: ids are ordered as text, where '10' comes before '9'. Give every migration id the same number of " +
+            "digits (09 rather than 9), as the timestamps 'migrate-mongo create' makes do.");
+    }
+
+    [Fact]
+    public async Task Ids_of_one_length_run_in_number_order()
+    {
+        var executor = new FakeExecutor();
+
+        await Engine([Migrations.Create("10", "b"), Migrations.Create("09", "a"), Migrations.Create("v2", "c"), Migrations.Create("v10", "d")], executor)
+            .UpAsync(null, CancellationToken.None);
+
+        executor.Calls.ShouldBe(["Up:09:tx", "Up:10:tx", "Up:v10:tx", "Up:v2:tx"]);
+    }
+
+    [Fact]
     public async Task Down_rolls_back_the_last_migration_by_default()
     {
         var executor = new FakeExecutor();

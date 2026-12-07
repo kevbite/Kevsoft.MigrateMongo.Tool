@@ -42,6 +42,8 @@ Created migrations/20261014164028-add-email-index-to-users.js
 
 A migration's file name is its id then its name: `20261014164028-add-email-index-to-users.js` has id `20261014164028`
 and name `add-email-index-to-users`. The id is the current UTC time (`yyyyMMddHHmmss`), and migrations run in id order.
+If you number migrations by hand, give every id the same number of digits (`01`, `02`, ... `10`): ids are ordered as
+text, where `10` comes before `9`, so ids whose numbers differ in length are an error.
 The new file has commented examples; pass `--minimal` for bare `up` and `down` functions. See
 [`create`](../reference/commands/Command-create.md).
 

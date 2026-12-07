@@ -41,7 +41,9 @@ checksum. Otherwise revert it and write a new migration.
 
 ## Ordering
 
-Migrations run in id order. A pending migration older than the newest applied one (e.g. from a branch merged late) is
+Migrations run in id order, comparing ids as text. That's number order only while every id's number has the same
+number of digits, as the timestamps `create` makes do, so ids whose leading numbers differ in length (`9-add-y` and
+`10-add-x`) are an error that names the two ids, for C# and script migrations alike. A pending migration older than the newest applied one (e.g. from a branch merged late) is
 reported by `validate` and stops `up`, because it would run after migrations that were written later. Set
 [`allowOutOfOrder: true`](../reference/Configuration.md#migrations) to run it anyway. An applied migration whose code
 has gone is reported too.
