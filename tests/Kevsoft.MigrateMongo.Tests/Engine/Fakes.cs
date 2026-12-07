@@ -88,8 +88,13 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
         return Task.CompletedTask;
     }
 
+    // In time order, as MongoMigrationStore reads it; records at the same time in the order they were appended.
     public Task<IReadOnlyList<HistoryRecord>> GetHistoryAsync(string? migrationId, int limit, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<HistoryRecord>>(History.Where(h => migrationId is null || h.MigrationId == migrationId).TakeLast(limit).ToList());
+        Task.FromResult<IReadOnlyList<HistoryRecord>>(History
+            .Where(h => migrationId is null || h.MigrationId == migrationId)
+            .OrderBy(h => h.At)
+            .TakeLast(limit)
+            .ToList());
 
     public Task<IReadOnlyList<string>> GetHistoryIdsAsync(string prefix, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>>(History.Select(h => h.MigrationId).Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).Distinct().ToList());
@@ -99,7 +104,8 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
         var now = _clock();
         if (Lock is not null && Lock.ExpiresAt >= now)
         {
-            return Task.FromResult<LockInfo?>(null);
+            // The holder asking again gets its lock as it is; anyone else gets nothing.
+            return Task.FromResult(Lock.RunId == runId ? Lock : null);
         }
 
         Lock = new LockInfo { RunId = runId, Host = host, AcquiredAt = now, ExpiresAt = now + ttl };

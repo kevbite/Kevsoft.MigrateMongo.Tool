@@ -29,4 +29,9 @@
     <ProjectReference Include="..\..\src\Kevsoft.MigrateMongo.Tool\Kevsoft.MigrateMongo.Tool.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The store contract, run against the engine tests' store here and MongoMigrationStore in the other test project. -->
+    <Compile Include="..\Shared\MigrationStoreContract.cs" Link="Shared\MigrationStoreContract.cs" />
+  </ItemGroup>
+
 </Project>
