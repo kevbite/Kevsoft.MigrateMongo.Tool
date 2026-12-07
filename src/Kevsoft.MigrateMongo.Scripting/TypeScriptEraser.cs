@@ -1577,18 +1577,13 @@ internal static class TypeScriptEraser
         private void Unary()
         {
             EnsureStack();
-            if (_tok.Kind == Kind.Punctuator && (At("!") || At("~") || At("+") || At("-") || At("++") || At("--")))
-            {
-                Next();
-                Unary();
-                return;
-            }
 
-            if (AtId("delete") || AtId("void") || AtId("typeof") || AtId("await"))
+            // Prefix operators are read in a loop rather than by recursion: the JIT may turn that recursion into a tail
+            // call, so whether a long run of them ran out of stack would depend on how the method was compiled.
+            while ((_tok.Kind == Kind.Punctuator && (At("!") || At("~") || At("+") || At("-") || At("++") || At("--")))
+                || AtId("delete") || AtId("void") || AtId("typeof") || AtId("await"))
             {
                 Next();
-                Unary();
-                return;
             }
 
             if (At("<"))
@@ -2126,14 +2121,14 @@ internal static class TypeScriptEraser
         private void TypeOperator(bool noConditional)
         {
             EnsureStack();
-            var peek = Peek();
-            if ((AtId("keyof") || AtId("unique") || AtId("readonly")) && CanStartType(peek))
+
+            // A loop for the same reason as Unary's prefix operators.
+            while ((AtId("keyof") || AtId("unique") || AtId("readonly")) && CanStartType(Peek()))
             {
                 Next();
-                TypeOperator(noConditional);
-                return;
             }
 
+            var peek = Peek();
             if (AtId("infer") && peek.Kind == Kind.Identifier)
             {
                 ExpectId("infer");

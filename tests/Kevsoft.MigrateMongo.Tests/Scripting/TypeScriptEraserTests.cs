@@ -223,8 +223,6 @@ public sealed class TypeScriptEraserTests
     [InlineData("(", ")")]
     [InlineData("[", "]")]
     [InlineData("{a:", "}")]
-    [InlineData("!", "")]
-    [InlineData("-", "")]
     [InlineData("a**", "")]
     [InlineData("new ", "")]
     [InlineData("x=>", "")]
@@ -240,10 +238,33 @@ public sealed class TypeScriptEraserTests
         error.Message.ShouldContain("nested too deeply");
     }
 
+    /// <summary>
+    /// Prefix operators are read in a loop, so any number of them is fine: whether recursion ran out of stack would depend
+    /// on whether the JIT had turned it into a tail call (on .NET 11 it can).
+    /// </summary>
+    [Theory]
+    [InlineData("!")]
+    [InlineData("- ")]
+    [InlineData("typeof ")]
+    [InlineData("await ")]
+    public void Any_number_of_prefix_operators_is_read(string op)
+    {
+        var source = "let x = " + string.Concat(Enumerable.Repeat(op, 1_000_000)) + "1;";
+
+        TypeScriptEraser.Erase(source, "test.ts").ShouldBe(source);
+    }
+
+    [Fact]
+    public void Any_number_of_prefix_type_operators_is_read()
+    {
+        var source = "let x: " + string.Concat(Enumerable.Repeat("keyof ", 1_000_000)) + "T;";
+
+        TypeScriptEraser.Erase(source, "test.ts").ShouldBe("let x" + new string(' ', source.Length - "let x;".Length) + ";");
+    }
+
     [Theory]
     [InlineData("let x: ", "", "Array<", ">")]
     [InlineData("let x: ", "", "(", ")")]
-    [InlineData("let x: ", "", "keyof ", "")]
     [InlineData("let ", " = 1", "[", "]")]
     [InlineData("if (a) ", "", "if (a) ", "")]
     [InlineData("", "", "{", "}")]
