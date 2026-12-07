@@ -105,6 +105,10 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
 
     private async Task PreparePackagesAsync()
     {
+        // Each target framework's tests run in their own process, at the same time, and take turns here: packing builds
+        // the same projects into the same bin and obj folders.
+        await using var turn = await TestProcess.LockAsync(Path.Combine(ArtifactsDirectory, "packages.lock"), TimeSpan.FromMinutes(30));
+
         var version = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_VERSION");
         var feed = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_FEED");
         if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(feed))
@@ -129,7 +133,8 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
         PackageVersion = version;
         PackageFeed = Path.GetFullPath(feed);
 
-        var toolDirectory = Path.Combine(ArtifactsDirectory, "tool", version);
+        // One per target framework: with MIGRATE_MONGO_PACKAGE_VERSION set, they all install the same version.
+        var toolDirectory = Path.Combine(ArtifactsDirectory, "tool", version, TestProcess.TargetFramework);
         if (Directory.Exists(toolDirectory))
         {
             Directory.Delete(toolDirectory, recursive: true);

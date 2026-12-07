@@ -45,4 +45,65 @@ public sealed class ScriptRunSourceResolverTests : IDisposable
 
         sink.Events.ShouldContain(e => e.Type == EventTypes.Log && e.Level == "warning" && e.Message!.StartsWith("No migrations or collection definitions were found in "));
     }
+
+    [Fact]
+    public async Task An_empty_scripts_setting_ends_in_a_failed_result()
+    {
+        var sink = new RecordingSink();
+
+        var result = await RunUpAsync("", sink);
+
+        result.ExitCode.ShouldBe(ExitCodes.Failure);
+        result.Message.ShouldStartWith("ArgumentException: ");
+        sink.Events.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_missing_scripts_folder_ends_in_a_failed_result()
+    {
+        var missing = Path.Combine(_folder.Root, "missing");
+
+        var result = await RunUpAsync(missing, new RecordingSink());
+
+        (result.ExitCode, result.Message).ShouldBe((ExitCodes.Failure, $"The scripts folder '{missing}' was not found."));
+    }
+
+    [Fact]
+    public async Task An_unreadable_script_ends_in_a_failed_result()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix file modes only.");
+            return;
+        }
+
+        _folder.Write("migrations/20260101000000-locked.js", "export async function up(db) {}");
+        var file = Path.Combine(_folder.Root, "migrations", "20260101000000-locked.js");
+        File.SetUnixFileMode(file, UnixFileMode.None);
+        Assert.SkipWhen(CanRead(file), "This user can read any file.");
+
+        var result = await RunUpAsync(_folder.Root, new RecordingSink());
+
+        result.ExitCode.ShouldBe(ExitCodes.Failure);
+        result.Message.ShouldStartWith("UnauthorizedAccessException: ");
+        result.Message.ShouldContain("20260101000000-locked.js");
+    }
+
+    /// <summary>What the tool's runner does with a protocol request, up to the result event it writes.</summary>
+    private static Task<CommandResult> RunUpAsync(string scripts, RecordingSink sink) =>
+        MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app", Scripts = scripts },
+            null, new MigrateMongoRunnerOptions { SourceResolver = new ScriptRunSourceResolver() }, null, sink, TestContext.Current.CancellationToken);
+
+    private static bool CanRead(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }

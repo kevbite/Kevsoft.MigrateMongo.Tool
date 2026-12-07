@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -204,9 +205,15 @@ public static class MigrateMongoRunner
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
                     // Before the tunnel opens, so a config this runner can't run fails without connecting anywhere.
-                    var source = ResolveSource(config, options, entryAssembly);
-                    using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct).ConfigureAwait(false);
-                    result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, source, options, sink, ct).ConfigureAwait(false);
+                    if (TryResolveSource(config, options, entryAssembly, out var source, out var failure))
+                    {
+                        using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct).ConfigureAwait(false);
+                        result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, source, options, sink, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result = failure;
+                    }
                 }
                 catch (ConfigException e)
                 {
@@ -225,10 +232,30 @@ public static class MigrateMongoRunner
         return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token).ConfigureAwait(false);
     }
 
-    /// <summary>The one place a run's migration source is chosen.</summary>
-    /// <exception cref="ConfigException">This runner can't run the config.</exception>
-    private static RunSource ResolveSource(ResolvedConfig config, MigrateMongoRunnerOptions options, Assembly? entryAssembly) =>
-        (options.SourceResolver ?? new CompiledRunSourceResolver(options, entryAssembly)).Resolve(config);
+    /// <summary>
+    /// The one place a run's migration source is chosen. When this runner can't run the config, or the source can't be
+    /// created, <paramref name="failure"/> is the run's result, so the caller still reports one.
+    /// </summary>
+    private static bool TryResolveSource(
+        ResolvedConfig config,
+        MigrateMongoRunnerOptions options,
+        Assembly? entryAssembly,
+        [NotNullWhen(true)] out RunSource? source,
+        [NotNullWhen(false)] out CommandResult? failure)
+    {
+        try
+        {
+            source = (options.SourceResolver ?? new CompiledRunSourceResolver(options, entryAssembly)).Resolve(config);
+            failure = null;
+            return true;
+        }
+        catch (Exception e)
+        {
+            source = null;
+            failure = new CommandResult { ExitCode = ExitCodes.Failure, Message = e is ConfigException ? e.Message : $"{e.GetType().Name}: {e.Message}" };
+            return false;
+        }
+    }
 
     private static async Task<IMongoTunnel?> OpenTunnelAsync(
         ResolvedConfig config,
@@ -277,14 +304,9 @@ public static class MigrateMongoRunner
         IMigrationEventSink sink,
         CancellationToken cancellationToken)
     {
-        RunSource source;
-        try
+        if (!TryResolveSource(config, options, entryAssembly, out var source, out var failure))
         {
-            source = ResolveSource(config, options, entryAssembly);
-        }
-        catch (ConfigException e)
-        {
-            return new CommandResult { ExitCode = ExitCodes.Failure, Message = e.Message };
+            return failure;
         }
 
         return await ExecuteAsync(command, arguments, config, tool, source, options, sink, cancellationToken).ConfigureAwait(false);
