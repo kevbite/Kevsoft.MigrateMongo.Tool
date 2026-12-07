@@ -326,6 +326,17 @@ jobs:
           node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm --commit "$GITHUB_SHA"
           ls artifacts/npm/tarballs
 
+      # The launcher in the tarball that's published must start with exactly "#!/usr/bin/env node" and a line feed: a
+      # carriage return there makes Linux and macOS look for a program called "node\r".
+      - name: Check the packed launcher's shebang
+        run: |
+          tar -xzf artifacts/npm/tarballs/kevsoft-migrate-mongo-[0-9]*.tgz -C "$RUNNER_TEMP" package/bin/migrate-mongo.js
+          if ! cmp -n 20 "$RUNNER_TEMP/package/bin/migrate-mongo.js" <(printf '#!/usr/bin/env node\n'); then
+            echo "::error::The packed bin/migrate-mongo.js doesn't start with #!/usr/bin/env node and a line feed:"
+            head -n 1 "$RUNNER_TEMP/package/bin/migrate-mongo.js" | od -c
+            exit 1
+          fi
+
       # A Node-only project: no .NET, the binary from npm, TypeScript migrations run against MongoDB.
       - name: Run TypeScript migrations from the packages
         run: |
@@ -367,6 +378,9 @@ jobs:
           path: artifacts/npm/tarballs/*.tgz
           if-no-files-found: error
 
+  # Installs the packed packages into a new project as a user would and runs the tool through the launcher
+  # (.github/scripts/npm-install-test.sh): with npm on every platform, and with Yarn 1 and pnpm, which choose the
+  # platform package their own way (Yarn 1 ignores libc), on Linux (glibc and musl), Windows and macOS.
   npm-install:
     name: npm install (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
@@ -376,15 +390,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: linux-x64, platform: linux-x64, os: ubuntu-latest }
-          - { rid: linux-arm64, platform: linux-arm64, os: ubuntu-24.04-arm }
-          - { rid: win-x64, platform: win32-x64, os: windows-latest }
-          - { rid: win-arm64, platform: win32-arm64, os: windows-11-arm }
-          - { rid: osx-x64, platform: darwin-x64, os: macos-15-intel }
-          - { rid: osx-arm64, platform: darwin-arm64, os: macos-latest }
-          - { rid: linux-musl-x64, platform: linux-x64-musl, os: ubuntu-latest, alpine: true }
-          - { rid: linux-musl-arm64, platform: linux-arm64-musl, os: ubuntu-24.04-arm, alpine: true }
+          - { rid: linux-x64, platform: linux-x64, os: ubuntu-latest, managers: npm yarn pnpm }
+          - { rid: linux-arm64, platform: linux-arm64, os: ubuntu-24.04-arm, managers: npm }
+          - { rid: win-x64, platform: win32-x64, os: windows-latest, managers: npm yarn pnpm }
+          - { rid: win-arm64, platform: win32-arm64, os: windows-11-arm, managers: npm }
+          - { rid: osx-x64, platform: darwin-x64, os: macos-15-intel, managers: npm }
+          - { rid: osx-arm64, platform: darwin-arm64, os: macos-latest, managers: npm yarn pnpm }
+          - { rid: linux-musl-x64, platform: linux-x64-musl, os: ubuntu-latest, managers: npm yarn pnpm, alpine: true }
+          - { rid: linux-musl-arm64, platform: linux-arm64-musl, os: ubuntu-24.04-arm, managers: npm, alpine: true }
+    env:
+      MANAGERS: ${{ matrix.managers }}
+      PLATFORM: ${{ matrix.platform }}
+      EXPECTED: (${{ matrix.rid }}; aot)
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ !matrix.alpine }}
         with:
@@ -395,30 +417,26 @@ jobs:
           name: npm
           path: tarballs
 
-      - name: Write the install script
-        shell: bash
-        run: |
-          cat > install.sh <<'EOF'
-          set -e
-          mkdir demo && cd demo
-          npm init -y > /dev/null
-          npm install --no-audit --no-fund -D ../tarballs/kevsoft-migrate-mongo-[0-9]*.tgz ../tarballs/kevsoft-migrate-mongo-$1-[0-9]*.tgz
-          npx migrate-mongo version | tee version.txt
-          grep -qF "($2; aot)" version.txt
-          npx kevsoft-migrate-mongo init --js
-          npx migrate-mongo create AddUsers
-          npm install --no-audit --no-fund
-          npm run typecheck
-          EOF
-
-      - name: Install and run the package
+      - name: Install and run the packages
         if: ${{ !matrix.alpine }}
         shell: bash
-        run: bash install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+        run: |
+          for manager in $MANAGERS; do
+            echo "::group::$manager"
+            sh .github/scripts/npm-install-test.sh "$manager" tarballs "$PLATFORM" "$EXPECTED"
+            echo "::endgroup::"
+          done
 
-      - name: Install and run the package (Alpine)
+      - name: Install and run the packages (Alpine)
         if: ${{ matrix.alpine }}
-        run: docker run --rm -v "$PWD:/w" -w /w node:22-alpine sh install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e MANAGERS -e PLATFORM -e EXPECTED node:22-alpine sh -c '
+            set -e
+            for manager in $MANAGERS; do
+              echo "::group::$manager"
+              sh .github/scripts/npm-install-test.sh "$manager" tarballs "$PLATFORM" "$EXPECTED"
+              echo "::endgroup::"
+            done'
 
   install-script:
     name: Install script (${{ matrix.rid }})

@@ -87,6 +87,12 @@ test('a relative MIGRATE_MONGO_BINARY_PATH is the file in the current directory,
     /MIGRATE_MONGO_BINARY_PATH is set to custom-binary, which doesn't exist\./);
 });
 
+test('the launcher\'s first line is exactly the shebang, ending in a line feed', () => {
+  // A carriage return there (a CRLF checkout) makes Linux and macOS look for a program called "node\r".
+  const start = readFileSync(launcher).subarray(0, 20).toString('latin1');
+  assert.equal(start, '#!/usr/bin/env node\n');
+});
+
 // Node stands in for the binary: the launcher runs `node <args>`, so `-e` scripts show what the binary received.
 function runLauncher(args) {
   return spawnSync(process.execPath, [launcher, ...args], {
