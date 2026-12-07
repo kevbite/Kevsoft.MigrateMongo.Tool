@@ -16,8 +16,8 @@ public sealed class TrackedIndexTests(IntegrationEnvironment environment)
 
         await collection.CreateIndexAsync(new CreateIndexModel<BsonDocument>(
             Builders<BsonDocument>.IndexKeys.Text("title"),
-            new CreateIndexOptions<BsonDocument> { Name = "search", Unique = false, DefaultLanguage = "french", LanguageOverride = "lang", TextIndexVersion = 3 }));
-        await collection.CreateIndexAsync(new BsonDocument { { "key", new BsonDocument("code", 1) }, { "name", "by_code" }, { "sparse", true } });
+            new CreateIndexOptions<BsonDocument> { Name = "search", Unique = false, DefaultLanguage = "french", LanguageOverride = "lang", TextIndexVersion = 3 }), cancellationToken: TestContext.Current.CancellationToken);
+        await collection.CreateIndexAsync(new BsonDocument { { "key", new BsonDocument("code", 1) }, { "name", "by_code" }, { "sparse", true } }, TestContext.Current.CancellationToken);
 
         results.Operations.Select(o => (o.Kind, o.Statement)).ShouldBe([
             ("createIndex", new BsonDocument

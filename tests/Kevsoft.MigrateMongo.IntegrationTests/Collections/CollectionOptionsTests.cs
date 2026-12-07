@@ -46,7 +46,7 @@ public sealed class CollectionOptionsTests(IntegrationEnvironment environment)
     {
         await using var mongo = new CollectionHarness(environment);
         await mongo.ApplyAsync(CollectionHarness.Define<BsonDocument>(c => c.Indexes.Add(k => k.Ascending("status"))));
-        await mongo.Collection().InsertOneAsync(new BsonDocument("status", "new"));
+        await mongo.Collection().InsertOneAsync(new BsonDocument("status", "new"), cancellationToken: TestContext.Current.CancellationToken);
 
         var capped = CollectionHarness.Define<BsonDocument>(c =>
         {
@@ -66,7 +66,7 @@ public sealed class CollectionOptionsTests(IntegrationEnvironment environment)
     {
         await using var mongo = new CollectionHarness(environment);
         await mongo.ApplyAsync(CollectionHarness.Define<BsonDocument>(c => c.Indexes.Add(k => k.Ascending("status"))));
-        await mongo.Collection().InsertOneAsync(new BsonDocument("status", "new"));
+        await mongo.Collection().InsertOneAsync(new BsonDocument("status", "new"), cancellationToken: TestContext.Current.CancellationToken);
 
         var capped = CollectionHarness.Define<BsonDocument>(c =>
         {
@@ -79,7 +79,7 @@ public sealed class CollectionOptionsTests(IntegrationEnvironment environment)
 
         Options(mongo).ShouldBe(BsonDocument.Parse("{ capped: true, size: 1000000 }"));
         mongo.Indexes().Keys.ShouldBe(["_id_", "status_1"], ignoreOrder: true);
-        mongo.Collection().CountDocuments(FilterDefinition<BsonDocument>.Empty).ShouldBe(1);
+        mongo.Collection().CountDocuments(FilterDefinition<BsonDocument>.Empty, cancellationToken: TestContext.Current.CancellationToken).ShouldBe(1);
         mongo.Operations().ShouldBe(["runCommand", "createIndex"]);
     }
 
@@ -221,7 +221,7 @@ public sealed class CollectionOptionsTests(IntegrationEnvironment environment)
     public async Task Change_stream_pre_and_post_images_are_turned_on_and_off_and_left_alone_when_undeclared()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Database.CreateCollectionAsync(CollectionHarness.Things);
+        await mongo.Database.CreateCollectionAsync(CollectionHarness.Things, cancellationToken: TestContext.Current.CancellationToken);
 
         var on = CollectionHarness.Define<BsonDocument>(c => c.Options.ChangeStreamPreAndPostImages());
         CollectionHarness.Changes(await mongo.PlanAsync(on)).ShouldBe(["modify-collection changeStreamPreAndPostImages"]);

@@ -36,18 +36,18 @@ public sealed class ScriptMigrationTests(IntegrationEnvironment environment)
             BsonDocument.Parse("""{ "_id": "cat", "email": "cat@example.com", "roles": ["reader"] }"""),
         ]);
         workspace.Find("roles").Select(r => r["_id"].AsString).ShouldBe(["admin", "reader"]);
-        var userIndex = workspace.Database.GetCollection<BsonDocument>("users").Indexes.List().ToList().Single(i => i["name"] == "email_unique");
+        var userIndex = workspace.Database.GetCollection<BsonDocument>("users").Indexes.List(TestContext.Current.CancellationToken).ToList(cancellationToken: TestContext.Current.CancellationToken).Single(i => i["name"] == "email_unique");
         userIndex["unique"].AsBoolean.ShouldBeTrue();
 
-        var orders = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "orders") }).Single();
+        var orders = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "orders") }, TestContext.Current.CancellationToken).Single(cancellationToken: TestContext.Current.CancellationToken);
         orders["options"]["validator"].ShouldBe(BsonDocument.Parse("""{ "$jsonSchema": { "bsonType": "object", "required": ["customerId", "reference"] } }"""));
         orders["options"]["validationLevel"].AsString.ShouldBe("moderate");
-        var orderIndexes = workspace.Database.GetCollection<BsonDocument>("orders").Indexes.List().ToList().ToDictionary(i => i["name"].AsString);
+        var orderIndexes = workspace.Database.GetCollection<BsonDocument>("orders").Indexes.List(TestContext.Current.CancellationToken).ToList(cancellationToken: TestContext.Current.CancellationToken).ToDictionary(i => i["name"].AsString);
         orderIndexes.Keys.Order(StringComparer.Ordinal).ShouldBe(["_id_", "customerId_1_createdAt_-1", "expiresAt_1", "reference_unique"]);
         orderIndexes["expiresAt_1"]["expireAfterSeconds"].ToInt64().ShouldBe(30 * 24 * 60 * 60);
         orderIndexes["reference_unique"]["unique"].AsBoolean.ShouldBeTrue();
 
-        var openOrders = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "open_orders") }).Single();
+        var openOrders = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "open_orders") }, TestContext.Current.CancellationToken).Single(cancellationToken: TestContext.Current.CancellationToken);
         openOrders["type"].AsString.ShouldBe("view");
         openOrders["options"]["viewOn"].AsString.ShouldBe("orders");
         openOrders["options"]["pipeline"].ShouldBe(BsonArray.Create(new[]

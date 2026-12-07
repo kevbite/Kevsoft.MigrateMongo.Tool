@@ -88,7 +88,7 @@ public sealed class HostingTests(IntegrationEnvironment environment)
     {
         await using var workspace = await AppWorkspaceAsync();
         // SeedDefaults inserts the "admin" role, so an existing one makes it fail with a duplicate key error.
-        await workspace.Database.GetCollection<BsonDocument>("roles").InsertOneAsync(new BsonDocument("_id", "admin"));
+        await workspace.Database.GetCollection<BsonDocument>("roles").InsertOneAsync(new BsonDocument("_id", "admin"), cancellationToken: TestContext.Current.CancellationToken);
 
         var run = await RunAppAsync(workspace);
 
