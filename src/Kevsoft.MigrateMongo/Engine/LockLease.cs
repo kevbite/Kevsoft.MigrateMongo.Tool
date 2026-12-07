@@ -15,7 +15,9 @@ namespace Kevsoft.MigrateMongo.Engine;
 /// so a renewal that fails, throws or never answers can't keep the run going after another run could have taken the lock.
 /// </para>
 /// <para>
-/// A renewal that fails is retried after half the usual wait; the store saying the lock is someone else's loses it at once.
+/// Renewals are sent a third of the TTL apart, timed from when each successful one was sent, so a store that's slow to
+/// answer still gets a third of the TTL for every renewal. A renewal that fails is retried after half the usual wait; the
+/// store saying the lock is someone else's loses it at once.
 /// </para>
 /// </remarks>
 internal sealed class LockLease : IAsyncDisposable
@@ -133,8 +135,11 @@ internal sealed class LockLease : IAsyncDisposable
         string? failure = null;
         while (true)
         {
-            // After a failure, try again sooner, so there's time for another attempt before the deadline.
-            var wait = Min(failure is null ? interval : interval / 2, deadline - _time.GetElapsedTime(_renewed));
+            // The next renewal is due a third of the TTL after the last successful one was sent, however long that took to
+            // answer: waiting a full third from the answer would leave a slow store less time each round. After a failure,
+            // try again sooner, so there's time for another attempt before the deadline.
+            var sinceRenewed = _time.GetElapsedTime(_renewed);
+            var wait = Min(failure is null ? interval - sinceRenewed : interval / 2, deadline - sinceRenewed);
             try
             {
                 if (wait > TimeSpan.Zero)
