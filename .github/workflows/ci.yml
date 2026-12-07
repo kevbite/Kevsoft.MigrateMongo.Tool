@@ -40,6 +40,12 @@ jobs:
             10.0.x
             11.0.x
 
+      # The unit tests compare the TypeScript eraser with Node.js's type stripping (module.stripTypeScriptTypes, Node
+      # 22.15+ and 24+). Locally they're skipped without Node.js; with CI set, as here, they fail instead.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
       - name: Build
         run: dotnet build Kevsoft.MigrateMongo.slnx -c Release
 
@@ -108,6 +114,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # The unit tests compare the TypeScript eraser with Node.js's type stripping (module.stripTypeScriptTypes, Node
+      # 22.15+ and 24+). Locally they're skipped without Node.js; with CI set, as here, they fail instead.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
       - name: Resolve the MongoDB.Driver version
         id: driver
