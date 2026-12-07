@@ -87,6 +87,9 @@ internal static class ScriptSource
         $"throw new Error(`require('${{specifier}}') isn't supported: CommonJS migrations can only require('{ScriptModule.Name}'). Use an ES module (import) to share code between scripts.`); }}; " +
         source + "\nexport default module.exports;\n";
 
+    /// <summary>The error for code nested deeper than the parser's stack can take.</summary>
+    public const string NestedTooDeeply = "The code is nested too deeply to read. Split the expression or statement up.";
+
     private static Module Parse(Parser parser, string source, string file)
     {
         try
@@ -96,6 +99,10 @@ internal static class ScriptSource
         catch (ParseErrorException e)
         {
             throw new ScriptException($"{file}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
+        }
+        catch (InsufficientExecutionStackException e)
+        {
+            throw new ScriptException($"{file}: {NestedTooDeeply}", e);
         }
     }
 }

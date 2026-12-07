@@ -168,6 +168,19 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         error.Message.ShouldContain("Maximum call stack size exceeded");
     }
 
+    [Theory]
+    [InlineData("migrations/1-deep.js")]
+    [InlineData("migrations/1-deep.ts")]
+    public async Task Deeply_nested_code_fails_loading_with_the_file_named(string file)
+    {
+        _folder.Write(file, "const x = " + new string('(', 200_000) + "1" + new string(')', 200_000) + ";\nexport async function up() {}");
+
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
+
+        error.Message.ShouldStartWith(file + ":");
+        error.Message.ShouldContain("nested too deeply");
+    }
+
     [Fact]
     public async Task Helpers_can_be_imported_from_inside_the_root()
     {
