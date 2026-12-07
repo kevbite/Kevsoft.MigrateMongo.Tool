@@ -7,7 +7,7 @@
 | Image | Contains | Use it to |
 |---|---|---|
 | `ghcr.io/kevbite/migrate-mongo:<version>` | The tool on the .NET 11 SDK. | Build and run your migrations project, like the installed tool. A `global.json` that pins an older SDK won't work in it. |
-| `ghcr.io/kevbite/migrate-mongo:<version>-bundle` | The tool without .NET. | Run [bundles](./Bundles.md) with `--runner`, or [JavaScript migrations](./JavaScript-Migrations.md#running-in-docker). It can't build a project, so with a `project` and without `--runner` it stops and asks for one. |
+| `ghcr.io/kevbite/migrate-mongo:<version>-bundle` | The tool on Ubuntu chiseled: no .NET, no shell and no package manager. | Run [bundles](./Bundles.md) with `--runner`, or [JavaScript migrations](./JavaScript-Migrations.md#running-in-docker). It can't build a project, so with a `project` and without `--runner` it stops and asks for one. |
 
 ## Running it
 
@@ -15,10 +15,11 @@ The working directory is `/src`, so mount your repository there. Pass connection
 
 ### With the SDK image
 
-Run it as your user so build output in the mount isn't owned by root:
+The SDK image builds your project in the mount, so on Linux run it as yourself (see
+[users and mounted folders](#users-and-mounted-folders)):
 
 ```bash
-docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" \
   -e PROD_MONGODB_URL ghcr.io/kevbite/migrate-mongo:0.2.0 up --env prod
 ```
 
@@ -41,6 +42,25 @@ docker run --rm -v "$PWD:/src" -e PROD_MONGODB_URL \
 
 The bundle must be built for Linux (`-r linux-x64` or `-r linux-arm64`).
 
+## Users and mounted folders
+
+Both images run as `app` (UID 1654), not root. `HOME` is `/tmp`, so the .NET CLI and NuGet have somewhere to write
+whichever user the container runs as, including a UID the image doesn't know.
+
+On Linux, a mounted folder keeps the owner and permissions it has on the host, so `app` can read your repository but
+can't write to it. Run the container as yourself with `--user "$(id -u):$(id -g)"` for anything that writes there:
+
+- the SDK image, which builds your project and writes `bin` and `obj` next to it;
+- `init` and `create`, which write files.
+
+What they write is then owned by you. Commands that only read, such as `up` with JavaScript migrations or a bundle in the
+`-bundle` image, work as `app` with no `--user`. Docker Desktop on macOS, and on Windows for a folder on a Windows drive,
+lets the container write to a mounted folder whatever its user, so `--user` isn't needed there.
+
+To run as root, as the images did before, pass `--user root`, or put `USER root` in an image built `FROM` one of them.
+The `-bundle` image has no shell or package manager, so nothing can be installed in it; if you need more tools, build
+your own image on another base and copy the `migrate-mongo` binary in.
+
 ## JavaScript and TypeScript projects
 
 A project with [`scripts`](../reference/Configuration.md#project-and-connection) in its config runs entirely in the
@@ -48,7 +68,7 @@ A project with [`scripts`](../reference/Configuration.md#project-and-connection)
 TypeScript is run as it is, without compiling. Mount the folder holding `migrate-mongo.yaml` at `/src`:
 
 ```bash
-alias migrate-mongo='docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" -e HOME=/tmp -e MONGODB_URL \
+alias migrate-mongo='docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" -e MONGODB_URL \
   ghcr.io/kevbite/migrate-mongo:0.2.0-bundle'
 
 migrate-mongo status
@@ -57,8 +77,8 @@ migrate-mongo up
 migrate-mongo down
 ```
 
-`--user` keeps files written by `init` and `create` owned by you rather than root; it can be left out for commands that
-only read, such as `up`.
+`--user` lets `init` and `create` write to the folder on Linux, and leaves what they write owned by you; it can be left
+out for commands that only read, such as `up` (see [users and mounted folders](#users-and-mounted-folders)).
 
 ### Setting up without Node.js
 
