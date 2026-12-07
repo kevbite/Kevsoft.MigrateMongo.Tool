@@ -25,11 +25,11 @@ internal sealed class BundleCommand(ToolEnvironment environment, ToolOutput outp
         var outputDirectory = Path.GetFullPath(invocation.Output ?? "bundle", environment.WorkingDirectory);
         var projectFile = ToolConfig.ResolveProjectFile(configPath, config);
         var runtimeIdentifier = invocation.RuntimeIdentifier ?? RuntimeInformation.RuntimeIdentifier;
-        var assemblyName = await DotnetCli.GetProjectPropertyAsync(projectFile, "AssemblyName", configDirectory, cancellationToken);
+        var assemblyName = await new DotnetCli(environment, output).GetProjectPropertyAsync(projectFile, "AssemblyName", configDirectory, cancellationToken);
 
         output.Progress.Muted($"Publishing {environment.Relative(projectFile)} for {runtimeIdentifier}…");
         var started = environment.Time.GetTimestamp();
-        var result = await ProcessRunner.RunAsync(
+        var result = await environment.Processes.RunAsync(
             ProcessRunner.DotnetHost,
             [
                 "publish", projectFile, "-c", "Release", "-r", runtimeIdentifier, "--self-contained", "true",
@@ -63,7 +63,7 @@ internal sealed class BundleCommand(ToolEnvironment environment, ToolOutput outp
         // A bundle for this machine can be checked straight away; one for another platform can't run here.
         if (string.Equals(runtimeIdentifier, RuntimeInformation.RuntimeIdentifier, StringComparison.OrdinalIgnoreCase))
         {
-            var handshake = await RunnerProcess.HandshakeAsync(executable, [], outputDirectory, cancellationToken);
+            var handshake = await new RunnerProcess(environment, output).HandshakeAsync(executable, [], outputDirectory, cancellationToken);
             output.Progress.Muted($"Bundle: Kevsoft.MigrateMongo {handshake.Library} · MongoDB.Driver {handshake.Driver} · .NET {handshake.Runtime}");
         }
 

@@ -10,9 +10,9 @@ namespace Kevsoft.MigrateMongo.Tool;
 /// </summary>
 internal sealed class RunnerProcess(ToolEnvironment environment, ToolOutput output)
 {
-    public static async Task<HandshakeInfo> HandshakeAsync(string fileName, string[] prefix, string workingDir, CancellationToken cancellationToken)
+    public async Task<HandshakeInfo> HandshakeAsync(string fileName, string[] prefix, string workingDir, CancellationToken cancellationToken)
     {
-        var result = await ProcessRunner.RunAsync(fileName, [.. prefix, ProtocolVersions.HandshakeArgument], workingDir, cancellationToken);
+        var result = await environment.Processes.RunAsync(fileName, [.. prefix, ProtocolVersions.HandshakeArgument], workingDir, cancellationToken);
         var line = result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .LastOrDefault(l => l.StartsWith('{'));
         HandshakeInfo? handshake = null;
@@ -41,18 +41,11 @@ internal sealed class RunnerProcess(ToolEnvironment environment, ToolOutput outp
         string workingDir,
         CancellationToken cancellationToken)
     {
-        var info = ProcessRunner.StartInfo(fileName, [.. prefix, ProtocolVersions.ProtocolArgument, protocol.ToString(CultureInfo.InvariantCulture)], workingDir);
-        info.RedirectStandardInput = true;
-
-        using var process = ProcessRunner.Start(info);
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                environment.Error.WriteLine(e.Data);
-            }
-        };
-        process.BeginErrorReadLine();
+        using var process = environment.Processes.Start(
+            fileName,
+            [.. prefix, ProtocolVersions.ProtocolArgument, protocol.ToString(CultureInfo.InvariantCulture)],
+            workingDir,
+            environment.Error.WriteLine);
 
         await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, ProtocolJsonContext.Default.RunnerRequest));
         await process.StandardInput.FlushAsync(CancellationToken.None);
@@ -113,11 +106,11 @@ internal sealed class RunnerProcess(ToolEnvironment environment, ToolOutput outp
         {
         }
 
-        await process.WaitForExitAsync(CancellationToken.None);
+        var exitCode = await process.WaitForExitAsync(CancellationToken.None);
 
         if (result is null)
         {
-            throw new ToolException(ExitCodes.Failure, $"The runner exited unexpectedly with code {process.ExitCode} without reporting a result.");
+            throw new ToolException(ExitCodes.Failure, $"The runner exited unexpectedly with code {exitCode} without reporting a result.");
         }
 
         return result.ExitCode;

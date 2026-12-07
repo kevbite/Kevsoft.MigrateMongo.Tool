@@ -3,14 +3,18 @@ using Kevsoft.MigrateMongo.Cli;
 namespace Kevsoft.MigrateMongo.Tool;
 
 /// <summary>
-/// What the tool's commands take from the machine they run on: the working directory, the clock, the console and the
-/// target framework for a new C# project. <see cref="ForProcess"/> is this process's; tests make their own.
+/// What the tool's commands take from the machine they run on: the working directory, the clock, the console, the
+/// programs they run (dotnet and runners) and the target framework for a new C# project. <see cref="ForProcess"/> is
+/// this process's; tests make their own.
 /// </summary>
 internal sealed class ToolEnvironment
 {
     public required string WorkingDirectory { get; init; }
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>Runs dotnet and runners.</summary>
+    public IProcessHost Processes { get; init; } = ProcessRunner.Host;
 
     /// <summary>Standard output.</summary>
     public TextWriter Output { get; init; } = TextWriter.Null;
