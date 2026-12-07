@@ -57,7 +57,9 @@ internal static partial class Redact
 
     /// <summary>
     /// Text (an error message, an exception's details) with every <c>mongodb://</c> or <c>mongodb+srv://</c> connection
-    /// string in it passed through <see cref="ConnectionString"/>. A connection string runs to the next white space.
+    /// string in it passed through <see cref="ConnectionString"/>. A connection string runs to the next white space, unless
+    /// an <c>@</c> follows later on the same line (before any other connection string): a password may hold spaces, so
+    /// everything up to that <c>@</c> is taken as its user name and password.
     /// </summary>
     public static string ConnectionStrings(string text)
     {
@@ -114,6 +116,10 @@ internal static partial class Redact
     [GeneratedRegex("[^&;]+", RegexOptions.CultureInvariant)]
     private static partial Regex OptionPattern();
 
-    [GeneratedRegex(@"mongodb(\+srv)?://\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Up to the last @ on the line that comes before another connection string, then to the next white space; or, with
+    // no such @, to the next white space.
+    [GeneratedRegex(
+        @"mongodb(\+srv)?://(?:(?:(?!mongodb(\+srv)?://)[^\r\n])*@\S*|\S+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ConnectionStringPattern();
 }

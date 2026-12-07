@@ -50,6 +50,9 @@ public sealed class RedactTests
 
         Redact.ConnectionStrings(text).ShouldBe("Couldn't reach mongodb://<redacted>@db1/app (timed out); tried MONGODB+SRV://<redacted>@cluster/ too.\nAt line 2.");
         Redact.ConnectionStrings("No connection string here.").ShouldBe("No connection string here.");
+        // White space in a password: everything up to the @ goes, not just the first word.
+        Redact.ConnectionStrings("Couldn't parse mongodb://deploy:sensitive password@db.internal/app (bad).")
+            .ShouldBe("Couldn't parse mongodb://<redacted>@db.internal/app (bad).");
         Redact.ConnectionStringsOrNull(null).ShouldBeNull();
     }
 
