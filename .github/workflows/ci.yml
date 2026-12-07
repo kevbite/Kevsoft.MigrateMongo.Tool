@@ -164,6 +164,12 @@ jobs:
           # Native AOT can't cross-compile from glibc to musl, so these build inside an Alpine container.
           - { rid: linux-musl-x64, os: ubuntu-latest, alpine: true }
           - { rid: linux-musl-arm64, os: ubuntu-24.04-arm, alpine: true }
+    env:
+      # The SDK image the musl builds run in, pinned by digest so a release is built with the SDK and packages CI tested.
+      # To update it, take the current digest of the tag, and the apk package versions below from the new image:
+      #   docker buildx imagetools inspect mcr.microsoft.com/dotnet/sdk:11.0-alpine --format '{{json .Manifest.Digest}}'
+      #   docker run --rm <image> sh -c 'apk update -q && apk policy clang22 build-base zlib-dev git'
+      ALPINE_SDK: mcr.microsoft.com/dotnet/sdk:11.0-alpine@sha256:52556c0fb9d0f609ae9aeab9efeeba96f4acc2f7038f7696f2235ccbdbb8e290 # 11.0.100, Alpine 3.24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,12 +190,14 @@ jobs:
           dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
           dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
 
+      # The toolchain at the versions the image's Alpine release has (~ allows its patch updates), listed in the log.
       - name: Publish and pack (Alpine)
         if: ${{ matrix.alpine }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e CI=true mcr.microsoft.com/dotnet/sdk:11.0-alpine sh -c '
+          docker run --rm -v "$PWD:/src" -w /src -e CI=true "$ALPINE_SDK" sh -c '
             set -e
-            apk add -q clang build-base zlib-dev git
+            apk add -q --no-cache "clang22~22.1" "build-base~0.5" "zlib-dev~1.4" "git~2.54"
+            apk info -v 2>/dev/null | grep -E "^(clang22|build-base|zlib-dev|git)-[0-9]"
             git config --global --add safe.directory /src
             dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
             dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
