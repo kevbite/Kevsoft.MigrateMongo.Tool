@@ -40,6 +40,10 @@ jobs:
             10.0.x
             11.0.x
 
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: build
+
       # The unit tests compare the TypeScript eraser with Node.js's type stripping (module.stripTypeScriptTypes, Node
       # 22.15+ and 24+). Locally they're skipped without Node.js; with CI set, as here, they fail instead.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -125,7 +129,14 @@ jobs:
 
       - name: Resolve the MongoDB.Driver version
         id: driver
-        run: echo "version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Its own entry per driver version: this job restores that driver on top of what the build job restores.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: driver-${{ steps.driver.outputs.version }}
 
       - name: Build and test against MongoDB.Driver ${{ steps.driver.outputs.version }}
         run: >-
@@ -183,6 +194,12 @@ jobs:
             10.0.x
             11.0.x
 
+      # The Alpine builds restore in the container, into this folder.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: aot-${{ matrix.rid }}
+          sdk: ${{ matrix.alpine && env.ALPINE_SDK || '' }}
+
       - name: Publish and pack
         if: ${{ !matrix.alpine }}
         shell: bash
@@ -194,14 +211,15 @@ jobs:
       - name: Publish and pack (Alpine)
         if: ${{ matrix.alpine }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e CI=true "$ALPINE_SDK" sh -c '
+          mkdir -p "$HOME/.nuget/packages"
+          docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.nuget/packages:/root/.nuget/packages" -e CI=true "$ALPINE_SDK" sh -c '
             set -e
             apk add -q --no-cache "clang22~22.1" "build-base~0.5" "zlib-dev~1.4" "git~2.54"
             apk info -v 2>/dev/null | grep -E "^(clang22|build-base|zlib-dev|git)-[0-9]"
             git config --global --add safe.directory /src
             dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
             dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
-            chown -R '"$(id -u):$(id -g)"' artifacts'
+            chown -R '"$(id -u):$(id -g)"' artifacts /root/.nuget/packages'
 
       # The binary runs, says it's the Native AOT build, and carries the MongoDB.Driver the tool ships with
       # (ToolMongoDriverVersion, not the libraries' floor): the release assets, npm packages and Docker images are all
@@ -541,6 +559,13 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # The test project's packages. The fixtures, the CI packages and the tool the tests install restore into their
+      # own folder (NUGET_PACKAGES in IntegrationEnvironment), which isn't cached: CI packages of the same version can
+      # come from different commits.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: integration
 
       - name: Use MongoDB.Driver ${{ matrix.driver }} in the fixtures
         run: |
