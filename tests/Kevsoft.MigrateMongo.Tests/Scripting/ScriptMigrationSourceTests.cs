@@ -110,6 +110,29 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         (await Checksum("const a = 1;\nconst b = 2;\nexport async function up() {}")).ShouldBe(await Checksum("const a = 1\nconst b = 2\nexport async function up() {}"));
     }
 
+    [Theory]
+    [InlineData("migrations/1-a.js")]
+    [InlineData("migrations/1-a.ts")]
+    public async Task Checksums_dont_change_with_line_endings_even_inside_template_literals(string file)
+    {
+        async Task<string> Checksum(string code)
+        {
+            using var folder = new ScriptFolder().Write(file, code);
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
+        }
+
+        // JavaScript reads a CR LF or a lone CR in a template literal as LF, so converting the file changes nothing that runs.
+        const string lf = "export async function up(db) {\n  await db.collection('a').insertOne({ text: `one\ntwo\nthree` });\n}\n";
+
+        var original = await Checksum(lf);
+
+        (await Checksum(lf.Replace("\n", "\r\n", StringComparison.Ordinal))).ShouldBe(original);
+        (await Checksum(lf.Replace("\n", "\r", StringComparison.Ordinal))).ShouldBe(original);
+        // An escaped line break is a different string from a real one, and so is a different one.
+        (await Checksum(lf.Replace("one\ntwo", "one\\r\\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+        (await Checksum(lf.Replace("one\ntwo", "one\n\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+    }
+
     [Fact]
     public async Task A_missing_root_is_an_error_rather_than_no_scripts()
     {
