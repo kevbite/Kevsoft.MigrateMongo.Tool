@@ -418,9 +418,10 @@ jobs:
           path: artifacts/npm/tarballs/*.tgz
           if-no-files-found: error
 
-  # Installs the packed packages into a new project as a user would and runs the tool through the launcher
-  # (.github/scripts/npm-install-test.sh): with npm on every platform, and with Yarn 1 and pnpm, which choose the
-  # platform package their own way (Yarn 1 ignores libc), on Linux (glibc and musl), Windows and macOS.
+  # Installs the packed packages into a new project as a user would, from a local registry that serves every platform's
+  # package, and runs the tool through the launcher (.github/scripts/npm-install-test.sh): with npm on every platform,
+  # and with Yarn 1 and pnpm, which choose the platform package their own way (Yarn 1 ignores libc), on Linux (glibc
+  # and musl), Windows and macOS.
   npm-install:
     name: npm install (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
