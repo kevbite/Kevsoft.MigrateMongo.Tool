@@ -164,11 +164,13 @@ public sealed class MigrationGenerator : IIncrementalGenerator
 
     /// <summary>
     /// SHA-256 over the type's tokens joined by single spaces, so whitespace and comment changes don't alter
-    /// the checksum but any code change does.
+    /// the checksum but any code change does. Line breaks inside tokens (verbatim, raw and multi-line interpolated
+    /// strings) count as LF, so checking a file out with CR LF line endings keeps its checksum. Only this type is
+    /// covered, not the code it calls.
     /// </summary>
     internal static string ComputeChecksum(TypeDeclarationSyntax syntax)
     {
-        var normalised = string.Join(" ", syntax.DescendantTokens().Select(t => t.Text));
+        var normalised = string.Join(" ", syntax.DescendantTokens().Select(t => NormaliseLineBreaks(t.Text)));
         using var sha = SHA256.Create();
         var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalised));
         var builder = new StringBuilder("sha256:", 7 + (hash.Length * 2));
@@ -179,6 +181,9 @@ public sealed class MigrationGenerator : IIncrementalGenerator
 
         return builder.ToString();
     }
+
+    private static string NormaliseLineBreaks(string text) =>
+        text.IndexOf('\r') < 0 ? text : text.Replace("\r\n", "\n").Replace('\r', '\n');
 
     private static void Emit(SourceProductionContext spc, ImmutableArray<MigrationModel> items, ImmutableArray<CollectionModel> collectionItems)
     {
