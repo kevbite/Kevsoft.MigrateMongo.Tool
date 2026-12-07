@@ -22,6 +22,7 @@ public interface IMongoTunnel : IDisposable
     string Description { get; }
 }
 
+/// <summary>How <see cref="IMongoTunnelProvider.OpenAsync"/> opens a tunnel, beyond what the config file says.</summary>
 public sealed class MongoTunnelOptions
 {
     /// <summary>The MongoDB.Driver version that will connect, to check the tunnel mode is supported.</summary>
