@@ -36,7 +36,13 @@ if (-not $DownloadUrl) {
 }
 $DownloadUrl = $DownloadUrl.TrimEnd('/', '\')
 
-function Test-LocalHttp([string]$Url) { $Url -match '^http://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)' }
+# An http:// URL to this machine. The URL is parsed, as Invoke-WebRequest parses it, rather than matched as text: the host
+# of http://localhost:80@mirror.example.com is mirror.example.com, so user information isn't allowed either.
+function Test-LocalHttp([string]$Url) {
+    $uri = $null
+    [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -and $uri.Scheme -eq 'http' -and -not $uri.UserInfo -and
+        @('127.0.0.1', 'localhost', '[::1]') -contains $uri.Host
+}
 if ($DownloadUrl -match '^[a-z][a-z0-9+.-]+://' -and $DownloadUrl -notmatch '^https://' -and -not (Test-LocalHttp $DownloadUrl) -and $DownloadUrl -notmatch '^file://') {
     throw "migrate-mongo install: the download URL must start with https:// (http:// only for this machine), not $DownloadUrl"
 }
