@@ -17,8 +17,8 @@ internal sealed class ManualTime : TimeProvider
     private readonly List<Timer> _timers = [];
     private TimeSpan _elapsed;
 
-    // Completed (and replaced) each time a timer starts waiting.
-    private TaskCompletionSource _timerAdded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // Completed (and replaced) each time a timer starts or stops waiting.
+    private TaskCompletionSource _timersChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static DateTimeOffset Start { get; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -40,9 +40,17 @@ internal sealed class ManualTime : TimeProvider
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+    private int _timersCreated;
+
+    /// <summary>
+    /// How many timers have been created, to pass to <see cref="WaitForNewTimersAsync"/> for code that's about to
+    /// replace one timer with another.
+    /// </summary>
+    public int TimersCreated => Volatile.Read(ref _timersCreated);
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        var timer = new Timer(this, callback, state);
+        var timer = new Timer(this, callback, state, Interlocked.Increment(ref _timersCreated));
         timer.Change(dueTime, period);
         return timer;
     }
@@ -81,7 +89,7 @@ internal sealed class ManualTime : TimeProvider
                 }
 
                 _elapsed = next.Due;
-                _timers.Remove(next);
+                Remove(next);
                 if (next.Period > TimeSpan.Zero)
                 {
                     next.Due += next.Period;
@@ -98,21 +106,36 @@ internal sealed class ManualTime : TimeProvider
     /// finishes, for code that stops using the clock once that happens.
     /// </summary>
     /// <returns>True when the timers are waiting, false when <paramref name="unless"/> finished first.</returns>
-    public async Task<bool> WaitForTimersAsync(int count = 1, Task? unless = null)
+    public Task<bool> WaitForTimersAsync(int count = 1, Task? unless = null) =>
+        WaitUntilAsync(() => _timers.Count >= count, unless, () => $"Expected {count} timer(s), but {PendingTimers} are waiting.");
+
+    /// <summary>
+    /// Waits until a timer is waiting to fire and every timer waiting was created after the first
+    /// <paramref name="created"/> (a <see cref="TimersCreated"/> from before), for code that replaces one timer with
+    /// another, where the old one can still be waiting for a moment after the new one is wanted.
+    /// </summary>
+    public async Task WaitForNewTimersAsync(int created) =>
+        await WaitUntilAsync(
+            () => _timers.Count > 0 && _timers.All(t => t.Number > created),
+            unless: null,
+            () => $"Expected only timers created after the first {created}, but {TimersCreated} have been created and {PendingTimers} are waiting.");
+
+    // ready is called holding _gate.
+    private async Task<bool> WaitUntilAsync(Func<bool> ready, Task? unless, Func<string> timedOut)
     {
         // Not a delay: code that never gets to its next timer fails the test after this long rather than hanging it.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (true)
         {
-            Task added;
+            Task changed;
             lock (_gate)
             {
-                if (_timers.Count >= count)
+                if (ready())
                 {
                     return true;
                 }
 
-                added = _timerAdded.Task;
+                changed = _timersChanged.Task;
             }
 
             if (unless is { IsCompleted: true })
@@ -122,11 +145,11 @@ internal sealed class ManualTime : TimeProvider
 
             try
             {
-                await (unless is null ? added : Task.WhenAny(added, unless)).WaitAsync(deadline.Token);
+                await (unless is null ? changed : Task.WhenAny(changed, unless)).WaitAsync(deadline.Token);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
-                throw new TimeoutException($"Expected {count} timer(s), but {PendingTimers} are waiting.");
+                throw new TimeoutException(timedOut());
             }
         }
     }
@@ -135,13 +158,31 @@ internal sealed class ManualTime : TimeProvider
     private void Add(Timer timer)
     {
         _timers.Add(timer);
-        var added = _timerAdded;
-        _timerAdded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        added.SetResult();
+        Changed();
     }
 
-    private sealed class Timer(ManualTime time, TimerCallback callback, object? state) : ITimer
+    // Called holding _gate.
+    private void Remove(Timer timer)
     {
+        if (_timers.Remove(timer))
+        {
+            Changed();
+        }
+    }
+
+    // Called holding _gate.
+    private void Changed()
+    {
+        var changed = _timersChanged;
+        _timersChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        changed.SetResult();
+    }
+
+    private sealed class Timer(ManualTime time, TimerCallback callback, object? state, int number) : ITimer
+    {
+        /// <summary>Which timer this was to be created, from 1.</summary>
+        public int Number { get; } = number;
+
         public TimeSpan Due { get; set; }
 
         public TimeSpan Period { get; private set; }
@@ -152,7 +193,7 @@ internal sealed class ManualTime : TimeProvider
         {
             lock (time._gate)
             {
-                time._timers.Remove(this);
+                time.Remove(this);
                 if (dueTime == Timeout.InfiniteTimeSpan)
                 {
                     return true;
@@ -169,7 +210,7 @@ internal sealed class ManualTime : TimeProvider
         {
             lock (time._gate)
             {
-                time._timers.Remove(this);
+                time.Remove(this);
             }
         }
 

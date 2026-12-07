@@ -12,7 +12,9 @@ namespace Kevsoft.MigrateMongo.Engine;
 /// The store sets the lock's expiry to the TTL after it receives each renewal, so timing from when the last successful
 /// renewal was sent is safe whatever the store's clock says. The lock counts as lost (<see cref="Lost"/>) once a third of
 /// the TTL is all that's left of it: that's checked on the heartbeat's timer, and each renewal is given no longer than that,
-/// so a renewal that fails, throws or never answers can't keep the run going after another run could have taken the lock.
+/// so a renewal that fails, throws or never answers still leaves that third as a margin for the command to stop in before
+/// another run could take the lock. Cancellation is cooperative, so that's only a margin: a migration outside a transaction
+/// that ignores its token, or is slow to stop, can still be writing after another run takes over.
 /// </para>
 /// <para>
 /// Renewals are sent a third of the TTL apart, timed from when each successful one was sent, so a store that's slow to
@@ -104,7 +106,15 @@ internal sealed class LockLease : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _finished.CancelAsync().ConfigureAwait(false);
-        await _heartbeat.ConfigureAwait(false);
+        try
+        {
+            await _heartbeat.ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Log("warning", $"The migration lock's heartbeat failed ({e.Message}).");
+        }
+
         using var abandon = new CancellationTokenSource();
         Task? release = null;
         try
@@ -204,7 +214,17 @@ internal sealed class LockLease : IAsyncDisposable
     private async Task LoseAsync(string message)
     {
         Log("error", message);
-        await _lost.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _lost.CancelAsync().ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // Cancelling runs the command's (and the migration's) cancellation callbacks: one that throws is reported,
+            // rather than faulting the heartbeat, which would stop the lock being released.
+            var reason = e is AggregateException all ? string.Join("; ", all.Flatten().InnerExceptions.Select(i => i.Message)) : e.Message;
+            Log("warning", $"A cancellation callback failed when the migration lock was lost ({reason}).");
+        }
     }
 
     private void Log(string level, string message) =>
