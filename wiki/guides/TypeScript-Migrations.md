@@ -82,8 +82,16 @@ you'll usually see it there first.
 | Parameter properties, `constructor(private db: Db) {}` | Declare the field and assign it in the constructor. |
 | `import x = require('...')`, `export =` | `import` and `export` |
 | Decorators, `@sealed class ...` | Plain functions. |
+| Angle-bracket casts, `<User>doc` | `doc as User` |
+| `module Helpers { ... }` (a namespace declared with `module`) | `namespace Helpers { ... }` if it only holds types, otherwise a module of its own. (`declare module 'x' { ... }` is fine.) |
 
-Write `value as Type` rather than `<Type>value`: the tool removes both, but `erasableSyntaxOnly` flags the second.
+Angle-bracket casts are rejected even though they're only types, as Node.js rejects them: removing one can change what
+the code means. `docs.map(d => <User>{ name: d.name })` would become an arrow function whose body is a block, returning
+nothing, and `return <string>` with the value on the next line would return `undefined`. Generic arrow functions,
+`<T>(value: T) => value`, are fine.
+
+`public`, `private`, `protected`, `readonly` and `override` on a parameter outside a constructor are an error too, as
+they are in TypeScript.
 
 ## Type checking
 
@@ -120,7 +128,8 @@ JavaScript migrations alongside the TypeScript ones. Add your helper folders to 
 A TypeScript migration's checksum is taken from the JavaScript left after its types are removed. Changing only types in
 an applied migration (adding an annotation, renaming an interface) doesn't trip
 [`onChecksumMismatch`](../reference/Configuration.md#migrations), and nor does renaming an applied `.js` migration to
-`.ts` and adding types to it. Changing what it does still does. See
+`.ts` and adding types to it. Changing what it does still does. As for JavaScript, only the migration's own file is
+covered, not the helpers it imports: see [Safety](../concepts/Safety.md#what-a-checksum-covers) and
 [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#checksums).
 
 ## Running in Docker

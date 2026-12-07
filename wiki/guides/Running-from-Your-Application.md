@@ -33,8 +33,11 @@ builder.Services
 Without a `ConnectionString`, the `IMongoClient` registered in your app is used.
 
 Options use the standard `IOptionsFactory<MongoMigrationOptions>` pipeline, so `services.Configure<MongoMigrationOptions>(...)`
-and configuration binding can be used alongside `AddMongoMigrations`. Options are validated when the host starts and whenever
-the runner is invoked.
+and configuration binding can be used alongside `AddMongoMigrations`, and the `(IServiceProvider, options)` overload is applied
+with them, in the order they were added. Options are validated (`ValidateOnStart`) when the host starts, before any hosted
+service runs, and again whenever the runner is invoked. They follow the same rules as the config file, e.g. `LockTtl` must be at
+least 3 seconds, and a problem throws an `OptionsValidationException` naming the option, such as
+`MongoMigrationOptions.LockTtl must be at least 3 seconds.`
 
 To migrate more than one database from the same service provider, give each registration a name and resolve its keyed runner:
 

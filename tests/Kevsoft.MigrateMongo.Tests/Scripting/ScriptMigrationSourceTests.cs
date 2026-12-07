@@ -110,6 +110,29 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         (await Checksum("const a = 1;\nconst b = 2;\nexport async function up() {}")).ShouldBe(await Checksum("const a = 1\nconst b = 2\nexport async function up() {}"));
     }
 
+    [Theory]
+    [InlineData("migrations/1-a.js")]
+    [InlineData("migrations/1-a.ts")]
+    public async Task Checksums_dont_change_with_line_endings_even_inside_template_literals(string file)
+    {
+        async Task<string> Checksum(string code)
+        {
+            using var folder = new ScriptFolder().Write(file, code);
+            return (await folder.LoadAsync()).Migrations.Single().Checksum;
+        }
+
+        // JavaScript reads a CR LF or a lone CR in a template literal as LF, so converting the file changes nothing that runs.
+        const string lf = "export async function up(db) {\n  await db.collection('a').insertOne({ text: `one\ntwo\nthree` });\n}\n";
+
+        var original = await Checksum(lf);
+
+        (await Checksum(lf.Replace("\n", "\r\n", StringComparison.Ordinal))).ShouldBe(original);
+        (await Checksum(lf.Replace("\n", "\r", StringComparison.Ordinal))).ShouldBe(original);
+        // An escaped line break is a different string from a real one, and so is a different one.
+        (await Checksum(lf.Replace("one\ntwo", "one\\r\\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+        (await Checksum(lf.Replace("one\ntwo", "one\n\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+    }
+
     [Fact]
     public async Task A_missing_root_is_an_error_rather_than_no_scripts()
     {
@@ -127,6 +150,35 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 
         await Should.ThrowAsync<OperationCanceledException>(() => new ScriptMigrationSource(_folder.Root).LoadAsync(cancellation.Token).AsTask());
+    }
+
+    [Fact]
+    public async Task Runaway_recursion_in_top_level_code_fails_loading_with_a_range_error()
+    {
+        _folder.Write("migrations/1-deep.js", """
+            function deeper(n) { return deeper(n + 1) + 1; }
+            deeper(0);
+            export async function up() {}
+            """);
+
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
+
+        error.Message.ShouldContain("migrations/1-deep.js");
+        error.Message.ShouldContain("RangeError");
+        error.Message.ShouldContain("Maximum call stack size exceeded");
+    }
+
+    [Theory]
+    [InlineData("migrations/1-deep.js")]
+    [InlineData("migrations/1-deep.ts")]
+    public async Task Deeply_nested_code_fails_loading_with_the_file_named(string file)
+    {
+        _folder.Write(file, "const x = " + new string('(', 200_000) + "1" + new string(')', 200_000) + ";\nexport async function up() {}");
+
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
+
+        error.Message.ShouldStartWith(file + ":");
+        error.Message.ShouldContain("nested too deeply");
     }
 
     [Fact]

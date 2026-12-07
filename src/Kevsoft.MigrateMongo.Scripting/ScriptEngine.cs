@@ -7,8 +7,11 @@ namespace Kevsoft.MigrateMongo.Scripting;
 
 /// <summary>
 /// One Jint engine, for one script file. This is the only place an <see cref="Engine"/> is created and its options are
-/// set: modules load from under the root (see <see cref="SnapshotModuleLoader"/>), and the run's cancellation stops a
-/// script even in the middle of a loop. Limits on what a script may use belong here too.
+/// set: modules load from under the root (see <see cref="SnapshotModuleLoader"/>), the run's cancellation stops a
+/// script even in the middle of a loop, and a recursion that would overflow the stack throws a <c>RangeError</c>
+/// (<c>Maximum call stack size exceeded</c>, as in Node.js) instead of ending the process with the migration lock still
+/// held. How deep that is follows the stack of the thread the script runs on, which <see cref="ScriptThread"/> sizes.
+/// Limits on what a script may use belong here too.
 /// </summary>
 internal sealed class ScriptEngine : IDisposable
 {
@@ -23,6 +26,9 @@ internal sealed class ScriptEngine : IDisposable
         {
             options.EnableModules(_loader);
             options.CancellationToken(cancellation);
+            // Measures the stack that's left rather than counting calls, so it also catches recursion through getters,
+            // `new`, coercions and callbacks, and the script can catch the error like any other.
+            options.Constraints.StackOverflowGuard = true;
         });
     }
 

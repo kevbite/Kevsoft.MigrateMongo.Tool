@@ -15,10 +15,6 @@ internal static class ScriptSource
     /// </summary>
     public static string Read(string root, string file) => Prepare(File.ReadAllText(Path.Combine(root, file)), file);
 
-    /// <inheritdoc cref="Read"/>
-    public static async Task<string> ReadAsync(string root, string file, CancellationToken cancellationToken) =>
-        Prepare(await File.ReadAllTextAsync(Path.Combine(root, file), cancellationToken), file);
-
     /// <summary>Erases the types from a script's source when it's TypeScript.</summary>
     public static string Prepare(string source, string file) =>
         ScriptFiles.IsTypeScript(file) ? TypeScriptEraser.Erase(source, file) : source;
@@ -27,7 +23,9 @@ internal static class ScriptSource
     /// SHA-256 over the file's tokens joined by single spaces, like C# migrations' checksums, so whitespace and comment
     /// changes don't alter it but any code change does. Automatically inserted semicolons count as <c>;</c> tokens, so a
     /// line break that changes what runs (<c>return</c> then a new line) changes it, while semicolon style doesn't. Neither
-    /// does a trailing comma before <c>}</c> or <c>)</c>.
+    /// does a trailing comma before <c>}</c> or <c>)</c>, nor the file's line endings: a CR LF or a lone CR in a template
+    /// literal counts as the LF JavaScript reads it as, so converting a file between LF and CR LF keeps its checksum.
+    /// Only this file is covered, not the files it imports.
     /// </summary>
     public static string Checksum(string source, string file)
     {
@@ -38,7 +36,7 @@ internal static class ScriptSource
             {
                 if (token.Kind != TokenKind.EOF)
                 {
-                    tokens.Add((token.Start, 1, source[token.Start..token.End]));
+                    tokens.Add((token.Start, 1, NormaliseLineBreaks(source[token.Start..token.End])));
                 }
             },
             // Inserted where the previous token ends, so before whatever comes next.
@@ -59,6 +57,13 @@ internal static class ScriptSource
 
         return builder.ToString();
     }
+
+    // Only template literals and strings with a line continuation (a backslash before a line break) hold a line break, and
+    // JavaScript reads either the same whatever the line ending. U+2028 and U+2029 are kept, as templates keep them.
+    private static string NormaliseLineBreaks(string text) =>
+        text.Contains('\r', StringComparison.Ordinal)
+            ? text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
+            : text;
 
     /// <summary>
     /// Whether a file is CommonJS (<c>module.exports = { up, down }</c>, as migrate-mongo for Node.js writes them) rather
@@ -82,6 +87,9 @@ internal static class ScriptSource
         $"throw new Error(`require('${{specifier}}') isn't supported: CommonJS migrations can only require('{ScriptModule.Name}'). Use an ES module (import) to share code between scripts.`); }}; " +
         source + "\nexport default module.exports;\n";
 
+    /// <summary>The error for code nested deeper than the parser's stack can take.</summary>
+    public const string NestedTooDeeply = "The code is nested too deeply to read. Split the expression or statement up.";
+
     private static Module Parse(Parser parser, string source, string file)
     {
         try
@@ -91,6 +99,10 @@ internal static class ScriptSource
         catch (ParseErrorException e)
         {
             throw new ScriptException($"{file}:{e.LineNumber}:{e.Column + 1}: {e.Description}", e);
+        }
+        catch (InsufficientExecutionStackException e)
+        {
+            throw new ScriptException($"{file}: {NestedTooDeeply}", e);
         }
     }
 }

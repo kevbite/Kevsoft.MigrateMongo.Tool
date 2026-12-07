@@ -9,12 +9,19 @@ hold it.
 
 - **Waiting:** a run that finds the lock held waits up to [`lockWaitTimeout`](../reference/Configuration.md#migrations)
   (60 seconds), showing who holds it, then fails with exit code `3`.
-- **Renewal:** the lock lasts `lockTtl` seconds (300) and is renewed while the run is in progress, so long migrations
-  keep it.
+- **Renewal:** the lock lasts `lockTtl` seconds (300) and is renewed every third of that while the run is in
+  progress, so long migrations keep it. A renewal that fails is retried sooner.
 - **Crashes:** if a run dies, its lock expires `lockTtl` seconds later, so nothing is stuck for good. The expiry is
   checked by the database server's clock, so agents whose clocks disagree still agree on when it has expired.
 - **Losing it:** if a run can't renew its lock (e.g. it lost its connection for too long), it cancels the running
-  migration and stops, rather than carry on alongside another run.
+  migration and stops, rather than carry on alongside another run. It gives up while a third of `lockTtl` is still
+  left, whether renewals failed or never answered: that third is a safety margin for the migration to stop in before
+  another run could take the lock. Cancellation is cooperative, though, so it can't guarantee that: a migration outside
+  a transaction that ignores its `CancellationToken`, or takes longer than that to stop, can keep writing after another
+  run has taken over. Observe the token promptly (see [Cancellation](#cancellation)). Transactional migrations are
+  safe either way, as their commit is fenced against the lock.
+- **Releasing it:** when a run ends, it releases the lock. If that fails (the database is unreachable, say), it's
+  logged as a warning and the run's own result stands: the lock expires on its own.
 - **Removing one:** [`unlock`](../reference/commands/Command-unlock.md) removes an expired lock, and `unlock --force`
   any lock, but only use that if you're sure its run has stopped.
 
@@ -26,9 +33,9 @@ heartbeats.
 
 ## Checksums
 
-Each migration's checksum is taken from its source code, ignoring whitespace and comments, and stored when it's
-applied. If an applied migration's code changes, [`validate`](../reference/commands/Command-validate.md), `plan` and
-`up` report it, because the database no longer matches what the code says happened.
+Each migration's checksum is taken from its source code, ignoring whitespace, comments and line endings (LF or CR LF),
+and stored when it's applied. If an applied migration's code changes, [`validate`](../reference/commands/Command-validate.md),
+`plan` and `up` report it, because the database no longer matches what the code says happened.
 
 | [`onChecksumMismatch`](../reference/Configuration.md#migrations) | |
 |---|---|
@@ -39,9 +46,44 @@ applied. If an applied migration's code changes, [`validate`](../reference/comma
 To accept a deliberate edit, run [`mark <id> --applied`](../reference/commands/Command-mark.md), which stores the new
 checksum. Otherwise revert it and write a new migration.
 
+### What a checksum covers
+
+A checksum covers the migration itself and nothing else:
+
+- a JavaScript or TypeScript migration's own file, not the helpers it imports;
+- a C# migration's `[Migration]` class (the declaration with the attribute, if it's `partial`), not the classes and
+  methods it calls.
+
+That's deliberate. Helpers are shared: if a checksum covered them, one edit to a helper would flag every applied
+migration that uses it, including the many whose result the edit doesn't change, and you'd have to accept each one with
+`mark --applied`. The cost is that editing a helper changes what an applied migration would do if it ran again (on a new
+environment, or after `down`) without anything reporting it.
+
+So once a migration that uses a helper has been applied, treat the helper as frozen:
+
+- Fix or extend behaviour in a copy, and use the copy from new migrations. Leave the original for the applied ones.
+- Or copy what the migration needs into the migration itself, so its checksum covers it.
+
+For example, `20261014164027-normalise-emails.js` imports `normalise` from `lib/emails.js` and has been applied. To
+lower-case the domain too, don't change `lib/emails.js`:
+
+```
+scripts/
+  lib/emails.js        ← used by 20261014164027-normalise-emails.js: leave as it is
+  lib/emails-v2.js     ← a copy with the change
+  migrations/
+    20261014164027-normalise-emails.js
+    20261201090000-lowercase-email-domains.js   ← imports from '../lib/emails-v2.js'
+```
+
+C# works the same way: add `EmailRulesV2` (or a new method) next to the `EmailRules` class an applied migration
+calls, rather than changing `EmailRules`.
+
 ## Ordering
 
-Migrations run in id order. A pending migration older than the newest applied one (e.g. from a branch merged late) is
+Migrations run in id order, comparing ids as text. That's number order only while every id's number has the same
+number of digits, as the timestamps `create` makes do, so ids whose leading numbers differ in length (`9-add-y` and
+`10-add-x`) are an error that names the two ids, for C# and script migrations alike. A pending migration older than the newest applied one (e.g. from a branch merged late) is
 reported by `validate` and stops `up`, because it would run after migrations that were written later. Set
 [`allowOutOfOrder: true`](../reference/Configuration.md#migrations) to run it anyway. An applied migration whose code
 has gone is reported too.
@@ -60,7 +102,9 @@ state says so (`failed` or `applying`) and later runs stop until someone checks 
 
 Ctrl+C and `SIGTERM` cancel the running migration through its `CancellationToken`, so pass it to every driver call.
 
-- The lock is kept until the migration's code returns, even if it ignores the token, and is then released.
+- The lock is kept until the migration's code returns, even if it ignores the token, and is then released. When the
+  run cancels because it's losing the lock, though, the lock can expire and be taken by another run before code that
+  ignores the token (or is slow to stop) returns.
 - A transactional migration is rolled back.
 - One outside a transaction that ran to the end is recorded as applied, so a cancel doesn't leave a finished migration
   marked `failed`.

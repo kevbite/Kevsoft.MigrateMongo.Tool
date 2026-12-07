@@ -236,34 +236,9 @@ internal static class ConfigLoader
             Mode = OneOf(map, "mode", [TunnelConfig.SocksMode, TunnelConfig.LocalMode], env) ?? TunnelConfig.SocksMode,
         };
 
-        if (string.IsNullOrWhiteSpace(tunnel.Host))
+        if (SettingRules.CheckTunnel(tunnel, ConfigFileNames.Instance) is [_, ..] errors)
         {
-            throw new ConfigException("'tunnel.host' is not set in the config file.");
-        }
-
-        if (string.IsNullOrWhiteSpace(tunnel.User))
-        {
-            throw new ConfigException("'tunnel.user' is not set in the config file.");
-        }
-
-        if (tunnel.Port is < 1 or > 65535)
-        {
-            throw new ConfigException("'tunnel.port' must be between 1 and 65535.");
-        }
-
-        if (tunnel.Password is null && tunnel.PrivateKey is null && tunnel.PrivateKeyPath is null)
-        {
-            throw new ConfigException("'tunnel' needs one of 'password', 'privateKey' or 'privateKeyPath'.");
-        }
-
-        if (tunnel.PrivateKey is not null && tunnel.PrivateKeyPath is not null)
-        {
-            throw new ConfigException("'tunnel' can't have both 'privateKey' and 'privateKeyPath'.");
-        }
-
-        if (tunnel.HostKeyFingerprint is { } fingerprint && !fingerprint.StartsWith("SHA256:", StringComparison.Ordinal))
-        {
-            throw new ConfigException("'tunnel.hostKeyFingerprint' must be a SHA256 fingerprint as printed by 'ssh-keygen -lf', e.g. 'SHA256:abc...'.");
+            throw new ConfigException(string.Join(" ", errors));
         }
 
         return tunnel;
@@ -271,7 +246,10 @@ internal static class ConfigLoader
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
-    /// <summary>Checks the settings needed to connect are present.</summary>
+    /// <summary>
+    /// Checks the settings needed to connect are present, and that every setting follows the rules Hosting's options
+    /// follow too (<see cref="SettingRules"/>).
+    /// </summary>
     public static void EnsureConnectable(ResolvedConfig config)
     {
         if (string.IsNullOrWhiteSpace(config.MongoUrl))
@@ -279,44 +257,19 @@ internal static class ConfigLoader
             throw new ConfigException("'mongodb.url' is not set in the config file.");
         }
 
-        if (string.IsNullOrWhiteSpace(config.DatabaseName))
+        var values = new SettingValues(
+            config.DatabaseName,
+            config.StateCollection,
+            TimeSpan.FromSeconds(config.LockTtlSeconds),
+            TimeSpan.FromSeconds(config.LockWaitTimeoutSeconds),
+            TimeSpan.FromSeconds(config.TransactionRetryTimeoutSeconds),
+            config.ResultsMaxBytes,
+            TimeSpan.FromSeconds(config.IndexesDropHiddenAfterSeconds),
+            TimeSpan.FromSeconds(config.IndexesSupersededWindowSeconds),
+            TimeSpan.FromSeconds(config.SearchIndexesWaitTimeoutSeconds));
+        if (SettingRules.Check(values, ConfigFileNames.Instance) is [_, ..] errors)
         {
-            throw new ConfigException("'mongodb.databaseName' is not set in the config file.");
-        }
-
-        if (config.LockTtlSeconds < 3)
-        {
-            throw new ConfigException("'lockTtl' must be at least 3 seconds.");
-        }
-
-        if (config.LockWaitTimeoutSeconds < 0)
-        {
-            throw new ConfigException("'lockWaitTimeout' must not be negative.");
-        }
-
-        if (config.TransactionRetryTimeoutSeconds < 0)
-        {
-            throw new ConfigException("'transactionRetryTimeout' must not be negative.");
-        }
-
-        if (config.ResultsMaxBytes < 1)
-        {
-            throw new ConfigException("'results.maxBytes' must be positive.");
-        }
-
-        if (config.IndexesDropHiddenAfterSeconds < 0)
-        {
-            throw new ConfigException("'indexes.dropHiddenAfter' must not be negative.");
-        }
-
-        if (config.IndexesSupersededWindowSeconds < 0)
-        {
-            throw new ConfigException("'indexes.supersededWindow' must not be negative.");
-        }
-
-        if (config.SearchIndexesWaitTimeoutSeconds < 0)
-        {
-            throw new ConfigException("'searchIndexes.waitTimeout' must not be negative.");
+            throw new ConfigException(string.Join(" ", errors));
         }
     }
 

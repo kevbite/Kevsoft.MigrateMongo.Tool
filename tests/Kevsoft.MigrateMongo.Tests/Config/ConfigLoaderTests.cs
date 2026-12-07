@@ -431,6 +431,31 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Every_setting_problem_is_reported_together()
+    {
+        var config = new ResolvedConfig
+        {
+            MongoUrl = "mongodb://x",
+            DatabaseName = "db",
+            StateCollection = " ",
+            LockTtlSeconds = 2,
+            LockWaitTimeoutSeconds = -1,
+            TransactionRetryTimeoutSeconds = -1,
+        };
+
+        Should.Throw<ConfigException>(() => ConfigLoader.EnsureConnectable(config)).Message.ShouldBe(
+            "'stateCollection' is not set in the config file. 'lockTtl' must be at least 3 seconds. " +
+            "'lockWaitTimeout' must not be negative. 'transactionRetryTimeout' must not be negative.");
+    }
+
+    [Fact]
+    public void A_tunnel_without_a_way_to_sign_in_names_the_settings_that_give_one()
+    {
+        Should.Throw<ConfigException>(() => ConfigLoader.Load("tunnel:\n  host: h\n  user: u", null, Env)).Message.ShouldBe(
+            "'tunnel' needs one of 'tunnel.password', 'tunnel.privateKey' or 'tunnel.privateKeyPath'.");
+    }
+
+    [Fact]
     public void Results_max_bytes_must_be_positive()
     {
         Should.Throw<ConfigException>(() => ConfigLoader.EnsureConnectable(new ResolvedConfig { MongoUrl = "mongodb://x", DatabaseName = "db", ResultsMaxBytes = 0 }))

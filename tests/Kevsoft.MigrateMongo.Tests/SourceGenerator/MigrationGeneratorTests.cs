@@ -572,6 +572,22 @@ public sealed class MigrationGeneratorTests
         changed.ShouldNotBe(original);
     }
 
+    [Fact]
+    public async Task Checksum_doesnt_change_with_line_endings_in_multi_line_strings()
+    {
+        const string lf = "[Migration(\"20260101000001\", \"a\")]\npublic sealed class A : IMigration\n{\n" +
+            "    private const string Verbatim = @\"one\ntwo\";\n" +
+            "    private const string Raw = \"\"\"\n        three\n        four\n        \"\"\";\n" +
+            "    private static string Interpolated(int n) => $$\"\"\"\n        {{n}}\n        five\n        \"\"\";\n" +
+            "    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;\n" +
+            "    public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;\n}\n";
+
+        var original = await Checksum(lf);
+
+        (await Checksum(lf.Replace("\n", "\r\n", StringComparison.Ordinal))).ShouldBe(original);
+        (await Checksum(lf.Replace("one\ntwo", "one\n\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+    }
+
     private static async Task<string> Checksum(string declaration)
     {
         var (diagnostics, assembly) = Run(Usings + "namespace App;\n" + declaration);

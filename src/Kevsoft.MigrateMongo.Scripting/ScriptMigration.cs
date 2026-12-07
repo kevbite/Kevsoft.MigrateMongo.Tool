@@ -12,15 +12,14 @@ internal sealed class ScriptMigration(string root, string file, string source, s
     public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => RunAsync("down", context, cancellationToken);
 
     private Task RunAsync(string direction, MigrationContext context, CancellationToken cancellationToken) =>
-        // Jint runs on one thread, and the script waits on database calls synchronously, so give it a thread of its own.
-        Task.Factory.StartNew(() =>
+        ScriptThread.Run(() =>
         {
             using var host = new ScriptHost(root, context, cancellationToken);
             var exports = Exports(host, file, source);
             var function = direction == "up" ? exports.Up : exports.Down
                 ?? throw new ScriptException($"{file} has no down function, so it can't be rolled back. Export one: export async function down(db, context) {{ ... }}");
             host.CallAndWait(file, function, host.CreateDb(), host.CreateContext(id, name));
-        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }, cancellationToken);
 
     internal sealed record MigrationExports(JsValue Up, JsValue? Down, TransactionMode Transaction);
 

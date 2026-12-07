@@ -90,7 +90,7 @@ environments:
 | Setting | Default | Meaning |
 |---|---|---|
 | `stateCollection` | `_migrations` | State collection. History and lock use `<name>.history` and `<name>.lock`. See [What Gets Stored](./What-Gets-Stored.md). |
-| `lockTtl` | `300` | Seconds the lock lasts without renewal. It's renewed while a run is in progress. |
+| `lockTtl` | `300` | Seconds the lock lasts without renewal, at least `3`. It's renewed every third of that while a run is in progress. |
 | `lockWaitTimeout` | `60` | Seconds to wait for another run's lock before failing with exit code `3`. |
 | `onChecksumMismatch` | `fail` | `fail`, `warn` or `ignore` when an applied migration has been edited. |
 | `transaction` | `auto` | `auto` (use transactions when the deployment supports them), `always` or `never`. A migration's own `Transaction` setting overrides this. See [Transactions](../guides/Transactions.md). |
