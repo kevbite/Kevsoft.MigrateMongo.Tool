@@ -262,6 +262,44 @@ public sealed class ScriptMigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Runaway_recursion_in_up_fails_the_migration_with_a_range_error()
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("""
+            function deeper(n) { return deeper(n + 1) + 1; }
+            export async function up() { deeper(0); }
+            """));
+
+        error.Message.ShouldContain("RangeError");
+        error.Message.ShouldContain("Maximum call stack size exceeded");
+    }
+
+    [Fact]
+    public async Task A_script_can_catch_runaway_recursion_and_carry_on()
+    {
+        var context = await Run("""
+            function deeper(n) { return deeper(n + 1) + 1; }
+            export async function up(db, context) {
+              try { deeper(0); } catch (e) { context.results.set('caught', e instanceof RangeError); }
+            }
+            """);
+
+        context.Results["caught"].ShouldBe(BsonBoolean.True);
+    }
+
+    [Fact]
+    public async Task Deep_but_finite_recursion_still_runs()
+    {
+        // Node.js manages about 10,000 frames of a function like this; a migration that recurses a few thousand deep (over
+        // a nested document, say) must keep working.
+        var context = await Run("""
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            export async function up(db, context) { context.results.set('depth', depth(5000)); }
+            """);
+
+        context.Results["depth"].ShouldBe(new BsonInt32(5000));
+    }
+
+    [Fact]
     public async Task Bson_helpers_round_trip_through_documents()
     {
         var context = await Run("""

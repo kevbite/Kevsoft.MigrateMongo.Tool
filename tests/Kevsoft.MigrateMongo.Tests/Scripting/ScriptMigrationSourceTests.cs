@@ -130,6 +130,22 @@ public sealed class ScriptMigrationSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Runaway_recursion_in_top_level_code_fails_loading_with_a_range_error()
+    {
+        _folder.Write("migrations/1-deep.js", """
+            function deeper(n) { return deeper(n + 1) + 1; }
+            deeper(0);
+            export async function up() {}
+            """);
+
+        var error = await Should.ThrowAsync<ScriptException>(() => _folder.LoadAsync());
+
+        error.Message.ShouldContain("migrations/1-deep.js");
+        error.Message.ShouldContain("RangeError");
+        error.Message.ShouldContain("Maximum call stack size exceeded");
+    }
+
+    [Fact]
     public async Task Helpers_can_be_imported_from_inside_the_root()
     {
         _folder
