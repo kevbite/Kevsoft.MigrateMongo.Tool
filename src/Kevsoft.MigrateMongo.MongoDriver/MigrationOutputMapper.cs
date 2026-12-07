@@ -176,7 +176,7 @@ internal static class MigrationOutputMapper
         }
 
         var counts = new BsonDocument();
-        foreach (var (name, value) in operation.Counts ?? [])
+        foreach (var (name, value) in operation.Counts ?? new Dictionary<string, long>())
         {
             counts.Add(name, value);
         }

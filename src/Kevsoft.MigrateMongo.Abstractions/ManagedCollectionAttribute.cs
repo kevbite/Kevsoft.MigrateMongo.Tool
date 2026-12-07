@@ -8,6 +8,7 @@ namespace Kevsoft.MigrateMongo;
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class ManagedCollectionAttribute(string name) : Attribute
 {
+    /// <summary>The collection's name.</summary>
     public string Name { get; } = name;
 }
 
@@ -21,5 +22,6 @@ public sealed class ManagedCollectionAttribute(string name) : Attribute
 /// </typeparam>
 public interface ICollectionDefinition<TDocument>
 {
+    /// <summary>Declares the collection's indexes, options and validator on <paramref name="collection"/>.</summary>
     void Define(CollectionBuilder<TDocument> collection);
 }

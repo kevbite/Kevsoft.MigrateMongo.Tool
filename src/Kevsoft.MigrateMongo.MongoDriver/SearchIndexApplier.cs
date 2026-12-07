@@ -37,19 +37,19 @@ internal static class SearchIndexApplier
                 var statement = Drops(command) && change.DroppedIndex is { } dropped
                     ? new BsonDocument { { "command", command }, { "droppedIndex", dropped } }
                     : null;
-                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken);
+                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 // A drop that a create follows (a type change or a failed rebuild) has to finish before the name is free; when
                 // waiting is on, so does any other drop, so the run doesn't return with the index still listed.
                 if (Drops(command) && (change.WaitForDropName is not null || waitForReady))
                 {
-                    await WaitForGoneAsync(collection, collectionName, command["name"].AsString, waitTimeout, timeProvider, cancellationToken);
+                    await WaitForGoneAsync(collection, collectionName, command["name"].AsString, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
                 }
             }
 
             if (waitForReady && change.WaitForName is { } name)
             {
-                await WaitForReadyAsync(collection, collectionName, name, change.WaitForDefinition, waitTimeout, timeProvider, cancellationToken);
+                await WaitForReadyAsync(collection, collectionName, name, change.WaitForDefinition, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -57,7 +57,7 @@ internal static class SearchIndexApplier
         {
             foreach (var name in plan.Pending)
             {
-                await WaitForReadyAsync(collection, collectionName, name, null, waitTimeout, timeProvider, cancellationToken);
+                await WaitForReadyAsync(collection, collectionName, name, null, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -74,7 +74,7 @@ internal static class SearchIndexApplier
         CancellationToken cancellationToken)
     {
         var started = timeProvider.GetTimestamp();
-        while (await LatestAsync(collection, name, cancellationToken) is not null)
+        while (await LatestAsync(collection, name, cancellationToken).ConfigureAwait(false) is not null)
         {
             if (timeProvider.GetElapsedTime(started) >= waitTimeout)
             {
@@ -82,7 +82,7 @@ internal static class SearchIndexApplier
                     $"Search index {collectionName}.{name} wasn't dropped within {waitTimeout.TotalSeconds:0} seconds.");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -98,7 +98,7 @@ internal static class SearchIndexApplier
         var started = timeProvider.GetTimestamp();
         while (true)
         {
-            var index = await LatestAsync(collection, name, cancellationToken);
+            var index = await LatestAsync(collection, name, cancellationToken).ConfigureAwait(false);
             var status = index?.GetValue("status", BsonNull.Value) is BsonString s ? s.AsString : null;
 
             // Check failure first: a FAILED build never becomes ready, so waiting out the timeout would only hide it.
@@ -123,7 +123,7 @@ internal static class SearchIndexApplier
                     $"Search index {collectionName}.{name} wasn't ready within {waitTimeout.TotalSeconds:0} seconds (status {status ?? "unknown"}).");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -133,8 +133,8 @@ internal static class SearchIndexApplier
 
     private static async Task<BsonDocument?> LatestAsync(IMongoCollection<BsonDocument> collection, string name, CancellationToken cancellationToken)
     {
-        using var cursor = await collection.SearchIndexes.ListAsync(name, null, cancellationToken);
-        var indexes = await cursor.ToListAsync(cancellationToken);
+        using var cursor = await collection.SearchIndexes.ListAsync(name, null, cancellationToken).ConfigureAwait(false);
+        var indexes = await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
         return indexes.FirstOrDefault(i => i.GetValue("name", "").AsString == name);
     }
 }

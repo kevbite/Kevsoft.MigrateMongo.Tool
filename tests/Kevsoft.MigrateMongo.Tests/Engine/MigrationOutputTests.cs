@@ -25,7 +25,7 @@ public sealed class MigrationOutputTests
     private static MigrationOutputInfo Output(string results) => new()
     {
         Results = JsonElement.Parse(results),
-        Operations = [new OperationRecord { Kind = "updateMany", Collection = "orders", Statement = JsonElement.Parse("""{"filter":{"a":1}}"""), Counts = [] }],
+        Operations = [new OperationRecord { Kind = "updateMany", Collection = "orders", Statement = JsonElement.Parse("""{"filter":{"a":1}}"""), Counts = new Dictionary<string, long>() }],
     };
 
     [Fact]

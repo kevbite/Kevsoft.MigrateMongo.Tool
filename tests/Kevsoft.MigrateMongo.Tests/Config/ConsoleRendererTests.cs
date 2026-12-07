@@ -76,7 +76,7 @@ public sealed class ConsoleRendererTests
             Output = new MigrationOutputInfo
             {
                 Results = Json("""{"skipped":3,"archive":{"matched":1520,"modified":{"$numberLong":"1518"}},"ids":[1,2],"cutoff":{"$date":"2026-10-01T00:00:00Z"},"tier":"gold"}"""),
-                Operations = [new OperationRecord { Kind = "updateMany", Counts = [] }, new OperationRecord { Kind = "insertMany", Counts = [], Error = "MongoBulkWriteException: boom" }],
+                Operations = [new OperationRecord { Kind = "updateMany", Counts = new Dictionary<string, long>() }, new OperationRecord { Kind = "insertMany", Counts = new Dictionary<string, long>(), Error = "MongoBulkWriteException: boom" }],
                 OperationsTruncated = 1,
                 Committed = true,
             },
@@ -175,7 +175,7 @@ public sealed class ConsoleRendererTests
                     Statement = Json("""{"filter":{"status":"complete"},"update":{"$set":{"archived":true}}}"""),
                     Counts = new Dictionary<string, long> { ["matched"] = 1520, ["modified"] = 1518 }, DurationMs = 611,
                 },
-                new OperationRecord { Kind = "createIndex", Collection = "users", StatementTruncated = true, Counts = [], DurationMs = 198 },
+                new OperationRecord { Kind = "createIndex", Collection = "users", StatementTruncated = true, Counts = new Dictionary<string, long>(), DurationMs = 198 },
                 new OperationRecord
                 {
                     Kind = "insertMany", Collection = "audit", Counts = new Dictionary<string, long> { ["inserted"] = 2 }, DurationMs = 40,

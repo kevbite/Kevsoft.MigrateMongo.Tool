@@ -20,6 +20,7 @@ public enum UnchangeableOption
 /// </summary>
 public enum ConvertToCapped
 {
+    /// <summary>Convert the collection.</summary>
     Allow,
 
     /// <summary>Fail instead. The run stops before anything changes, and <c>--allow-convert-to-capped</c> approves one collection.</summary>

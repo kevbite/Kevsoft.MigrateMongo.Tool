@@ -100,7 +100,7 @@ public sealed class HostingTests
         using var provider = services.BuildServiceProvider();
         var validator = provider.GetServices<IHostedService>().OfType<IHostedLifecycleService>().Single();
 
-        var error = Should.Throw<InvalidOperationException>(() => validator.StartingAsync(CancellationToken.None));
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => validator.StartingAsync(CancellationToken.None));
 
         error.Message.ShouldBe("Invalid Kevsoft.MigrateMongo options: DatabaseName is required.");
     }

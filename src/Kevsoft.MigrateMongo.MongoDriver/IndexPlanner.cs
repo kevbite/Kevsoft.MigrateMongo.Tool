@@ -740,7 +740,7 @@ internal static class IndexPlanner
             { "prune", declaration.Prune?.ToString() ?? "" },
             { "onRebuild", declaration.OnRebuild?.ToString() ?? "" },
         }.ToJson(Canonical);
-        return "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     private static Regex Glob(string pattern) =>

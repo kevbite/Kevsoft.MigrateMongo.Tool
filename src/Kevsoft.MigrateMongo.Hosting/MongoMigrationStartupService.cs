@@ -7,6 +7,7 @@ namespace Kevsoft.MigrateMongo.Hosting;
 public sealed class MongoMigrationException(CommandResult result)
     : Exception(result.Message ?? $"Migrations failed with exit code {result.ExitCode}.")
 {
+    /// <summary>The failed run's result, with its exit code, message and issues.</summary>
     public CommandResult Result { get; } = result;
 }
 
@@ -29,7 +30,7 @@ internal sealed class MongoMigrationStartupService(IMongoMigrationRunner runner,
             AllowInvalidDocuments = [.. startup.AllowInvalidDocuments],
             AllowSuperseded = startup.AllowSuperseded,
         };
-        var result = await runner.ExecuteAsync("up", arguments, cancellationToken);
+        var result = await runner.ExecuteAsync("up", arguments, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != ExitCodes.Success)
         {
             throw new MongoMigrationException(result);

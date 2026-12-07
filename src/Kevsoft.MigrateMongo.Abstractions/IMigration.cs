@@ -5,7 +5,9 @@ namespace Kevsoft.MigrateMongo;
 /// </summary>
 public interface IMigration
 {
+    /// <summary>Applies the migration.</summary>
     Task UpAsync(MigrationContext context, CancellationToken cancellationToken);
 
+    /// <summary>Reverts what <see cref="UpAsync"/> did, for <c>down</c>.</summary>
     Task DownAsync(MigrationContext context, CancellationToken cancellationToken);
 }

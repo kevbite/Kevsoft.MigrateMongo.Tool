@@ -26,11 +26,13 @@ public interface IMongoMigrationRunner
     /// </summary>
     Task<CommandResult> DryRunUpAsync(string? to = null, CancellationToken cancellationToken = default);
 
+    /// <summary>Each migration's state, the collection definitions and how the database compares with them. Changes nothing.</summary>
     Task<CommandResult> StatusAsync(CancellationToken cancellationToken = default);
 
     /// <summary>What <see cref="UpAsync"/> would do. The exit code is <see cref="ExitCodes.PendingMigrations"/> when there is work.</summary>
     Task<CommandResult> PlanAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Checks applied migrations against the code (checksums, missing or out-of-order migrations) and the collection definitions. The exit code is <see cref="ExitCodes.ValidationFailed"/> when there are errors.</summary>
     Task<CommandResult> ValidateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -91,7 +93,7 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
                 tunnelConfig,
                 url,
                 new MongoTunnelOptions { DriverVersion = MongoDriverBackend.DriverVersion, Warn = m => Log.Message(logger, LogLevel.Warning, m) },
-                cancellationToken)
+                cancellationToken).ConfigureAwait(false)
             : null;
         if (tunnel is not null)
         {
@@ -125,10 +127,11 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
         try
         {
             // A scope per run, so migrations can depend on scoped services.
-            await using var scope = services.CreateAsyncScope();
+            var scope = services.CreateAsyncScope();
+            await using var disposeScope = scope.ConfigureAwait(false);
             var backend = MongoDriverBackend.Create(client, options.DatabaseName, options.StateCollection, scope.ServiceProvider, loggerFactory);
             var engine = new MigrationEngine(backend.Store, backend.Executor, migrations, engineOptions, sink, collections: collections);
-            var result = await engine.ExecuteAsync(command, arguments, cancellationToken);
+            var result = await engine.ExecuteAsync(command, arguments, cancellationToken).ConfigureAwait(false);
             // The outcome and its warnings (e.g. checksum warnings with OnChecksumMismatch.Warn) go to the log too.
             sink.OnEvent(new RunnerEvent { Type = EventTypes.Result, Result = result });
             return result;

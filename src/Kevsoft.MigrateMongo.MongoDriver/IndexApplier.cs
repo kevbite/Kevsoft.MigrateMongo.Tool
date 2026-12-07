@@ -19,25 +19,25 @@ internal static class IndexApplier
             switch (change.Info.Action)
             {
                 case IndexActions.Create:
-                    await collection.CreateIndexAsync(change.Create!, cancellationToken);
+                    await collection.CreateIndexAsync(change.Create!, cancellationToken).ConfigureAwait(false);
                     break;
                 case IndexActions.Modify or IndexActions.Hide:
                     foreach (var collMod in change.CollMods)
                     {
-                        await CollModAsync(database, collectionName, collMod, cancellationToken);
+                        await CollModAsync(database, collectionName, collMod, cancellationToken).ConfigureAwait(false);
                     }
 
                     if (change.ConvertToUnique)
                     {
-                        await ConvertToUniqueAsync(database, collectionName, change.Info.Index, cancellationToken);
+                        await ConvertToUniqueAsync(database, collectionName, change.Info.Index, cancellationToken).ConfigureAwait(false);
                     }
 
                     break;
                 case IndexActions.Rebuild:
-                    await RebuildAsync(collection, collectionName, change, cancellationToken);
+                    await RebuildAsync(collection, collectionName, change, cancellationToken).ConfigureAwait(false);
                     break;
                 case IndexActions.Drop:
-                    await collection.DropIndexAsync(change.DropName!, cancellationToken: cancellationToken);
+                    await collection.DropIndexAsync(change.DropName!, cancellationToken: cancellationToken).ConfigureAwait(false);
                     break;
             }
         }
@@ -55,16 +55,16 @@ internal static class IndexApplier
         var prepared = false;
         try
         {
-            await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "prepareUnique", true } }, cancellationToken);
+            await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "prepareUnique", true } }, cancellationToken).ConfigureAwait(false);
             prepared = true;
-            await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "unique", true } }, cancellationToken);
+            await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "unique", true } }, cancellationToken).ConfigureAwait(false);
         }
         // A prepareUnique the server rejected changed nothing; one that was cancelled or lost may still have been applied.
         catch (Exception e) when (prepared || e is not MongoCommandException)
         {
             try
             {
-                await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "prepareUnique", false } }, CancellationToken.None);
+                await CollModAsync(database, collection, new BsonDocument { { "name", index }, { "prepareUnique", false } }, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception revertError) when (revertError is MongoException or TimeoutException)
             {
@@ -87,17 +87,17 @@ internal static class IndexApplier
     {
         // The drop itself isn't cancellable, so once it's sent the index is known to be gone and is restored on any failure.
         cancellationToken.ThrowIfCancellationRequested();
-        await collection.DropIndexAsync(change.DropName!, cancellationToken: CancellationToken.None);
+        await collection.DropIndexAsync(change.DropName!, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         try
         {
-            await collection.CreateIndexAsync(change.Create!, cancellationToken);
+            await collection.CreateIndexAsync(change.Create!, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             try
             {
                 var restore = new BsonDocument(change.Existing!.Where(element => element.Name is not ("v" or "ns")));
-                await collection.CreateIndexAsync(restore, CancellationToken.None);
+                await collection.CreateIndexAsync(restore, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception restoreError) when (restoreError is MongoException or TimeoutException)
             {

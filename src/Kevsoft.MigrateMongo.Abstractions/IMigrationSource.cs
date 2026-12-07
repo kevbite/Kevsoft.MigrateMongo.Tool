@@ -6,6 +6,7 @@ namespace Kevsoft.MigrateMongo;
 /// </summary>
 public interface IMigrationSource
 {
+    /// <summary>The migrations this source provides.</summary>
     IReadOnlyCollection<MigrationDescriptor> GetMigrations();
 
     /// <summary>The collection definitions (<c>[ManagedCollection]</c> classes) this source provides.</summary>

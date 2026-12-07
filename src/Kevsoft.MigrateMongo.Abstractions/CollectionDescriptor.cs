@@ -117,8 +117,10 @@ public sealed class ViewDeclaration
 /// <summary>A collection definition rendered to BSON, as the server would see it.</summary>
 public sealed class CollectionDeclaration
 {
+    /// <summary>The collection's name.</summary>
     public required string Name { get; init; }
 
+    /// <summary>The indexes the collection should have, apart from <c>_id_</c>.</summary>
     public required IReadOnlyList<IndexDeclaration> Indexes { get; init; }
 
     /// <summary>The Atlas Search and Vector Search indexes the collection should have.</summary>
@@ -130,11 +132,13 @@ public sealed class CollectionDeclaration
     /// <summary>Patterns of search index names to leave alone.</summary>
     public IReadOnlyList<string> SearchIgnored { get; init; } = [];
 
+    /// <summary>What happens to indexes that aren't declared. Overrides <c>indexes.prune</c> when set.</summary>
     public IndexPrune? Prune { get; init; }
 
-    /// <summary>What happens to search indexes that aren't declared, unless the config sets its own.</summary>
+    /// <summary>What happens to search indexes that aren't declared. Overrides <c>searchIndexes.prune</c> when set.</summary>
     public SearchIndexPrune? SearchPrune { get; init; }
 
+    /// <summary><see cref="IndexRebuild.Fail"/> stops any of the collection's indexes from being rebuilt. It can only make <c>indexes.onRebuild</c> stricter.</summary>
     public IndexRebuild? OnRebuild { get; init; }
 
     /// <summary>
@@ -177,6 +181,7 @@ public sealed class ValidatorDeclaration
 /// <summary>One declared search index, rendered.</summary>
 public sealed class SearchIndexDeclaration
 {
+    /// <summary>The search index's name.</summary>
     public required string Name { get; init; }
 
     /// <summary>The <c>createSearchIndexes</c> type: <c>search</c> or <c>vectorSearch</c>.</summary>
@@ -198,6 +203,7 @@ public sealed class IndexDeclaration
     /// </summary>
     public required BsonDocument Options { get; init; }
 
+    /// <summary><see cref="IndexRebuild.Fail"/> stops this index from being rebuilt. It can only make the collection's setting and <c>indexes.onRebuild</c> stricter.</summary>
     public IndexRebuild? OnRebuild { get; init; }
 }
 

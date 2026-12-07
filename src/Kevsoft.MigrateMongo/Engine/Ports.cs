@@ -126,7 +126,7 @@ public sealed class StoredCollectionState
     public Provenance AppliedBy { get; set; } = new();
 
     /// <summary>Undeclared indexes this tool hid (with <c>prune: hide</c>), and when.</summary>
-    public Dictionary<string, DateTime> Hidden { get; set; } = new(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, DateTime> Hidden { get; set; } = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
     /// <summary>What the last run that changed something recorded.</summary>
     public MigrationOutputInfo? Output { get; set; }
@@ -410,10 +410,31 @@ public sealed class CollectionApplyResult
 public sealed record OutputOptions(bool CaptureStatements, int MaxResultsBytes);
 
 /// <summary>A migration failed; <see cref="Output"/> is what it recorded before failing.</summary>
-public sealed class MigrationExecutionException(MigrationOutputInfo? output, Exception innerException)
-    : Exception(innerException.Message, innerException)
+public sealed class MigrationExecutionException : Exception
 {
-    public MigrationOutputInfo? Output { get; } = output;
+    public MigrationExecutionException()
+    {
+    }
+
+    public MigrationExecutionException(string message)
+        : base(message)
+    {
+    }
+
+    public MigrationExecutionException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>Wraps the migration's exception, keeping its message.</summary>
+    public MigrationExecutionException(MigrationOutputInfo? output, Exception innerException)
+        : base(innerException.Message, innerException)
+    {
+        Output = output;
+    }
+
+    /// <summary>What the migration recorded before it failed, if anything.</summary>
+    public MigrationOutputInfo? Output { get; }
 }
 
 internal interface IMigrationEventSink

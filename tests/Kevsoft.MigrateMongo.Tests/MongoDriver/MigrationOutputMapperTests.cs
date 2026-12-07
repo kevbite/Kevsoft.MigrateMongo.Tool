@@ -75,7 +75,7 @@ public sealed class MigrationOutputMapperTests
                     DurationMs = 611,
                     At = At,
                 },
-                new OperationRecord { Kind = "createIndex", Collection = "users", StatementTruncated = true, Counts = [], Error = "MongoCommandException: boom", DurationMs = 198, At = At },
+                new OperationRecord { Kind = "createIndex", Collection = "users", StatementTruncated = true, Counts = new Dictionary<string, long>(), Error = "MongoCommandException: boom", DurationMs = 198, At = At },
             ],
             OperationsTruncated = 37,
             Committed = false,

@@ -53,7 +53,7 @@ internal sealed partial class MigrationEngine
             return null;
         }
 
-        var states = await GetCollectionStatesAsync(cancellationToken);
+        var states = await GetCollectionStatesAsync(cancellationToken).ConfigureAwait(false);
         foreach (var state in states.Values.Where(s => s.V > StoredCollectionState.CurrentSchemaVersion))
         {
             issues.Add(Issue("error", "unsupportedState", state.Name,
@@ -64,7 +64,7 @@ internal sealed partial class MigrationEngine
         foreach (var collection in _collections)
         {
             states.TryGetValue(collection.Name, out var state);
-            var plan = await PlanAsync(collection, PolicyFor(collection, state, arguments), cancellationToken);
+            var plan = await PlanAsync(collection, PolicyFor(collection, state, arguments), cancellationToken).ConfigureAwait(false);
             var info = ToInfo(collection, plan, state, arguments);
             result.Add(new CollectionPreview(collection, state, plan, info));
 
@@ -88,7 +88,7 @@ internal sealed partial class MigrationEngine
 
         if (PruneUndeclared)
         {
-            var plan = await _executor.PlanUndeclaredAsync(UndeclaredPolicy(), cancellationToken);
+            var plan = await _executor.PlanUndeclaredAsync(UndeclaredPolicy(), cancellationToken).ConfigureAwait(false);
             if (plan.Changes.Count > 0)
             {
                 result.Add(new CollectionPreview(UndeclaredCollections, null, plan, UndeclaredInfo(plan)));
@@ -226,7 +226,7 @@ internal sealed partial class MigrationEngine
     {
         foreach (var collection in _collections)
         {
-            var plan = await PlanAsync(collection, PolicyFor(collection, null, new CommandArguments()), cancellationToken);
+            var plan = await PlanAsync(collection, PolicyFor(collection, null, new CommandArguments()), cancellationToken).ConfigureAwait(false);
             if (plan.Invalid)
             {
                 issues.AddRange(plan.Problems.Select(p => Issue("error", "invalidCollection", collection.Name, p)));
@@ -235,7 +235,7 @@ internal sealed partial class MigrationEngine
     }
 
     private async Task<Dictionary<string, StoredCollectionState>> GetCollectionStatesAsync(CancellationToken cancellationToken) =>
-        (await _store.GetCollectionStatesAsync(cancellationToken)).ToDictionary(s => s.Name, StringComparer.Ordinal);
+        (await _store.GetCollectionStatesAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(s => s.Name, StringComparer.Ordinal);
 
     private CollectionPolicy PolicyFor(CollectionDescriptor collection, StoredCollectionState? state, CommandArguments arguments) => new()
     {
@@ -340,13 +340,13 @@ internal sealed partial class MigrationEngine
         CollectionApplyResult applied;
         try
         {
-            applied = await _executor.ApplyCollectionAsync(collection, PolicyFor(collection, state, arguments), run, outputOptions, _time, cancellationToken);
+            applied = await _executor.ApplyCollectionAsync(collection, PolicyFor(collection, state, arguments), run, outputOptions, _time, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             var error = Describe(e);
             var output = Committed((e as MigrationExecutionException)?.Output, true);
-            await _store.AppendHistoryAsync(CollectionHistory(collection, HistoryEvents.Failed, plan.Declaration, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None);
+            await _store.AppendHistoryAsync(CollectionHistory(collection, HistoryEvents.Failed, plan.Declaration, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
             EmitCollection(EventTypes.CollectionFailed, collection, stopwatch.ElapsedMilliseconds, error, output: output);
             return (false, error);
         }
@@ -378,13 +378,13 @@ internal sealed partial class MigrationEngine
             Output = changed ? Committed(applied.Output, true) : state?.Output,
         };
         // The index changes are made, so record them even if the run is being cancelled.
-        await _store.SaveCollectionStateAsync(saved, CancellationToken.None);
+        await _store.SaveCollectionStateAsync(saved, CancellationToken.None).ConfigureAwait(false);
         if (changed || declarationChanged)
         {
             await _store.AppendHistoryAsync(
                 CollectionHistory(collection, HistoryEvents.Reconciled, result.Declaration, stopwatch.ElapsedMilliseconds, null, changed ? saved.Output : null),
                 null,
-                CancellationToken.None);
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         EmitCollection(EventTypes.CollectionCompleted, collection, stopwatch.ElapsedMilliseconds, null,
@@ -392,7 +392,7 @@ internal sealed partial class MigrationEngine
         return (changed, null);
     }
 
-    private static bool SameHidden(Dictionary<string, DateTime> stored, Dictionary<string, DateTime> planned) =>
+    private static bool SameHidden(IReadOnlyDictionary<string, DateTime> stored, Dictionary<string, DateTime> planned) =>
         stored.Count == planned.Count && stored.All(p => planned.TryGetValue(p.Key, out var at) && at == p.Value);
 
     /// <summary>
@@ -423,7 +423,7 @@ internal sealed partial class MigrationEngine
             var record = History(drop.Name, UndeclaredEntryName, drop.Error is null ? HistoryEvents.Dropped : HistoryEvents.Failed, "up", null, null,
                 drop.DurationMs, drop.Error, Committed(drop.Output, true));
             record.Kind = HistoryEvents.CollectionKind;
-            await _store.AppendHistoryAsync(record, null, CancellationToken.None);
+            await _store.AppendHistoryAsync(record, null, CancellationToken.None).ConfigureAwait(false);
             if (drop.Error is null)
             {
                 dropped.Add(drop.Name);
@@ -432,7 +432,7 @@ internal sealed partial class MigrationEngine
             {
                 error ??= $"{drop.Name}: {drop.Error}";
             }
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
 
         issues.AddRange(UndeclaredWarnings(applied.Plan));
         var changes = applied.Plan.Changes.Where(c => c.Action != IndexActions.Keep).ToList();
@@ -443,12 +443,12 @@ internal sealed partial class MigrationEngine
 
     private async Task<CommandResult> ShowCollectionAsync(string name, int historyLimit, bool noStatements, CancellationToken cancellationToken)
     {
-        var states = await GetCollectionStatesAsync(cancellationToken);
+        var states = await GetCollectionStatesAsync(cancellationToken).ConfigureAwait(false);
         states.TryGetValue(name, out var state);
         CollectionInfo info;
         if (_collectionsByName.TryGetValue(name, out var collection))
         {
-            var plan = await PlanAsync(collection, PolicyFor(collection, state, new CommandArguments()), cancellationToken);
+            var plan = await PlanAsync(collection, PolicyFor(collection, state, new CommandArguments()), cancellationToken).ConfigureAwait(false);
             info = ToInfo(collection, plan, state, new CommandArguments());
             info.Indexes = plan.Indexes;
             info.Options = plan.Options;
@@ -471,7 +471,7 @@ internal sealed partial class MigrationEngine
         }
 
         info.Output = noStatements ? WithoutStatements(state?.Output) : state?.Output;
-        var history = await _store.GetHistoryAsync(name, historyLimit, cancellationToken);
+        var history = await _store.GetHistoryAsync(name, historyLimit, cancellationToken).ConfigureAwait(false);
         info.History = history
             .Where(h => h.Kind == HistoryEvents.CollectionKind)
             .Select(h =>

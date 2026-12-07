@@ -11,7 +11,9 @@ namespace Kevsoft.MigrateMongo;
 /// <summary>How prominent a <see cref="MigrationResults.Note(string, NoteLevel)"/> is.</summary>
 public enum NoteLevel
 {
+    /// <summary>Logged as information.</summary>
     Info,
+    /// <summary>Logged as a warning.</summary>
     Warning,
 }
 
@@ -24,8 +26,10 @@ public sealed class TrackedOperation
     /// <summary>e.g. <c>updateMany</c>, <c>deleteOne</c>, <c>insertMany</c>, <c>bulkWrite</c>, <c>createIndex</c>, <c>dropIndex</c>, <c>runCommand</c>.</summary>
     public required string Kind { get; init; }
 
+    /// <summary>The collection it ran on, or null for a database command.</summary>
     public string? Collection { get; init; }
 
+    /// <summary>The label it was tracked with, if any.</summary>
     public string? Label { get; init; }
 
     /// <summary>
@@ -46,8 +50,10 @@ public sealed class TrackedOperation
     /// <summary>Why the operation failed (the exception's type and message), or null when it succeeded.</summary>
     public string? Error { get; init; }
 
+    /// <summary>How long it took, in milliseconds.</summary>
     public long DurationMs { get; init; }
 
+    /// <summary>When it started (UTC).</summary>
     public DateTime At { get; init; }
 }
 
@@ -61,12 +67,19 @@ public sealed class TrackedOperation
 /// </remarks>
 public sealed partial class MigrationResults
 {
+    /// <summary>The longest a key may be.</summary>
     public const int MaxKeyLength = 64;
+    /// <summary>How deeply documents and lists in a value may nest.</summary>
     public const int MaxDepth = 10;
+    /// <summary>How many notes are kept; later ones are counted in <see cref="NotesTruncated"/>.</summary>
     public const int MaxNotes = 100;
+    /// <summary>The longest a note may be; longer notes are cut.</summary>
     public const int MaxNoteLength = 1024;
+    /// <summary>How many tracked operations are recorded; later ones are counted in <see cref="OperationsTruncated"/>.</summary>
     public const int MaxOperations = 200;
+    /// <summary>The largest statement (in BSON bytes) recorded for an operation; larger ones are dropped.</summary>
     public const int MaxStatementBytes = 4 * 1024;
+    /// <summary>The longest a recorded operation error may be; longer errors are cut.</summary>
     public const int MaxErrorLength = 1024;
 
     private readonly BsonDocument _values = [];
@@ -100,6 +113,7 @@ public sealed partial class MigrationResults
         }
     }
 
+    /// <summary>The notes recorded so far, oldest first.</summary>
     public IReadOnlyList<ResultNote> Notes
     {
         get
@@ -114,6 +128,7 @@ public sealed partial class MigrationResults
     /// <summary>Notes that weren't kept because there were already <see cref="MaxNotes"/>.</summary>
     public int NotesTruncated { get; private set; }
 
+    /// <summary>The operations recorded so far, oldest first.</summary>
     public IReadOnlyList<TrackedOperation> Operations
     {
         get
@@ -149,17 +164,22 @@ public sealed partial class MigrationResults
         }
     }
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>. Null is stored as BSON null.</summary>
     public void Set(string key, string? value) => Store(key, value is null ? BsonNull.Value : new BsonString(value));
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>.</summary>
     public void Set(string key, int value) => Store(key, new BsonInt32(value));
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>.</summary>
     public void Set(string key, long value) => Store(key, new BsonInt64(value));
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>.</summary>
     public void Set(string key, double value) => Store(key, new BsonDouble(value));
 
     /// <summary>Stored as a <c>Decimal128</c>.</summary>
     public void Set(string key, decimal value) => Store(key, new BsonDecimal128(value));
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>.</summary>
     public void Set(string key, bool value) => Store(key, BsonBoolean.Create(value));
 
     /// <summary>Stored as UTC: local times are converted and unspecified times are taken to be UTC already.</summary>
@@ -168,6 +188,7 @@ public sealed partial class MigrationResults
     /// <summary>Stored as a standard (subtype 4) UUID.</summary>
     public void Set(string key, Guid value) => Store(key, new BsonBinaryData(value, GuidRepresentation.Standard));
 
+    /// <summary>Sets a named value, replacing any value already set for <paramref name="key"/>.</summary>
     public void Set(string key, ObjectId value) => Store(key, new BsonObjectId(value));
 
     /// <summary>Stores any BSON value, e.g. a <see cref="BsonDocument"/> or <see cref="BsonArray"/> (a copy is stored).</summary>
@@ -216,6 +237,7 @@ public sealed partial class MigrationResults
         }
     }
 
+    /// <summary>Removes a named value. Returns false when nothing was set for <paramref name="key"/>.</summary>
     public bool Remove(string key)
     {
         lock (_gate)

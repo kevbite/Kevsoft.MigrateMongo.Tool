@@ -102,11 +102,11 @@ internal sealed partial class MigrationEngine
 
     public async Task<CommandResult> StatusAsync(bool check, CancellationToken cancellationToken)
     {
-        var states = await _store.GetStatesAsync(cancellationToken);
+        var states = await _store.GetStatesAsync(cancellationToken).ConfigureAwait(false);
         var status = BuildStatus(states);
         var pending = status.Count(s => s.State == MigrationStates.Pending);
         var issues = Analyse(states, status);
-        var collections = (await PreviewCollectionsAsync(new CommandArguments(), migrationsRunFirst: pending > 0, issues, cancellationToken))?.Select(c => c.Info).ToList();
+        var collections = (await PreviewCollectionsAsync(new CommandArguments(), migrationsRunFirst: pending > 0, issues, cancellationToken).ConfigureAwait(false))?.Select(c => c.Info).ToList();
         var changing = collections?.Count(c => c.State is CollectionStates.Changes or CollectionStates.Blocked) ?? 0;
         return new CommandResult
         {
@@ -126,9 +126,9 @@ internal sealed partial class MigrationEngine
 
     public async Task<CommandResult> ValidateAsync(CancellationToken cancellationToken)
     {
-        var states = await _store.GetStatesAsync(cancellationToken);
+        var states = await _store.GetStatesAsync(cancellationToken).ConfigureAwait(false);
         var issues = Analyse(states, BuildStatus(states));
-        await ValidateCollectionsAsync(issues, cancellationToken);
+        await ValidateCollectionsAsync(issues, cancellationToken).ConfigureAwait(false);
         var errors = issues.Count(i => i.Severity == "error");
         return new CommandResult
         {
@@ -150,7 +150,7 @@ internal sealed partial class MigrationEngine
     /// <summary>Reports what <c>down</c> would roll back without changing anything.</summary>
     public async Task<CommandResult> DryRunDownAsync(CommandArguments arguments, CancellationToken cancellationToken)
     {
-        var states = await _store.GetStatesAsync(cancellationToken);
+        var states = await _store.GetStatesAsync(cancellationToken).ConfigureAwait(false);
         var issues = Analyse(states, BuildStatus(states));
         if (BlockingResult(issues.Where(i => i.Kind is "blocked" or "unsupportedState").ToList()) is { } blocked)
         {
@@ -170,7 +170,7 @@ internal sealed partial class MigrationEngine
         List<PlannedMigration> plan;
         try
         {
-            plan = await PlanItemsAsync(targets.Select(t => _byId[t.Id]), "down", cancellationToken);
+            plan = await PlanItemsAsync(targets.Select(t => _byId[t.Id]), "down", cancellationToken).ConfigureAwait(false);
         }
         catch (MigrationEngineException e)
         {
@@ -178,7 +178,7 @@ internal sealed partial class MigrationEngine
         }
 
         var lockIssues = new List<ValidationIssue>();
-        var holder = await ReportHeldLockAsync(lockIssues, cancellationToken);
+        var holder = await ReportHeldLockAsync(lockIssues, cancellationToken).ConfigureAwait(false);
         return new CommandResult
         {
             ExitCode = ExitCodes.Success,
@@ -197,7 +197,7 @@ internal sealed partial class MigrationEngine
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"Migration '{to}' was not found." };
         }
 
-        var states = await _store.GetStatesAsync(cancellationToken);
+        var states = await _store.GetStatesAsync(cancellationToken).ConfigureAwait(false);
         var issues = Analyse(states, BuildStatus(states));
         if (BlockingResult(issues) is { } blocked)
         {
@@ -207,7 +207,7 @@ internal sealed partial class MigrationEngine
         List<PlannedMigration> plan;
         try
         {
-            plan = arguments.Only == OnlyScopes.Collections ? [] : await PlanItemsAsync(PendingMigrations(states, to), "up", cancellationToken);
+            plan = arguments.Only == OnlyScopes.Collections ? [] : await PlanItemsAsync(PendingMigrations(states, to), "up", cancellationToken).ConfigureAwait(false);
         }
         catch (MigrationEngineException e)
         {
@@ -218,10 +218,10 @@ internal sealed partial class MigrationEngine
         List<CollectionInfo>? collections = null;
         if (arguments.Only != OnlyScopes.Migrations && CollectionsRunAfter(to, pendingCount, plan.Count, arguments, issues))
         {
-            collections = (await PreviewCollectionsAsync(arguments, migrationsRunFirst: plan.Count > 0, issues, cancellationToken))?.Select(c => c.Info).ToList();
+            collections = (await PreviewCollectionsAsync(arguments, migrationsRunFirst: plan.Count > 0, issues, cancellationToken).ConfigureAwait(false))?.Select(c => c.Info).ToList();
         }
 
-        var holder = await ReportHeldLockAsync(issues, cancellationToken);
+        var holder = await ReportHeldLockAsync(issues, cancellationToken).ConfigureAwait(false);
         var batch = NextBatch(states);
         var changing = collections?.Count(c => c.State is CollectionStates.Changes or CollectionStates.Blocked) ?? 0;
         var errors = issues.Any(i => i.Severity == "error");
@@ -263,7 +263,7 @@ internal sealed partial class MigrationEngine
                 Id = migration.Id,
                 Name = migration.Name,
                 Direction = direction,
-                Transactional = await DecideTransactionalAsync(migration, cancellationToken),
+                Transactional = await DecideTransactionalAsync(migration, cancellationToken).ConfigureAwait(false),
             });
         }
 
@@ -273,7 +273,7 @@ internal sealed partial class MigrationEngine
     /// <summary>Adds a warning if another run currently holds the lock, as a real run would have to wait for it.</summary>
     private async Task<LockInfo?> ReportHeldLockAsync(List<ValidationIssue> issues, CancellationToken cancellationToken)
     {
-        var holder = await _store.GetLockAsync(cancellationToken);
+        var holder = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
         if (holder is null || holder.Expired)
         {
             return null;
@@ -289,7 +289,7 @@ internal sealed partial class MigrationEngine
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return await UpAsync(to, OutputOptionsFor(null), new CommandArguments(), cancellationToken);
+            return await UpAsync(to, OutputOptionsFor(null), new CommandArguments(), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -304,10 +304,10 @@ internal sealed partial class MigrationEngine
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"Migration '{to}' was not found." };
         }
 
-        await _store.InitializeAsync(cancellationToken);
+        await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return await WithLockAsync(async ct =>
         {
-            var states = await _store.GetStatesAsync(ct);
+            var states = await _store.GetStatesAsync(ct).ConfigureAwait(false);
             var issues = Analyse(states, BuildStatus(states));
             if (BlockingResult(issues) is { } blocked)
             {
@@ -324,7 +324,7 @@ internal sealed partial class MigrationEngine
             if (runCollections)
             {
                 var found = new List<ValidationIssue>();
-                collections = await PreviewCollectionsAsync(arguments, migrationsRunFirst: pending.Count > 0, found, ct);
+                collections = await PreviewCollectionsAsync(arguments, migrationsRunFirst: pending.Count > 0, found, ct).ConfigureAwait(false);
                 if (CollectionsBlocked(collections, found, issues, "Stopped before changing anything") is { } stopped)
                 {
                     return stopped;
@@ -343,7 +343,7 @@ internal sealed partial class MigrationEngine
                     return lost;
                 }
 
-                var error = await ApplyAsync(migration, batch, outputOptions, ct);
+                var error = await ApplyAsync(migration, batch, outputOptions, ct).ConfigureAwait(false);
                 if (error is not null)
                 {
                     return new CommandResult
@@ -366,7 +366,7 @@ internal sealed partial class MigrationEngine
                 if (applied.Count > 0)
                 {
                     var found = new List<ValidationIssue>();
-                    collections = await PreviewCollectionsAsync(arguments, migrationsRunFirst: false, found, ct);
+                    collections = await PreviewCollectionsAsync(arguments, migrationsRunFirst: false, found, ct).ConfigureAwait(false);
                     if (CollectionsBlocked(collections, found, issues, $"Applied {applied.Count} migration(s) in batch {batch}, then stopped before changing any collection") is { } stopped)
                     {
                         stopped.Batch = batch;
@@ -388,7 +388,7 @@ internal sealed partial class MigrationEngine
 
                     if (collection.Collection == UndeclaredCollections)
                     {
-                        var (dropped, dropError) = await PruneUndeclaredAsync(collection, outputOptions, batch, issues, ct);
+                        var (dropped, dropError) = await PruneUndeclaredAsync(collection, outputOptions, batch, issues, ct).ConfigureAwait(false);
                         reconciled.AddRange(dropped);
                         if (dropError is not null)
                         {
@@ -406,7 +406,7 @@ internal sealed partial class MigrationEngine
                         continue;
                     }
 
-                    var (changed, error) = await ReconcileAsync(collection, arguments, outputOptions, batch, issues, ct);
+                    var (changed, error) = await ReconcileAsync(collection, arguments, outputOptions, batch, issues, ct).ConfigureAwait(false);
                     if (error is not null)
                     {
                         return new CommandResult
@@ -442,15 +442,15 @@ internal sealed partial class MigrationEngine
                     _ => $"Applied {applied.Count} migration(s) in batch {batch} and changed {reconciled.Count} collection(s).",
                 },
             };
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<CommandResult> DownAsync(CommandArguments arguments, CancellationToken cancellationToken)
     {
-        await _store.InitializeAsync(cancellationToken);
+        await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return await WithLockAsync(async ct =>
         {
-            var states = await _store.GetStatesAsync(ct);
+            var states = await _store.GetStatesAsync(ct).ConfigureAwait(false);
             var issues = Analyse(states, BuildStatus(states));
             if (BlockingResult(issues.Where(i => i.Kind is "blocked" or "unsupportedState").ToList()) is { } blocked)
             {
@@ -476,7 +476,7 @@ internal sealed partial class MigrationEngine
                     return lost;
                 }
 
-                var error = await RollBackAsync(_byId[state.Id], state, OutputOptionsFor(arguments), ct);
+                var error = await RollBackAsync(_byId[state.Id], state, OutputOptionsFor(arguments), ct).ConfigureAwait(false);
                 if (error is not null)
                 {
                     return new CommandResult
@@ -496,15 +496,15 @@ internal sealed partial class MigrationEngine
                 RolledBack = rolledBack,
                 Message = $"Rolled back {rolledBack.Count} migration(s).",
             };
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<CommandResult> MarkAsync(string id, bool applied, CancellationToken cancellationToken)
     {
-        await _store.InitializeAsync(cancellationToken);
+        await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return await WithLockAsync(async ct =>
         {
-            var states = await _store.GetStatesAsync(ct);
+            var states = await _store.GetStatesAsync(ct).ConfigureAwait(false);
             if (BlockingResult(UnsupportedStates(states)) is { } unsupported)
             {
                 return unsupported;
@@ -525,8 +525,8 @@ internal sealed partial class MigrationEngine
                     return new CommandResult { ExitCode = ExitCodes.Success, Message = $"Migration {id} is already unapplied." };
                 }
 
-                await _store.DeleteStateAsync(id, null, ct);
-                await _store.AppendHistoryAsync(History(id, existing.Name, HistoryEvents.MarkedUnapplied, "down", existing.Batch, existing.Checksum, null, null), null, ct);
+                await _store.DeleteStateAsync(id, null, ct).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(id, existing.Name, HistoryEvents.MarkedUnapplied, "down", existing.Batch, existing.Checksum, null, null), null, ct).ConfigureAwait(false);
                 return new CommandResult { ExitCode = ExitCodes.Success, Message = $"Marked {id} as unapplied." };
             }
 
@@ -547,10 +547,10 @@ internal sealed partial class MigrationEngine
             state.Error = null;
             state.RunId = RunId;
             state.AppliedBy = _options.Provenance;
-            await _store.SaveStateAsync(state, null, ct);
-            await _store.AppendHistoryAsync(History(id, state.Name, HistoryEvents.MarkedApplied, "up", state.Batch, state.Checksum, null, null), null, ct);
+            await _store.SaveStateAsync(state, null, ct).ConfigureAwait(false);
+            await _store.AppendHistoryAsync(History(id, state.Name, HistoryEvents.MarkedApplied, "up", state.Batch, state.Checksum, null, null), null, ct).ConfigureAwait(false);
             return new CommandResult { ExitCode = ExitCodes.Success, Batch = state.Batch, Message = $"Marked {id} as applied." };
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<CommandResult> BaselineAsync(string to, CancellationToken cancellationToken)
@@ -560,10 +560,10 @@ internal sealed partial class MigrationEngine
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"Migration '{to}' was not found." };
         }
 
-        await _store.InitializeAsync(cancellationToken);
+        await _store.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return await WithLockAsync(async ct =>
         {
-            var states = await _store.GetStatesAsync(ct);
+            var states = await _store.GetStatesAsync(ct).ConfigureAwait(false);
             if (BlockingResult(UnsupportedStates(states)) is { } unsupported)
             {
                 return unsupported;
@@ -581,8 +581,8 @@ internal sealed partial class MigrationEngine
             {
                 var state = NewState(migration, MigrationStates.Applied, batch, transactional: false);
                 state.DurationMs = 0;
-                await _store.SaveStateAsync(state, null, ct);
-                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Baselined, "up", batch, migration.Checksum, null, null), null, ct);
+                await _store.SaveStateAsync(state, null, ct).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Baselined, "up", batch, migration.Checksum, null, null), null, ct).ConfigureAwait(false);
             }
 
             return new CommandResult
@@ -592,12 +592,12 @@ internal sealed partial class MigrationEngine
                 Applied = targets.Select(t => t.Id).ToList(),
                 Message = $"Baselined {targets.Count} migration(s) in batch {batch}.",
             };
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<CommandResult> UnlockAsync(bool force, CancellationToken cancellationToken)
     {
-        var current = await _store.GetLockAsync(cancellationToken);
+        var current = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
         if (current is null)
         {
             return new CommandResult { ExitCode = ExitCodes.Success, Message = "No lock is held." };
@@ -613,7 +613,7 @@ internal sealed partial class MigrationEngine
             };
         }
 
-        var removed = await _store.DeleteLockAsync(onlyIfExpired: !force, cancellationToken);
+        var removed = await _store.DeleteLockAsync(onlyIfExpired: !force, cancellationToken).ConfigureAwait(false);
         return new CommandResult
         {
             ExitCode = removed ? ExitCodes.Success : ExitCodes.Failure,
@@ -629,7 +629,7 @@ internal sealed partial class MigrationEngine
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = "--limit must be at least 1." };
         }
 
-        var history = await _store.GetHistoryAsync(id, limit ?? DefaultHistoryLimit, cancellationToken);
+        var history = await _store.GetHistoryAsync(id, limit ?? DefaultHistoryLimit, cancellationToken).ConfigureAwait(false);
         return new CommandResult { ExitCode = ExitCodes.Success, History = history.ToList() };
     }
 
@@ -640,15 +640,15 @@ internal sealed partial class MigrationEngine
     /// <param name="cancellationToken">Cancels the read.</param>
     public async Task<CommandResult> ShowAsync(string id, int? historyLimit, bool noStatements, CancellationToken cancellationToken)
     {
-        var states = await _store.GetStatesAsync(cancellationToken, includeOperations: true);
+        var states = await _store.GetStatesAsync(cancellationToken, includeOperations: true).ConfigureAwait(false);
         if (!_byId.ContainsKey(id) && states.All(s => s.Id != id) &&
-            (_collectionsByName.ContainsKey(id) || (await GetCollectionStatesAsync(cancellationToken)).ContainsKey(id)))
+            (_collectionsByName.ContainsKey(id) || (await GetCollectionStatesAsync(cancellationToken).ConfigureAwait(false)).ContainsKey(id)))
         {
-            return await ShowCollectionAsync(id, historyLimit ?? DefaultShowHistoryLimit, noStatements, cancellationToken);
+            return await ShowCollectionAsync(id, historyLimit ?? DefaultShowHistoryLimit, noStatements, cancellationToken).ConfigureAwait(false);
         }
 
         // A rolled-back migration whose code has gone is only in the history.
-        var historyIds = id.Length > 0 ? await _store.GetHistoryIdsAsync(id, cancellationToken) : [];
+        var historyIds = id.Length > 0 ? await _store.GetHistoryIdsAsync(id, cancellationToken).ConfigureAwait(false) : [];
         var known = _byId.Keys.Concat(states.Select(s => s.Id)).Concat(historyIds).Distinct(StringComparer.Ordinal).ToList();
         var resolved = known.Contains(id, StringComparer.Ordinal) ? id : null;
         if (resolved is null)
@@ -669,13 +669,13 @@ internal sealed partial class MigrationEngine
 
         // The store treats a limit of 0 as no limit, so --history 0 doesn't query at all.
         var limit = historyLimit ?? DefaultShowHistoryLimit;
-        var history = limit > 0 ? await _store.GetHistoryAsync(resolved, limit, cancellationToken) : [];
+        var history = limit > 0 ? await _store.GetHistoryAsync(resolved, limit, cancellationToken).ConfigureAwait(false) : [];
         var state = states.FirstOrDefault(s => s.Id == resolved);
         _byId.TryGetValue(resolved, out var migration);
         MigrationStatusInfo status;
         if (state is null && migration is null)
         {
-            var latest = history.Count > 0 ? history : await _store.GetHistoryAsync(resolved, 1, cancellationToken);
+            var latest = history.Count > 0 ? history : await _store.GetHistoryAsync(resolved, 1, cancellationToken).ConfigureAwait(false);
             status = new MigrationStatusInfo { Id = resolved, Name = latest[^1].Name, State = MigrationStates.Pending };
         }
         else
@@ -896,7 +896,7 @@ internal sealed partial class MigrationEngine
             return false;
         }
 
-        _supportsTransactions ??= await _executor.SupportsTransactionsAsync(cancellationToken);
+        _supportsTransactions ??= await _executor.SupportsTransactionsAsync(cancellationToken).ConfigureAwait(false);
         if (mode == TransactionMode.Always && !_supportsTransactions.Value)
         {
             throw new MigrationEngineException(
@@ -912,7 +912,7 @@ internal sealed partial class MigrationEngine
         bool transactional;
         try
         {
-            transactional = await DecideTransactionalAsync(migration, cancellationToken);
+            transactional = await DecideTransactionalAsync(migration, cancellationToken).ConfigureAwait(false);
         }
         catch (MigrationEngineException e)
         {
@@ -926,7 +926,7 @@ internal sealed partial class MigrationEngine
 
         if (!transactional)
         {
-            await _store.SaveStateAsync(NewState(migration, MigrationStates.Applying, batch, false), null, cancellationToken);
+            await _store.SaveStateAsync(NewState(migration, MigrationStates.Applying, batch, false), null, cancellationToken).ConfigureAwait(false);
         }
 
         MigrationOutputInfo? output = null;
@@ -935,15 +935,15 @@ internal sealed partial class MigrationEngine
             await RunInScopeAsync(migration, transactional, async scope =>
             {
                 output = null;
-                output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken), true);
+                output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken).ConfigureAwait(false), true);
                 var record = RecordingToken(scope, cancellationToken);
-                await EnsureLockFenceAsync(scope, record);
+                await EnsureLockFenceAsync(scope, record).ConfigureAwait(false);
                 var state = NewState(migration, MigrationStates.Applied, batch, transactional);
                 state.DurationMs = stopwatch.ElapsedMilliseconds;
                 state.Output = output;
-                await _store.SaveStateAsync(state, scope, record);
-                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Applied, "up", batch, migration.Checksum, state.DurationMs, null, output), scope, record);
-            }, cancellationToken);
+                await _store.SaveStateAsync(state, scope, record).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Applied, "up", batch, migration.Checksum, state.DurationMs, null, output), scope, record).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -956,10 +956,10 @@ internal sealed partial class MigrationEngine
                 failed.Error = error;
                 failed.DurationMs = stopwatch.ElapsedMilliseconds;
                 failed.Output = output;
-                await _store.SaveStateAsync(failed, null, CancellationToken.None);
+                await _store.SaveStateAsync(failed, null, CancellationToken.None).ConfigureAwait(false);
             }
 
-            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "up", batch, migration.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None);
+            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "up", batch, migration.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
             Emit(EventTypes.MigrationFailed, migration, "up", transactional, stopwatch.ElapsedMilliseconds, error, output, e);
             return error;
         }
@@ -973,7 +973,7 @@ internal sealed partial class MigrationEngine
         bool transactional;
         try
         {
-            transactional = await DecideTransactionalAsync(migration, cancellationToken);
+            transactional = await DecideTransactionalAsync(migration, cancellationToken).ConfigureAwait(false);
         }
         catch (MigrationEngineException e)
         {
@@ -991,7 +991,7 @@ internal sealed partial class MigrationEngine
             state.Direction = "down";
             state.RunId = RunId;
             state.UpdatedAt = Now;
-            await _store.SaveStateAsync(state, null, cancellationToken);
+            await _store.SaveStateAsync(state, null, cancellationToken).ConfigureAwait(false);
         }
 
         MigrationOutputInfo? output = null;
@@ -1000,12 +1000,12 @@ internal sealed partial class MigrationEngine
             await RunInScopeAsync(migration, transactional, async scope =>
             {
                 output = null;
-                output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken), true);
+                output = Committed(await _executor.ExecuteAsync(scope, migration, run, outputOptions, cancellationToken).ConfigureAwait(false), true);
                 var record = RecordingToken(scope, cancellationToken);
-                await EnsureLockFenceAsync(scope, record);
-                await _store.DeleteStateAsync(migration.Id, scope, record);
-                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.RolledBack, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, null, output), scope, record);
-            }, cancellationToken);
+                await EnsureLockFenceAsync(scope, record).ConfigureAwait(false);
+                await _store.DeleteStateAsync(migration.Id, scope, record).ConfigureAwait(false);
+                await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.RolledBack, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, null, output), scope, record).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -1017,10 +1017,10 @@ internal sealed partial class MigrationEngine
                 state.Error = error;
                 state.UpdatedAt = Now;
                 state.Output = output;
-                await _store.SaveStateAsync(state, null, CancellationToken.None);
+                await _store.SaveStateAsync(state, null, CancellationToken.None).ConfigureAwait(false);
             }
 
-            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None);
+            await _store.AppendHistoryAsync(History(migration.Id, migration.Name, HistoryEvents.Failed, "down", state.Batch, state.Checksum, stopwatch.ElapsedMilliseconds, error, output), null, CancellationToken.None).ConfigureAwait(false);
             Emit(EventTypes.MigrationFailed, migration, "down", transactional, stopwatch.ElapsedMilliseconds, error, output, e);
             return error;
         }
@@ -1031,7 +1031,7 @@ internal sealed partial class MigrationEngine
 
     private async Task EnsureLockFenceAsync(IExecutionScope scope, CancellationToken cancellationToken)
     {
-        if (scope.Transactional && !await _store.FenceLockAsync(RunId, scope, cancellationToken))
+        if (scope.Transactional && !await _store.FenceLockAsync(RunId, scope, cancellationToken).ConfigureAwait(false))
         {
             throw new MigrationEngineException("The migration lock was lost; refusing to commit the transaction.");
         }
@@ -1078,12 +1078,13 @@ internal sealed partial class MigrationEngine
         for (var attempt = 1; ; attempt++)
         {
             // The scope is disposed (aborting a failed transaction) before waiting to retry.
-            await using (var scope = await _executor.BeginAsync(transactional, cancellationToken))
+            var scope = await _executor.BeginAsync(transactional, cancellationToken).ConfigureAwait(false);
+            await using (scope.ConfigureAwait(false))
             {
                 try
                 {
-                    await body(scope);
-                    await CommitAsync(scope, migration, started, cancellationToken);
+                    await body(scope).ConfigureAwait(false);
+                    await CommitAsync(scope, migration, started, cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception e) when (transactional && CanRetry(e, TransactionErrorKind.Transient, started, cancellationToken))
@@ -1092,7 +1093,7 @@ internal sealed partial class MigrationEngine
                 }
             }
 
-            await DelayBeforeRetryAsync(attempt, cancellationToken);
+            await DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1102,7 +1103,7 @@ internal sealed partial class MigrationEngine
         {
             try
             {
-                await scope.CommitAsync(cancellationToken);
+                await scope.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Exception e) when (scope.Transactional && CanRetry(e, TransactionErrorKind.UnknownCommitResult, started, cancellationToken))
@@ -1110,7 +1111,7 @@ internal sealed partial class MigrationEngine
                 Log("warning", $"Migration {migration.Id} {migration.Name}: the commit result is unknown (attempt {attempt}); retrying the commit. {e.Message}");
             }
 
-            await DelayBeforeRetryAsync(attempt, cancellationToken);
+            await DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1130,10 +1131,10 @@ internal sealed partial class MigrationEngine
 
     private async Task<CommandResult> WithLockAsync(Func<CancellationToken, Task<CommandResult>> action, CancellationToken cancellationToken)
     {
-        var acquired = await AcquireLockAsync(cancellationToken);
+        var acquired = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
         if (acquired is null)
         {
-            var holder = await _store.GetLockAsync(cancellationToken);
+            var holder = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
             return new CommandResult
             {
                 ExitCode = ExitCodes.LockTimeout,
@@ -1155,7 +1156,7 @@ internal sealed partial class MigrationEngine
         var heartbeat = HeartbeatAsync(lockLost, acquired.Value.Requested, finished.Token);
         try
         {
-            return await action(cancelled.Token);
+            return await action(cancelled.Token).ConfigureAwait(false);
         }
         catch (MigrationEngineException e)
         {
@@ -1163,9 +1164,9 @@ internal sealed partial class MigrationEngine
         }
         finally
         {
-            await finished.CancelAsync();
-            await heartbeat;
-            await _store.ReleaseLockAsync(RunId, CancellationToken.None);
+            await finished.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+            await _store.ReleaseLockAsync(RunId, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -1180,7 +1181,7 @@ internal sealed partial class MigrationEngine
         while (true)
         {
             var requested = _time.GetTimestamp();
-            if (await _store.TryAcquireLockAsync(RunId, _options.Provenance.Host, _options.LockTtl, cancellationToken) is { } acquired)
+            if (await _store.TryAcquireLockAsync(RunId, _options.Provenance.Host, _options.LockTtl, cancellationToken).ConfigureAwait(false) is { } acquired)
             {
                 _events.OnEvent(new RunnerEvent { Type = EventTypes.LockAcquired, Message = $"Acquired lock (run {RunId})." });
                 return (acquired, requested);
@@ -1191,7 +1192,7 @@ internal sealed partial class MigrationEngine
                 return null;
             }
 
-            var holder = await _store.GetLockAsync(cancellationToken);
+            var holder = await _store.GetLockAsync(cancellationToken).ConfigureAwait(false);
             if (holder is not null && holder.RunId != reportedHolder)
             {
                 reportedHolder = holder.RunId;
@@ -1206,7 +1207,7 @@ internal sealed partial class MigrationEngine
             var delay = remaining < _options.LockPollInterval ? remaining : _options.LockPollInterval;
             if (delay > TimeSpan.Zero)
             {
-                await Task.Delay(delay, _time, cancellationToken);
+                await Task.Delay(delay, _time, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -1221,7 +1222,7 @@ internal sealed partial class MigrationEngine
         {
             try
             {
-                await Task.Delay(interval, _time, finished);
+                await Task.Delay(interval, _time, finished).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -1231,14 +1232,14 @@ internal sealed partial class MigrationEngine
             var requested = _time.GetTimestamp();
             try
             {
-                if (await _store.RenewLockAsync(RunId, _options.LockTtl, finished))
+                if (await _store.RenewLockAsync(RunId, _options.LockTtl, finished).ConfigureAwait(false))
                 {
                     renewed = requested;
                     continue;
                 }
 
                 _events.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "error", Message = "Lost the migration lock; cancelling." });
-                await lockLost.CancelAsync();
+                await lockLost.CancelAsync().ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (finished.IsCancellationRequested)
@@ -1253,7 +1254,7 @@ internal sealed partial class MigrationEngine
                 if (_time.GetElapsedTime(renewed) + interval >= _options.LockTtl)
                 {
                     _events.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "error", Message = $"Couldn't renew the migration lock before it expires ({e.Message}); cancelling." });
-                    await lockLost.CancelAsync();
+                    await lockLost.CancelAsync().ConfigureAwait(false);
                     return;
                 }
 
@@ -1351,4 +1352,19 @@ internal sealed partial class MigrationEngine
         message.EndsWith("..", StringComparison.Ordinal) && !message.EndsWith("...", StringComparison.Ordinal) ? message[..^1] : message;
 }
 
-internal sealed class MigrationEngineException(string message) : Exception(message);
+internal sealed class MigrationEngineException : Exception
+{
+    public MigrationEngineException()
+    {
+    }
+
+    public MigrationEngineException(string message)
+        : base(message)
+    {
+    }
+
+    public MigrationEngineException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

@@ -1,2 +1,22 @@
+# Text files are stored and checked out with LF on every OS, whatever core.autocrlf says, so builds, script
+# checksums and `dotnet format` agree between Linux, macOS and Windows checkouts. .editorconfig says the same.
+* text=auto eol=lf
+
+# Always text with LF, even if Git's detection would guess otherwise: shebangs and scripts run on Linux/macOS,
+# migrations whose checksums are stored in MongoDB, and the config formats CI and packaging read.
 *.sh text eol=lf
 Dockerfile text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.ts text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.py text eol=lf
+*.cs text eol=lf
+*.md text eol=lf
+
+# Windows batch files need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf

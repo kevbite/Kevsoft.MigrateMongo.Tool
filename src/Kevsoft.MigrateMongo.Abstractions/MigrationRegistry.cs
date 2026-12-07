@@ -12,6 +12,7 @@ public static class MigrationRegistry
 {
     private static readonly ConcurrentDictionary<Assembly, IMigrationSource> Sources = new();
 
+    /// <summary>Called by the source generator's module initializer; not for use in your code.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static void Register(Assembly assembly, IMigrationSource source) => Sources[assembly] = source;
 

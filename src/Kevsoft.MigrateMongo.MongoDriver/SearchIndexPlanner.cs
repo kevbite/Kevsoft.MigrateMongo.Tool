@@ -387,7 +387,7 @@ internal static class SearchIndexPlanner
             { "ignored", new BsonArray(declaration.SearchIgnored.Order(StringComparer.Ordinal)) },
             { "prune", declaration.SearchPrune?.ToString() ?? "" },
         }.ToJson(Canonical);
-        return "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     private static Regex Glob(string pattern) =>

@@ -6,6 +6,7 @@ namespace Kevsoft.MigrateMongo.Config;
 /// </summary>
 public interface IMongoTunnelProvider
 {
+    /// <summary>Opens the tunnel and returns it, with the connection string to use through it.</summary>
     /// <exception cref="MongoTunnelException">The tunnel couldn't be opened.</exception>
     /// <exception cref="ConfigException">The tunnel can't be used with this connection string.</exception>
     Task<IMongoTunnel> OpenAsync(TunnelConfig config, string mongoUrl, MongoTunnelOptions options, CancellationToken cancellationToken);
@@ -33,4 +34,23 @@ public sealed class MongoTunnelOptions
     public Action<string>? Warn { get; init; }
 }
 
-public sealed class MongoTunnelException(string message, Exception? innerException = null) : Exception(message, innerException);
+/// <summary>The tunnel couldn't be opened.</summary>
+public sealed class MongoTunnelException : Exception
+{
+    /// <summary>Creates the exception with a default message.</summary>
+    public MongoTunnelException()
+    {
+    }
+
+    /// <summary>Creates the exception with a message for the user.</summary>
+    public MongoTunnelException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>Creates the exception with a message for the user and the error that caused it.</summary>
+    public MongoTunnelException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

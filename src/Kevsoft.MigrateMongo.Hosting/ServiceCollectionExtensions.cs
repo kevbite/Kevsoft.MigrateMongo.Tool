@@ -17,6 +17,7 @@ namespace Kevsoft.MigrateMongo.Hosting
             Registration = registration;
         }
 
+        /// <summary>The service collection the migrations are registered in.</summary>
         public Microsoft.Extensions.DependencyInjection.IServiceCollection Services { get; }
 
         internal MongoMigrationRegistration Registration { get; }
@@ -186,6 +187,7 @@ namespace Kevsoft.MigrateMongo.Hosting
 
 namespace Microsoft.Extensions.DependencyInjection
 {
+    /// <summary>Adds in-app migrations to a service collection.</summary>
     public static class MongoMigrationsServiceCollectionExtensions
     {
         /// <summary>

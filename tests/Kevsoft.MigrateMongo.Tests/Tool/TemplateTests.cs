@@ -9,7 +9,7 @@ namespace Kevsoft.MigrateMongo.Tests.Tool;
 /// </summary>
 public sealed class TemplateTests
 {
-    private static readonly string Content = Path.Combine(FindRepositoryRoot(), "src", "Kevsoft.MigrateMongo.Templates", "content");
+    private static readonly string Content = Path.Combine(RepositoryRoot.Path, "src", "Kevsoft.MigrateMongo.Templates", "content");
 
     [Theory]
     [InlineData("net10.0", false)]
@@ -87,18 +87,5 @@ public sealed class TemplateTests
         }
 
         return string.Join('\n', output);
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "Kevsoft.MigrateMongo.slnx")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new InvalidOperationException("Couldn't find the repository root (Kevsoft.MigrateMongo.slnx).");
     }
 }

@@ -8,8 +8,10 @@ namespace Kevsoft.MigrateMongo;
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class MigrationAttribute(string id, string name) : Attribute
 {
+    /// <summary>The 14-digit timestamp id (<c>yyyyMMddHHmmss</c>) migrations are ordered by.</summary>
     public string Id { get; } = id;
 
+    /// <summary>The kebab-case name shown next to the id.</summary>
     public string Name { get; } = name;
 
     /// <summary>

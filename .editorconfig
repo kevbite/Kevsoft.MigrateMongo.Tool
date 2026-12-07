@@ -2,6 +2,8 @@ root = true
 
 [*]
 charset = utf-8
+# Matches .gitattributes: every text file is LF on every OS, so `dotnet format` agrees across checkouts.
+end_of_line = lf
 indent_style = space
 indent_size = 4
 insert_final_newline = true
@@ -13,12 +15,7 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
-[*.sh]
-end_of_line = lf
-
 [*.cs]
-# C# files are committed with CRLF. Unset, dotnet format uses the OS's line ending, so Linux and Windows can disagree.
-end_of_line = crlf
 csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace:warning
 dotnet_sort_system_directives_first = true
@@ -33,6 +30,45 @@ dotnet_diagnostic.IDE0005.severity = warning
 # Public API parameters named `from`/`to` read well in C#; VB keyword clashes don't matter here.
 dotnet_diagnostic.CA1716.severity = none
 
+# Code analysis runs at AnalysisLevel latest-all (Directory.Build.props). Rules switched off everywhere, and why:
+# Nullable reference types already say which parameters may be null.
+dotnet_diagnostic.CA1062.severity = none
+# Catch-alls are deliberate at boundaries: user migration code, command handlers, the lock heartbeat and Dispose.
+dotnet_diagnostic.CA1031.severity = none
+# MongoDB connection strings (several hosts, mongodb+srv://) aren't System.Uri values.
+dotnet_diagnostic.CA1054.severity = none
+dotnet_diagnostic.CA1056.severity = none
+# The exceptions that aren't public are control flow, caught inside the assembly that throws them.
+dotnet_diagnostic.CA1064.severity = none
+# The flagged calls are char and Replace(string, string) overloads, which are already ordinal (StartsWith(char) has no
+# StringComparison overload). CA1309/CA1310 stay on for comparisons that would be culture-sensitive.
+dotnet_diagnostic.CA1307.severity = none
+# Lowercasing here builds MongoDB and config tokens from enum names; nothing is normalised to be compared.
+dotnet_diagnostic.CA1308.severity = none
+# Its flow analysis misreads variables set in lambdas and switch patterns; every hit was a false positive.
+dotnet_diagnostic.CA1508.severity = none
+# It doesn't see a task awaited (in a finally block) before the disposal; every hit was a false positive.
+dotnet_diagnostic.CA2025.severity = none
+
+[src/Kevsoft.MigrateMongo/Engine/Ports.cs]
+# CollectionPlan and UndeclaredApplyResult are builders that the executor fills in; their lists are meant to be added to.
+dotnet_diagnostic.CA1002.severity = none
+
+[src/Kevsoft.MigrateMongo.Hosting/MongoMigrationStartupService.cs]
+# MongoMigrationException always carries the failed run's CommandResult; constructors without one would make it nullable.
+dotnet_diagnostic.CA1032.severity = none
+
+[src/Kevsoft.MigrateMongo.Tool/**.cs]
+# The tool is an app: it has no caller's SynchronizationContext to avoid, so ConfigureAwait(false) would be noise.
+dotnet_diagnostic.CA2007.severity = none
+# Its exceptions are control flow it catches itself, never thrown to other code.
+dotnet_diagnostic.CA1032.severity = none
+
+[src/Kevsoft.MigrateMongo.Scripting/**.cs]
+# Scripting is internal to the tool: it only runs in the tool's process, never in a user's app.
+dotnet_diagnostic.CA2007.severity = none
+dotnet_diagnostic.CA1032.severity = none
+
 [tests/**.cs]
 # Test names use underscores for readability.
 dotnet_diagnostic.CA1707.severity = none
@@ -43,6 +79,20 @@ dotnet_diagnostic.CA1711.severity = none
 dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CA1861.severity = none
 dotnet_diagnostic.CA2201.severity = none
+# Tests have no caller's SynchronizationContext to avoid.
+dotnet_diagnostic.CA2007.severity = none
+# Synchronous file and driver calls are fine when arranging and asserting.
+dotnet_diagnostic.CA1849.severity = none
+# xUnit needs public test classes and creates fixtures by reflection; nested and clashing type names are local to a test.
+dotnet_diagnostic.CA1515.severity = none
+dotnet_diagnostic.CA1812.severity = none
+dotnet_diagnostic.CA1034.severity = none
+dotnet_diagnostic.CA1724.severity = none
+# Test helpers aren't an API: lists and exception shapes don't need to follow library design rules.
+dotnet_diagnostic.CA1002.severity = none
+dotnet_diagnostic.CA1032.severity = none
+# Fixtures dispose their containers in a loop in DisposeAsync, which the rule doesn't follow.
+dotnet_diagnostic.CA2213.severity = none
 
 [src/Kevsoft.MigrateMongo.Templates/content/**]
 # Template content is shipped as-is to users.

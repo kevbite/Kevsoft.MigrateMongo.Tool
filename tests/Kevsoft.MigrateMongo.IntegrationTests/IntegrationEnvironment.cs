@@ -136,8 +136,22 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
             Directory.Delete(toolDirectory, recursive: true);
         }
 
+        // The repository's nuget.config maps every package to nuget.org, which rules out --add-source, so the install
+        // gets its own config with the feed.
+        Directory.CreateDirectory(ArtifactsDirectory);
+        var nugetConfig = Path.Combine(ArtifactsDirectory, "tool-install.nuget.config");
+        await File.WriteAllTextAsync(nugetConfig, $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <packageSources>
+                <clear />
+                <add key="local" value="{PackageFeed}" />
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              </packageSources>
+            </configuration>
+            """);
         await Dotnet.RunAsync(RepositoryRoot, ProcessEnvironment,
-            "tool", "install", "Kevsoft.MigrateMongo.Tool", "--version", version, "--add-source", PackageFeed, "--tool-path", toolDirectory);
+            "tool", "install", "Kevsoft.MigrateMongo.Tool", "--version", version, "--configfile", nugetConfig, "--tool-path", toolDirectory);
         // RID-specific tools get a .cmd shim on Windows rather than an apphost.
         ToolPath = OperatingSystem.IsWindows()
             ? new[] { "migrate-mongo.exe", "migrate-mongo.cmd" }.Select(name => Path.Combine(toolDirectory, name)).First(File.Exists)

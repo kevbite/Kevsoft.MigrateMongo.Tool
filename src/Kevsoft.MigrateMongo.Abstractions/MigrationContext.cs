@@ -10,6 +10,7 @@ namespace Kevsoft.MigrateMongo;
 /// </summary>
 public sealed class MigrationContext
 {
+    /// <summary>Creates a context. Runners create one for each migration they run; tests can create one to run a migration directly.</summary>
     public MigrationContext(
         IMongoDatabase database,
         IClientSessionHandle? session,
@@ -27,6 +28,7 @@ public sealed class MigrationContext
         Results.AttachLogger(logger);
     }
 
+    /// <summary>The database being migrated.</summary>
     public IMongoDatabase Database { get; }
 
     /// <summary>
@@ -35,10 +37,13 @@ public sealed class MigrationContext
     /// </summary>
     public IClientSessionHandle? Session { get; }
 
+    /// <summary>Logs to the runner's output.</summary>
     public ILogger Logger { get; }
 
+    /// <summary>The services registered for the run (scoped to it), for dependencies a migration doesn't take in its constructor.</summary>
     public IServiceProvider Services { get; }
 
+    /// <summary>The run this migration is part of.</summary>
     public MigrationRunInfo Run { get; }
 
     /// <summary>

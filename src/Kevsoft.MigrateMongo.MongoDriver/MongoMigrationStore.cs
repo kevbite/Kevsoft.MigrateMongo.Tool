@@ -43,7 +43,7 @@ public sealed class MongoMigrationStore : IMigrationStore
 
     public async Task<IReadOnlyList<StoredCollectionState>> GetCollectionStatesAsync(CancellationToken cancellationToken)
     {
-        var documents = await _collections.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(cancellationToken);
+        var documents = await _collections.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(cancellationToken).ConfigureAwait(false);
         return documents.Select(ToCollectionState).ToList();
     }
 
@@ -60,13 +60,13 @@ public sealed class MongoMigrationStore : IMigrationStore
         // Creating the indexes also creates the collections, so they exist before any transaction writes to them.
         await _states.Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument("batch", 1), new CreateIndexOptions { Name = "batch_1" }),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         await _history.Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument { { "migrationId", 1 }, { "at", -1 } }, new CreateIndexOptions { Name = "migrationId_1_at_-1" }),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         await _lock.Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument("expiresAt", 1), new CreateIndexOptions { Name = "expiresAt_1" }),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         _initialized = true;
     }
 
@@ -74,8 +74,8 @@ public sealed class MongoMigrationStore : IMigrationStore
     {
         var find = _states.Find(FilterDefinition<BsonDocument>.Empty);
         var documents = includeOperations
-            ? await find.ToListAsync(cancellationToken)
-            : await find.Project<BsonDocument>(new BsonDocument("operations", 0)).ToListAsync(cancellationToken);
+            ? await find.ToListAsync(cancellationToken).ConfigureAwait(false)
+            : await find.Project<BsonDocument>(new BsonDocument("operations", 0)).ToListAsync(cancellationToken).ConfigureAwait(false);
         return documents.Select(ToState).ToList();
     }
 
@@ -136,7 +136,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         var documents = await _history.Find(filter)
             .Sort(new BsonDocument { { "at", -1 }, { "_id", -1 } })
             .Limit(limit)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return documents.AsEnumerable().Reverse().Select(d => new HistoryRecord
         {
@@ -160,8 +160,8 @@ public sealed class MongoMigrationStore : IMigrationStore
     {
         // An anchored prefix match can use the migrationId index.
         var filter = new BsonDocument("migrationId", new BsonRegularExpression("^" + Regex.Escape(prefix)));
-        using var cursor = await _history.DistinctAsync<string>("migrationId", filter, cancellationToken: cancellationToken);
-        return await cursor.ToListAsync(cancellationToken);
+        using var cursor = await _history.DistinctAsync<string>("migrationId", filter, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // The lock's times all come from the server's clock ($$NOW), so runs on machines whose clocks disagree still agree on
@@ -171,14 +171,14 @@ public sealed class MongoMigrationStore : IMigrationStore
     {
         try
         {
-            if (await SupportsTransactionsAsync(cancellationToken))
+            if (await SupportsTransactionsAsync(cancellationToken).ConfigureAwait(false))
             {
                 // Lease and fence ownership change in the same commit; heartbeats only update the lease.
                 return await InLockTransactionAsync(
-                    (session, ct) => TryAcquireLockCoreAsync(runId, host, ttl, session, ct), cancellationToken);
+                    (session, ct) => TryAcquireLockCoreAsync(runId, host, ttl, session, ct), cancellationToken).ConfigureAwait(false);
             }
 
-            return await TryAcquireLockCoreAsync(runId, host, ttl, null, cancellationToken);
+            return await TryAcquireLockCoreAsync(runId, host, ttl, null, cancellationToken).ConfigureAwait(false);
         }
         catch (MongoCommandException e) when (e.Code == DuplicateKeyCode)
         {
@@ -208,13 +208,13 @@ public sealed class MongoMigrationStore : IMigrationStore
         var filter = new BsonDocument("_id", LockId);
         var options = new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After };
         var document = session is null
-            ? await _lock.FindOneAndUpdateAsync(filter, update, options, cancellationToken)
-            : await _lock.FindOneAndUpdateAsync(session, filter, update, options, cancellationToken);
+            ? await _lock.FindOneAndUpdateAsync(filter, update, options, cancellationToken).ConfigureAwait(false)
+            : await _lock.FindOneAndUpdateAsync(session, filter, update, options, cancellationToken).ConfigureAwait(false);
         if (session is not null && GetString(document, "runId") == runId)
         {
             await _lock.ReplaceOneAsync(session, new BsonDocument("_id", FenceId),
                 new BsonDocument { { "_id", FenceId }, { "runId", runId } },
-                new ReplaceOptions { IsUpsert = true }, cancellationToken);
+                new ReplaceOptions { IsUpsert = true }, cancellationToken).ConfigureAwait(false);
         }
 
         return GetString(document, "runId") == runId ? ToLock(document) : null;
@@ -226,29 +226,29 @@ public sealed class MongoMigrationStore : IMigrationStore
             new BsonDocument { { "_id", LockId }, { "runId", runId } },
             Pipeline(new BsonDocument("$set", new BsonDocument { { "expiresAt", ExpiresIn(ttl) }, { "heartbeatAt", "$$NOW" } })),
             options: null,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         return result.MatchedCount == 1;
     }
 
     public async Task ReleaseLockAsync(string runId, CancellationToken cancellationToken)
     {
         var filter = new BsonDocument { { "_id", LockId }, { "runId", runId } };
-        if (!await SupportsTransactionsAsync(cancellationToken))
+        if (!await SupportsTransactionsAsync(cancellationToken).ConfigureAwait(false))
         {
-            await _lock.DeleteOneAsync(filter, cancellationToken);
+            await _lock.DeleteOneAsync(filter, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         await InLockTransactionAsync(async (session, ct) =>
         {
-            var result = await _lock.DeleteOneAsync(session, filter, cancellationToken: ct);
+            var result = await _lock.DeleteOneAsync(session, filter, cancellationToken: ct).ConfigureAwait(false);
             if (result.DeletedCount == 1)
             {
-                await _lock.DeleteOneAsync(session, new BsonDocument { { "_id", FenceId }, { "runId", runId } }, cancellationToken: ct);
+                await _lock.DeleteOneAsync(session, new BsonDocument { { "_id", FenceId }, { "runId", runId } }, cancellationToken: ct).ConfigureAwait(false);
             }
 
             return true;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> FenceLockAsync(string runId, IExecutionScope scope, CancellationToken cancellationToken)
@@ -267,7 +267,7 @@ public sealed class MongoMigrationStore : IMigrationStore
             { "runId", runId },
             { "$expr", new BsonDocument("$gte", new BsonArray { "$expiresAt", "$$NOW" }) },
         };
-        var lease = await _lock.Find(leaseFilter).FirstOrDefaultAsync(cancellationToken);
+        var lease = await _lock.Find(leaseFilter).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (lease is null)
         {
             return false;
@@ -275,7 +275,7 @@ public sealed class MongoMigrationStore : IMigrationStore
 
         var filter = new BsonDocument { { "_id", FenceId }, { "runId", runId } };
         var update = Pipeline(new BsonDocument("$set", new BsonDocument("fencedAt", "$$NOW")));
-        var result = await _lock.UpdateOneAsync(session, filter, update, options: null, cancellationToken);
+        var result = await _lock.UpdateOneAsync(session, filter, update, options: null, cancellationToken).ConfigureAwait(false);
         return result.MatchedCount == 1;
     }
 
@@ -284,8 +284,8 @@ public sealed class MongoMigrationStore : IMigrationStore
         var pipeline = PipelineDefinition<BsonDocument, BsonDocument>.Create(
             new BsonDocument("$match", new BsonDocument("_id", LockId)),
             new BsonDocument("$set", new BsonDocument("expired", Expired)));
-        using var cursor = await _lock.AggregateAsync(pipeline, options: null, cancellationToken);
-        var document = await cursor.FirstOrDefaultAsync(cancellationToken);
+        using var cursor = await _lock.AggregateAsync(pipeline, options: null, cancellationToken).ConfigureAwait(false);
+        var document = await cursor.FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         return document is null ? null : ToLock(document);
     }
 
@@ -297,15 +297,15 @@ public sealed class MongoMigrationStore : IMigrationStore
             filter.Add("$expr", Expired);
         }
 
-        if (!await SupportsTransactionsAsync(cancellationToken))
+        if (!await SupportsTransactionsAsync(cancellationToken).ConfigureAwait(false))
         {
-            var result = await _lock.DeleteOneAsync(filter, cancellationToken);
+            var result = await _lock.DeleteOneAsync(filter, cancellationToken).ConfigureAwait(false);
             return result.DeletedCount == 1;
         }
 
         return await InLockTransactionAsync(async (session, ct) =>
         {
-            var removed = await _lock.FindOneAndDeleteAsync(session, filter, cancellationToken: ct);
+            var removed = await _lock.FindOneAndDeleteAsync(session, filter, cancellationToken: ct).ConfigureAwait(false);
             if (removed is null)
             {
                 return false;
@@ -317,9 +317,9 @@ public sealed class MongoMigrationStore : IMigrationStore
                 fenceFilter.Add("runId", runId);
             }
 
-            await _lock.DeleteOneAsync(session, fenceFilter, cancellationToken: ct);
+            await _lock.DeleteOneAsync(session, fenceFilter, cancellationToken: ct).ConfigureAwait(false);
             return true;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> SupportsTransactionsAsync(CancellationToken cancellationToken)
@@ -329,7 +329,7 @@ public sealed class MongoMigrationStore : IMigrationStore
             return supported;
         }
 
-        var hello = await _database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken);
+        var hello = await _database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1), cancellationToken: cancellationToken).ConfigureAwait(false);
         var result = hello.Contains("setName") || hello.TryGetValue("msg", out var msg) && msg.IsString && msg.AsString == "isdbgrid";
         _supportsTransactions = result;
         return result;
@@ -338,10 +338,10 @@ public sealed class MongoMigrationStore : IMigrationStore
     private async Task<T> InLockTransactionAsync<T>(
         Func<IClientSessionHandle, CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
     {
-        using var session = await _database.Client.StartSessionAsync(cancellationToken: cancellationToken);
+        using var session = await _database.Client.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         return await session.WithTransactionAsync(operation,
             new TransactionOptions(readConcern: ReadConcern.Snapshot, readPreference: ReadPreference.Primary, writeConcern: WriteConcern.WMajority),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Whether the lock document's <c>expiresAt</c> is before the server's current time.</summary>

@@ -163,6 +163,6 @@ internal static class ViewPlanner
             { "pipeline", new BsonArray(view.Pipeline) },
             { "collation", view.Collation ?? (BsonValue)BsonNull.Value },
         }.ToJson(Canonical);
-        return "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 }

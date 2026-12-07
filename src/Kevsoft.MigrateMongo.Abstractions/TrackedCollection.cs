@@ -36,13 +36,16 @@ public sealed class TrackedCollection<T>
     /// <summary>The underlying collection, for operations that don't need recording.</summary>
     public IMongoCollection<T> Collection { get; }
 
+    /// <summary>The results key each operation's counts are added under, or null to record the operations only.</summary>
     public string? Label { get; }
 
     private string Name => Collection.CollectionNamespace.CollectionName;
 
+    /// <summary>Updates the first matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateOneAsync(Expression<Func<T, bool>> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         UpdateOneAsync(new ExpressionFilterDefinition<T>(filter), update, options, cancellationToken);
 
+    /// <summary>Updates the first matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateOneAsync(FilterDefinition<T> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "updateOne",
@@ -52,9 +55,11 @@ public sealed class TrackedCollection<T>
                 : Collection.UpdateOneAsync(_session, filter, update, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Updates every matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateManyAsync(Expression<Func<T, bool>> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         UpdateManyAsync(new ExpressionFilterDefinition<T>(filter), update, options, cancellationToken);
 
+    /// <summary>Updates every matching document and records the operation.</summary>
     public Task<UpdateResult> UpdateManyAsync(FilterDefinition<T> filter, UpdateDefinition<T> update, UpdateOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "updateMany",
@@ -78,9 +83,11 @@ public sealed class TrackedCollection<T>
                 : Collection.ReplaceOneAsync(_session, filter, replacement, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Deletes the first matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteOneAsync(Expression<Func<T, bool>> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         DeleteOneAsync(new ExpressionFilterDefinition<T>(filter), options, cancellationToken);
 
+    /// <summary>Deletes the first matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteOneAsync(FilterDefinition<T> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "deleteOne",
@@ -90,9 +97,11 @@ public sealed class TrackedCollection<T>
                 : Collection.DeleteOneAsync(_session, filter, options, cancellationToken),
             r => r.IsAcknowledged ? MigrationResults.Counts(r) : null);
 
+    /// <summary>Deletes every matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteManyAsync(Expression<Func<T, bool>> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         DeleteManyAsync(new ExpressionFilterDefinition<T>(filter), options, cancellationToken);
 
+    /// <summary>Deletes every matching document and records the operation.</summary>
     public Task<DeleteResult> DeleteManyAsync(FilterDefinition<T> filter, DeleteOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(
             "deleteMany",
@@ -111,10 +120,10 @@ public sealed class TrackedCollection<T>
             {
                 await (_session is null
                     ? Collection.InsertOneAsync(document, options, cancellationToken)
-                    : Collection.InsertOneAsync(_session, document, options, cancellationToken));
+                    : Collection.InsertOneAsync(_session, document, options, cancellationToken)).ConfigureAwait(false);
                 return true;
             },
-            _ => new Dictionary<string, long> { ["inserted"] = 1 });
+            _ => new Dictionary<string, long> { ["inserted"] = 1 }).ConfigureAwait(false);
 
     /// <summary>Inserts documents. Only the count is recorded, never the documents.</summary>
     public async Task InsertManyAsync(IEnumerable<T> documents, InsertManyOptions? options = null, CancellationToken cancellationToken = default)
@@ -128,11 +137,11 @@ public sealed class TrackedCollection<T>
             {
                 await (_session is null
                     ? Collection.InsertManyAsync(list, options, cancellationToken)
-                    : Collection.InsertManyAsync(_session, list, options, cancellationToken));
+                    : Collection.InsertManyAsync(_session, list, options, cancellationToken)).ConfigureAwait(false);
                 return true;
             },
             _ => new Dictionary<string, long> { ["inserted"] = list.Count },
-            r => new Dictionary<string, long> { ["inserted"] = r.InsertedCount });
+            r => new Dictionary<string, long> { ["inserted"] = r.InsertedCount }).ConfigureAwait(false);
     }
 
     /// <summary>Runs a bulk write. Each request's kind and filter/update is recorded (inserted documents aren't).</summary>
@@ -207,8 +216,8 @@ public sealed class TrackedCollection<T>
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ThrowIfInTransaction();
-        var index = (await ListIndexesAsync(cancellationToken)).FirstOrDefault(i => i.GetValue("name", "").ToString() == name);
-        await DropAsync(name, index ?? new BsonDocument("name", name), ignoreMissing, cancellationToken);
+        var index = (await ListIndexesAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(i => i.GetValue("name", "").ToString() == name);
+        await DropAsync(name, index ?? new BsonDocument("name", name), ignoreMissing, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -221,10 +230,10 @@ public sealed class TrackedCollection<T>
         ArgumentNullException.ThrowIfNull(keys);
         ThrowIfInTransaction();
         var rendered = Render(keys) ?? throw new ArgumentException("The index keys couldn't be rendered.", nameof(keys));
-        var index = (await ListIndexesAsync(cancellationToken)).FirstOrDefault(i => i.TryGetValue("key", out var key) && key.Equals(rendered));
+        var index = (await ListIndexesAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(i => i.TryGetValue("key", out var key) && key.Equals(rendered));
         if (index is not null)
         {
-            await DropAsync(index["name"].AsString, index, ignoreMissing, cancellationToken);
+            await DropAsync(index["name"].AsString, index, ignoreMissing, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -239,7 +248,7 @@ public sealed class TrackedCollection<T>
                 {
                     await (_session is null
                         ? Collection.Database.RunCommandAsync<BsonDocument>(command, cancellationToken: cancellationToken)
-                        : Collection.Database.RunCommandAsync<BsonDocument>(_session, command, cancellationToken: cancellationToken));
+                        : Collection.Database.RunCommandAsync<BsonDocument>(_session, command, cancellationToken: cancellationToken)).ConfigureAwait(false);
                     return 1L;
                 }
                 catch (MongoCommandException e) when (ignoreMissing && IsMissing(e))
@@ -247,7 +256,7 @@ public sealed class TrackedCollection<T>
                     return 0L;
                 }
             },
-            dropped => new Dictionary<string, long> { ["dropped"] = dropped });
+            dropped => new Dictionary<string, long> { ["dropped"] = dropped }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -257,7 +266,7 @@ public sealed class TrackedCollection<T>
     public async Task DropAllIndexesAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfInTransaction();
-        var indexes = (await ListIndexesAsync(cancellationToken)).Where(i => i.GetValue("name", "").ToString() != "_id_").ToList();
+        var indexes = (await ListIndexesAsync(cancellationToken).ConfigureAwait(false)).Where(i => i.GetValue("name", "").ToString() != "_id_").ToList();
         await RunAsync(
             "dropIndexes",
             () => Statement(("indexes", new BsonArray(indexes.Select(IndexDefinition)))),
@@ -265,10 +274,10 @@ public sealed class TrackedCollection<T>
             {
                 await (_session is null
                     ? Collection.Indexes.DropAllAsync(cancellationToken)
-                    : Collection.Indexes.DropAllAsync(_session, cancellationToken));
+                    : Collection.Indexes.DropAllAsync(_session, cancellationToken)).ConfigureAwait(false);
                 return true;
             },
-            _ => new Dictionary<string, long> { ["dropped"] = indexes.Count });
+            _ => new Dictionary<string, long> { ["dropped"] = indexes.Count }).ConfigureAwait(false);
     }
 
     private Task<long> DropAsync(string name, BsonDocument index, bool ignoreMissing, CancellationToken cancellationToken) =>
@@ -281,7 +290,7 @@ public sealed class TrackedCollection<T>
                 {
                     await (_session is null
                         ? Collection.Indexes.DropOneAsync(name, cancellationToken)
-                        : Collection.Indexes.DropOneAsync(_session, name, cancellationToken));
+                        : Collection.Indexes.DropOneAsync(_session, name, cancellationToken)).ConfigureAwait(false);
                     return 1L;
                 }
                 catch (MongoCommandException e) when (ignoreMissing && IsMissing(e))
@@ -313,8 +322,8 @@ public sealed class TrackedCollection<T>
     {
         try
         {
-            using var cursor = await Collection.Indexes.ListAsync(cancellationToken);
-            return await cursor.ToListAsync(cancellationToken);
+            using var cursor = await Collection.Indexes.ListAsync(cancellationToken).ConfigureAwait(false);
+            return await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (MongoCommandException e) when (e.Code == 26)
         {
@@ -357,7 +366,7 @@ public sealed class TrackedCollection<T>
         TResult result;
         try
         {
-            result = await operation();
+            result = await operation().ConfigureAwait(false);
         }
         catch (Exception e)
         {

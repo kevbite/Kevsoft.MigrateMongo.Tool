@@ -52,7 +52,7 @@ public sealed class RelaxedExtendedJsonTests
                     {
                         Kind = "updateMany",
                         Statement = Json("""{"update":{"$set":{"tier":"gold","n":{"$numberInt":"1"}}}}"""),
-                        Counts = [],
+                        Counts = new Dictionary<string, long>(),
                     },
                 ],
                 Committed = true,

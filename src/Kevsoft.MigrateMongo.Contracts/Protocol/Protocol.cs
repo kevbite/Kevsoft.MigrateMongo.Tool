@@ -90,19 +90,19 @@ public sealed class CommandArguments
     public string? Only { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: indexes (<c>collection.index</c>) that may be rebuilt even when <c>onRebuild</c> is <c>fail</c>.</summary>
-    public List<string>? AllowRebuild { get; set; }
+    public IReadOnlyList<string>? AllowRebuild { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: collections that may change even though none of their existing indexes match the declared ones.</summary>
-    public List<string>? AllowUnmatched { get; set; }
+    public IReadOnlyList<string>? AllowUnmatched { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: collections that may be converted to capped even when <c>collections.onConvertToCapped</c> is <c>fail</c>.</summary>
-    public List<string>? AllowConvertToCapped { get; set; }
+    public IReadOnlyList<string>? AllowConvertToCapped { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: collections whose options MongoDB can't change in place are left as they are instead of failing.</summary>
-    public List<string>? SkipUnchangeable { get; set; }
+    public IReadOnlyList<string>? SkipUnchangeable { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: collections whose validator may change even though existing documents fail it.</summary>
-    public List<string>? AllowInvalidDocuments { get; set; }
+    public IReadOnlyList<string>? AllowInvalidDocuments { get; set; }
 
     /// <summary>For <c>up</c> and <c>plan</c>: apply collection definitions that a newer run has already replaced.</summary>
     public bool AllowSuperseded { get; set; }
@@ -164,7 +164,7 @@ internal sealed class RunnerEvent
     public string? Collection { get; set; }
 
     /// <summary>On <c>collectionCompleted</c>: the changes that were made.</summary>
-    public List<IndexChangeInfo>? Changes { get; set; }
+    public IReadOnlyList<IndexChangeInfo>? Changes { get; set; }
 
     public CommandResult? Result { get; set; }
 }
@@ -177,17 +177,17 @@ public sealed class CommandResult
 
     public int? Batch { get; set; }
 
-    public List<MigrationStatusInfo>? Migrations { get; set; }
+    public IReadOnlyList<MigrationStatusInfo>? Migrations { get; set; }
 
-    public List<PlannedMigration>? Plan { get; set; }
+    public IReadOnlyList<PlannedMigration>? Plan { get; set; }
 
-    public List<string>? Applied { get; set; }
+    public IReadOnlyList<string>? Applied { get; set; }
 
-    public List<string>? RolledBack { get; set; }
+    public IReadOnlyList<string>? RolledBack { get; set; }
 
-    public List<ValidationIssue>? Issues { get; set; }
+    public IReadOnlyList<ValidationIssue>? Issues { get; set; }
 
-    public List<HistoryRecord>? History { get; set; }
+    public IReadOnlyList<HistoryRecord>? History { get; set; }
 
     public LockInfo? Lock { get; set; }
 
@@ -195,10 +195,10 @@ public sealed class CommandResult
     public ShowResult? Show { get; set; }
 
     /// <summary>For <c>status</c>, <c>plan</c> and <c>up --dry-run</c>: each collection definition and what it would change.</summary>
-    public List<CollectionInfo>? Collections { get; set; }
+    public IReadOnlyList<CollectionInfo>? Collections { get; set; }
 
     /// <summary>For <c>up</c>: the collections whose indexes were changed.</summary>
-    public List<string>? Reconciled { get; set; }
+    public IReadOnlyList<string>? Reconciled { get; set; }
 
     /// <summary>The <c>show</c> command's result for a collection.</summary>
     public CollectionInfo? ShowCollection { get; set; }
@@ -243,10 +243,10 @@ public sealed class CollectionInfo
     /// <summary>
     /// What <c>up</c> would do (or, in an event, did). <c>keep</c> entries are undeclared indexes left alone; they aren't changes.
     /// </summary>
-    public List<IndexChangeInfo> Changes { get; set; } = [];
+    public IReadOnlyList<IndexChangeInfo> Changes { get; set; } = [];
 
     /// <summary>Why the definition is blocked, if it is.</summary>
-    public List<string>? Problems { get; set; }
+    public IReadOnlyList<string>? Problems { get; set; }
 
     /// <summary>A hash of what the definition declares.</summary>
     public string? Declaration { get; set; }
@@ -263,7 +263,7 @@ public sealed class CollectionInfo
     public long? DurationMs { get; set; }
 
     /// <summary>For <c>show</c>: the indexes on the server and how each relates to the definition.</summary>
-    public List<IndexInfo>? Indexes { get; set; }
+    public IReadOnlyList<IndexInfo>? Indexes { get; set; }
 
     /// <summary>For <c>show</c>: the collection's options on the server, as <c>listCollections</c> reports them (Extended JSON).</summary>
     public JsonElement? Options { get; set; }
@@ -272,7 +272,7 @@ public sealed class CollectionInfo
     public MigrationOutputInfo? Output { get; set; }
 
     /// <summary>For <c>show</c>: the most recent history entries, oldest first.</summary>
-    public List<HistoryRecord>? History { get; set; }
+    public IReadOnlyList<HistoryRecord>? History { get; set; }
 }
 
 public static class IndexActions
@@ -484,12 +484,12 @@ public sealed class MigrationOutputInfo
     /// <summary>The named results, as an Extended JSON document (keys in the order they were first set).</summary>
     public JsonElement? Results { get; set; }
 
-    public List<ResultNoteInfo>? Notes { get; set; }
+    public IReadOnlyList<ResultNoteInfo>? Notes { get; set; }
 
     /// <summary>How many notes were dropped after the limit was reached.</summary>
     public int? NotesTruncated { get; set; }
 
-    public List<OperationRecord>? Operations { get; set; }
+    public IReadOnlyList<OperationRecord>? Operations { get; set; }
 
     /// <summary>How many operations weren't recorded after the limit was reached.</summary>
     public int? OperationsTruncated { get; set; }
@@ -536,7 +536,7 @@ public sealed class OperationRecord
     /// e.g. <c>matched</c>, <c>modified</c>, <c>upserted</c>, <c>deleted</c>, <c>inserted</c>, <c>created</c>,
     /// <c>dropped</c>. For a failed operation, only what was applied before the error.
     /// </summary>
-    public Dictionary<string, long>? Counts { get; set; }
+    public IReadOnlyDictionary<string, long>? Counts { get; set; }
 
     /// <summary>Why the operation failed, or null when it succeeded.</summary>
     public string? Error { get; set; }
@@ -573,7 +573,7 @@ public sealed class ShowResult
     public string? Driver { get; set; }
 
     /// <summary>The most recent history entries for the migration, oldest first.</summary>
-    public List<HistoryRecord> History { get; set; } = [];
+    public IReadOnlyList<HistoryRecord> History { get; set; } = [];
 }
 
 public sealed class LockInfo

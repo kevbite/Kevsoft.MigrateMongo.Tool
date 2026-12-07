@@ -3,8 +3,11 @@ namespace Kevsoft.MigrateMongo.Hosting;
 /// <summary>What to do when an applied migration's code has changed since it was applied.</summary>
 public enum ChecksumMismatchBehavior
 {
+    /// <summary>Stop with an error before applying anything.</summary>
     Fail,
+    /// <summary>Report a warning and carry on.</summary>
     Warn,
+    /// <summary>Carry on without reporting it.</summary>
     Ignore,
 }
 
@@ -45,11 +48,13 @@ public sealed class MongoMigrationOptions
     /// <summary>How long to wait for another instance (or the CLI) to release the lock (<c>lockWaitTimeout</c>).</summary>
     public TimeSpan LockWaitTimeout { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>What happens when an applied migration's code has changed since it was applied (<c>onChecksumMismatch</c>).</summary>
     public ChecksumMismatchBehavior OnChecksumMismatch { get; set; } = ChecksumMismatchBehavior.Fail;
 
     /// <summary>The project-wide default for migrations whose <c>[Migration]</c> uses <see cref="TransactionMode.Auto"/>.</summary>
     public TransactionMode Transaction { get; set; } = TransactionMode.Auto;
 
+    /// <summary>Apply pending migrations older than the newest applied one, e.g. from a merged branch (<c>allowOutOfOrder</c>).</summary>
     public bool AllowOutOfOrder { get; set; }
 
     /// <summary>How long a transactional migration keeps retrying transient transaction errors (<see cref="TimeSpan.Zero"/> disables retries).</summary>
@@ -104,7 +109,7 @@ public sealed class MongoMigrationOptions
     public CollectionPrune CollectionPrune { get; set; } = CollectionPrune.Off;
 
     /// <summary>Name patterns (<c>*</c> matches anything) <see cref="CollectionPrune"/> leaves alone (<c>collections.ignore</c>).</summary>
-    public IList<string> CollectionIgnore { get; set; } = new List<string>();
+    public IList<string> CollectionIgnore { get; } = [];
 
     /// <summary>What happens to a validator on the server that a collection definition doesn't declare (<c>validators.prune</c>).</summary>
     public ValidatorPrune ValidatorPrune { get; set; } = ValidatorPrune.Report;
