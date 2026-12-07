@@ -55,7 +55,7 @@ internal sealed class ScriptConsole(ScriptEngine engine, ScriptErrors errors, Bs
         if (value is ObjectInstance o && o.Get("stack") is { } stack && stack.IsString() && value is not BsonBox)
         {
             // Jint's stack has only the frames, where V8's starts with "Name: message".
-            return $"{TypeConverter.ToString(o.Get("name"))}: {TypeConverter.ToString(o.Get("message"))}\n{errors.RelativeLocation(stack.AsString().TrimEnd())}";
+            return $"{TypeConverter.ToString(o.Get("name"))}: {TypeConverter.ToString(o.Get("message"))}\n{errors.Stack(stack.AsString())}";
         }
 
         try

@@ -15,6 +15,9 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// </summary>
 internal sealed class ScriptErrors
 {
+    /// <summary>The most frames of a script's stack an error shows, as Node.js shows by default.</summary>
+    public const int StackFrames = 10;
+
     private readonly ScriptEngine _engine;
     private readonly Dictionary<JsValue, Exception> _driverErrors = new(ReferenceEqualityComparer.Instance);
     private readonly JsValue _makeError;
@@ -35,7 +38,8 @@ internal sealed class ScriptErrors
         }
         catch (JavaScriptException e)
         {
-            throw new ScriptException(Describe(file, e), e);
+            // Not wrapped: the message has the script's stack, and Jint's exception would repeat it, all of it.
+            throw new ScriptException(Describe(file, e));
         }
         catch (ExecutionCanceledException)
         {
@@ -65,6 +69,47 @@ internal sealed class ScriptErrors
         var relative = text.Replace(rootUri, "", StringComparison.OrdinalIgnoreCase)
             .Replace(root + Path.DirectorySeparatorChar, "", StringComparison.OrdinalIgnoreCase);
         return Path.DirectorySeparatorChar == '\\' ? relative.Replace('\\', '/') : relative;
+    }
+
+    /// <summary>
+    /// A script's stack, ready to show: paths relative to the root, a frame repeated in a row (recursion) shown once with
+    /// how many more times it came, and no more than <see cref="StackFrames"/> frames. Runaway recursion leaves thousands
+    /// of frames, and an error's message is stored with the migration's history.
+    /// </summary>
+    public string Stack(string stack)
+    {
+        var text = RelativeLocation(stack.TrimEnd());
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var frames = text.Split(newline);
+        var lines = new List<string>();
+        var shown = 0;
+        for (var i = 0; i < frames.Length;)
+        {
+            var frame = frames[i];
+            var indent = frame[..(frame.Length - frame.TrimStart().Length)];
+            if (shown == StackFrames)
+            {
+                lines.Add($"{indent}... {frames.Length - i} more frames");
+                break;
+            }
+
+            var repeats = 1;
+            while (i + repeats < frames.Length && frames[i + repeats] == frame)
+            {
+                repeats++;
+            }
+
+            lines.Add(frame);
+            shown++;
+            if (repeats > 1)
+            {
+                lines.Add($"{indent}... (the frame above {repeats - 1} more times)");
+            }
+
+            i += repeats;
+        }
+
+        return string.Join(newline, lines);
     }
 
     /// <summary>Defines a native function on <paramref name="target"/>; .NET exceptions it throws become JavaScript errors.</summary>
@@ -130,6 +175,6 @@ internal sealed class ScriptErrors
             return $"{location}: {message}";
         }
 
-        return $"{file}: {message}{Environment.NewLine}{RelativeLocation(stack.TrimEnd())}";
+        return $"{file}: {message}{Environment.NewLine}{Stack(stack)}";
     }
 }
