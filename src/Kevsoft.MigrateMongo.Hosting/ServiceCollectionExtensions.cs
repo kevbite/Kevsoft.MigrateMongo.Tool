@@ -131,31 +131,18 @@ namespace Kevsoft.MigrateMongo.Hosting
 
         public bool StartupServiceAdded { get; set; }
 
-        public bool OptionsValidationServiceAdded { get; set; }
-
-        public List<Action<IServiceProvider, MongoMigrationOptions>> Configure { get; } = [];
-
         public List<Assembly> Assemblies { get; } = [];
 
         public List<IMigrationSource> Sources { get; } = [];
 
         public MongoMigrationStartupOptions Startup { get; } = new();
 
-        public MongoMigrationOptions CreateOptions(IServiceProvider services)
-        {
-            var options = services.GetRequiredService<IOptionsFactory<MongoMigrationOptions>>().Create(OptionsName);
-            if (Configure.Count > 0)
-            {
-                using var scope = services.CreateScope();
-                foreach (var configure in Configure)
-                {
-                    configure(scope.ServiceProvider, options);
-                }
-            }
-
-            options.Validate();
-            return options;
-        }
+        /// <summary>
+        /// The options for one run, configured afresh (so those set from scoped services are current) and validated.
+        /// </summary>
+        /// <exception cref="OptionsValidationException">The options break a rule.</exception>
+        public MongoMigrationOptions CreateOptions(IServiceProvider services) =>
+            services.GetRequiredService<IOptionsFactory<MongoMigrationOptions>>().Create(OptionsName);
 
         public async Task<(List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections)> DiscoverAsync(
             ILogger logger, CancellationToken cancellationToken)
@@ -218,9 +205,9 @@ namespace Microsoft.Extensions.DependencyInjection
             ArgumentNullException.ThrowIfNull(services);
             ArgumentNullException.ThrowIfNull(configure);
 
-            var registration = DefaultRegistration(services).Registration;
-            registration.Configure.Add(configure);
-            return new MongoMigrationsBuilder(services, registration);
+            var builder = DefaultRegistration(services);
+            ConfigureFromServices(services, builder.Registration.OptionsName, configure);
+            return builder;
         }
 
         /// <summary>
@@ -245,10 +232,9 @@ namespace Microsoft.Extensions.DependencyInjection
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
             ArgumentNullException.ThrowIfNull(configure);
 
-            services.AddOptions<MongoMigrationOptions>();
-            var registration = NamedRegistration(services, name).Registration;
-            registration.Configure.Add(configure);
-            return new MongoMigrationsBuilder(services, registration);
+            var builder = NamedRegistration(services, name);
+            ConfigureFromServices(services, name, configure);
+            return builder;
         }
 
         private static MongoMigrationsBuilder DefaultRegistration(IServiceCollection services)
@@ -261,12 +247,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 registration = new MongoMigrationRegistration(string.Empty);
                 services.AddSingleton(registration);
                 services.TryAddSingleton<IMongoMigrationRunner, MongoMigrationRunner>();
-            }
-
-            if (!registration.OptionsValidationServiceAdded)
-            {
-                services.AddSingleton<IHostedService>(provider => new MongoMigrationOptionsValidationService(provider, registration));
-                registration.OptionsValidationServiceAdded = true;
+                ValidateOnStart(services, registration.OptionsName);
             }
 
             return new MongoMigrationsBuilder(services, registration);
@@ -282,37 +263,27 @@ namespace Microsoft.Extensions.DependencyInjection
                 services.AddKeyedSingleton(name, registration);
                 services.AddKeyedSingleton<IMongoMigrationRunner>(name, (provider, key) =>
                     new MongoMigrationRunner(provider, provider.GetRequiredKeyedService<MongoMigrationRegistration>(key)));
-            }
-
-            if (!registration.OptionsValidationServiceAdded)
-            {
-                services.AddSingleton<IHostedService>(provider => new MongoMigrationOptionsValidationService(provider, registration));
-                registration.OptionsValidationServiceAdded = true;
+                ValidateOnStart(services, name);
             }
 
             return new MongoMigrationsBuilder(services, registration);
         }
-    }
 
-    internal sealed class MongoMigrationOptionsValidationService(
-        IServiceProvider services,
-        MongoMigrationRegistration registration) : IHostedLifecycleService
-    {
-        public Task StartingAsync(CancellationToken cancellationToken)
+        // The host checks the options before it starts anything, so a mistake stops it even when migrations don't run on
+        // startup; each run checks them again as it creates them.
+        private static void ValidateOnStart(IServiceCollection services, string name)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            registration.CreateOptions(services);
-            return Task.CompletedTask;
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MongoMigrationOptions>, MongoMigrationOptionsValidator>());
+            services.AddOptions<MongoMigrationOptions>(name).ValidateOnStart();
         }
 
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        // Applied with the other configuration, in the order it was added, so validation sees the result. A scope each
+        // time, so the options can come from scoped services.
+        private static void ConfigureFromServices(IServiceCollection services, string name, Action<IServiceProvider, MongoMigrationOptions> configure) =>
+            services.AddSingleton<IConfigureOptions<MongoMigrationOptions>>(provider => new ConfigureNamedOptions<MongoMigrationOptions>(name, options =>
+            {
+                using var scope = provider.CreateScope();
+                configure(scope.ServiceProvider, options);
+            }));
     }
 }
