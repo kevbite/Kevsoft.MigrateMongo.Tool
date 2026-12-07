@@ -12,7 +12,9 @@ namespace Kevsoft.MigrateMongo.Engine;
 /// The store sets the lock's expiry to the TTL after it receives each renewal, so timing from when the last successful
 /// renewal was sent is safe whatever the store's clock says. The lock counts as lost (<see cref="Lost"/>) once a third of
 /// the TTL is all that's left of it: that's checked on the heartbeat's timer, and each renewal is given no longer than that,
-/// so a renewal that fails, throws or never answers can't keep the run going after another run could have taken the lock.
+/// so a renewal that fails, throws or never answers still leaves that third as a margin for the command to stop in before
+/// another run could take the lock. Cancellation is cooperative, so that's only a margin: a migration outside a transaction
+/// that ignores its token, or is slow to stop, can still be writing after another run takes over.
 /// </para>
 /// <para>
 /// Renewals are sent a third of the TTL apart, timed from when each successful one was sent, so a store that's slow to
