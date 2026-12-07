@@ -9,12 +9,15 @@ hold it.
 
 - **Waiting:** a run that finds the lock held waits up to [`lockWaitTimeout`](../reference/Configuration.md#migrations)
   (60 seconds), showing who holds it, then fails with exit code `3`.
-- **Renewal:** the lock lasts `lockTtl` seconds (300) and is renewed while the run is in progress, so long migrations
-  keep it.
+- **Renewal:** the lock lasts `lockTtl` seconds (300) and is renewed every third of that while the run is in
+  progress, so long migrations keep it. A renewal that fails is retried sooner.
 - **Crashes:** if a run dies, its lock expires `lockTtl` seconds later, so nothing is stuck for good. The expiry is
   checked by the database server's clock, so agents whose clocks disagree still agree on when it has expired.
 - **Losing it:** if a run can't renew its lock (e.g. it lost its connection for too long), it cancels the running
-  migration and stops, rather than carry on alongside another run.
+  migration and stops, rather than carry on alongside another run. It gives up while a third of `lockTtl` is still
+  left, whether renewals failed or never answered, so it has stopped before another run could take the lock.
+- **Releasing it:** when a run ends, it releases the lock. If that fails (the database is unreachable, say), it's
+  logged as a warning and the run's own result stands: the lock expires on its own.
 - **Removing one:** [`unlock`](../reference/commands/Command-unlock.md) removes an expired lock, and `unlock --force`
   any lock, but only use that if you're sure its run has stopped.
 

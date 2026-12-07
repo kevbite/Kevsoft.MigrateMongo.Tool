@@ -41,9 +41,20 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Called before each write (<c>SaveState:{state}</c>, <c>AppendHistory:{event}</c>, <c>ReleaseLock</c>); return an
+    /// exception to make it fail, as an unreachable database would.
+    /// </summary>
+    public Func<string, Exception?>? WriteFailure { get; set; }
+
     public Task SaveStateAsync(StoredMigrationState state, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (WriteFailure?.Invoke($"SaveState:{state.State}") is { } failure)
+        {
+            throw failure;
+        }
+
         var copy = Clone(state);
         var insert = scope?.Transactional == true || copy.State == MigrationStates.Applying;
         Write(scope, () =>
@@ -68,6 +79,11 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
     public Task AppendHistoryAsync(HistoryRecord record, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (WriteFailure?.Invoke($"AppendHistory:{record.Event}") is { } failure)
+        {
+            throw failure;
+        }
+
         Write(scope, () => History.Add(record));
         return Task.CompletedTask;
     }
@@ -93,8 +109,22 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
     /// <summary>Called on each renewal; return an exception to make that renewal fail.</summary>
     public Func<Exception?>? RenewFailure { get; set; }
 
+    /// <summary>Answers renewals instead of the store, e.g. with a task that never completes, as a hung connection would.</summary>
+    public Func<CancellationToken, Task<bool>>? RenewOverride { get; set; }
+
+    private int _renewals;
+
+    /// <summary>How many renewals were asked for.</summary>
+    public int Renewals => Volatile.Read(ref _renewals);
+
     public Task<bool> RenewLockAsync(string runId, TimeSpan ttl, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _renewals);
+        if (RenewOverride is { } renew)
+        {
+            return renew(cancellationToken);
+        }
+
         if (RenewFailure?.Invoke() is { } failure)
         {
             throw failure;
@@ -122,6 +152,11 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
 
     public Task ReleaseLockAsync(string runId, CancellationToken cancellationToken)
     {
+        if (WriteFailure?.Invoke("ReleaseLock") is { } failure)
+        {
+            throw failure;
+        }
+
         if (Lock?.RunId == runId)
         {
             Lock = null;
@@ -387,9 +422,28 @@ internal static class Collections
 
 internal sealed class RecordingSink : IMigrationEventSink
 {
-    public List<RunnerEvent> Events { get; } = [];
+    private readonly Lock _gate = new();
+    private readonly List<RunnerEvent> _events = [];
 
-    public void OnEvent(RunnerEvent runnerEvent) => Events.Add(runnerEvent);
+    /// <summary>The events so far (a copy: the heartbeat adds to them from another thread).</summary>
+    public List<RunnerEvent> Events
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _events];
+            }
+        }
+    }
+
+    public void OnEvent(RunnerEvent runnerEvent)
+    {
+        lock (_gate)
+        {
+            _events.Add(runnerEvent);
+        }
+    }
 }
 
 internal sealed class TestMigration(Func<Task>? up = null, Func<Task>? down = null) : IMigration

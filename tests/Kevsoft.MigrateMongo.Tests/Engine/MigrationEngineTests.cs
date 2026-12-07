@@ -522,6 +522,98 @@ public sealed class MigrationEngineTests
     }
 
     [Fact]
+    public async Task Up_stops_before_the_lock_expires_when_a_renewal_never_answers()
+    {
+        var time = new ManualTime();
+        var store = new FakeStore(() => time.GetUtcNow().UtcDateTime) { RenewOverride = _ => new TaskCompletionSource<bool>().Task };
+        var executor = new FakeExecutor();
+        DateTime? expiresWhenLost = null;
+        var migrations = new[]
+        {
+            Migrations.Create("20260101000001", "slow", transaction: TransactionMode.Never, up: async () =>
+            {
+                // Three seconds pass while this runs; the renewal sent after one never answers.
+                for (var i = 0; i < 30 && !_sink.Events.Any(e => e.Level == "error"); i++)
+                {
+                    time.Advance(TimeSpan.FromMilliseconds(100));
+                    await Task.Delay(20);
+                }
+
+                expiresWhenLost = store.Lock?.ExpiresAt;
+                for (var i = 0; i < 100 && !_sink.Events.Any(e => e.Level == "error"); i++)
+                {
+                    await Task.Delay(20);
+                }
+            }),
+            Migrations.Create("20260101000002", "next", transaction: TransactionMode.Never),
+        };
+        var options = new EngineOptions { LockWaitTimeout = TimeSpan.Zero, LockTtl = TimeSpan.FromSeconds(3) };
+
+        var result = await new MigrationEngine(store, executor, migrations, options, _sink, time).UpAsync(null, CancellationToken.None);
+
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message!.Contains("Couldn't renew the migration lock before it expires"));
+        // The run was told while the lock was still its own, and didn't start the next migration.
+        expiresWhenLost.ShouldNotBeNull();
+        expiresWhenLost.Value.ShouldBeGreaterThan(time.GetUtcNow().UtcDateTime);
+        executor.Calls.ShouldBe(["Up:20260101000001:notx"]);
+        result.ExitCode.ShouldBe(ExitCodes.Failure);
+    }
+
+    [Fact]
+    public async Task A_lock_release_that_fails_doesnt_replace_a_migrations_failure()
+    {
+        _store.WriteFailure = write => write == "ReleaseLock" ? new TimeoutException("store unreachable") : null;
+
+        var result = await Engine([Migrations.Create("20260101000001", "boom", up: () => throw new InvalidOperationException("kaboom"))])
+            .UpAsync(null, CancellationToken.None);
+
+        result.ExitCode.ShouldBe(ExitCodes.Failure);
+        result.Message!.ShouldContain("kaboom");
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message!.Contains("Couldn't release the migration lock") && e.Message.Contains("store unreachable"));
+    }
+
+    [Fact]
+    public async Task A_lock_release_that_fails_doesnt_fail_a_run_that_succeeded()
+    {
+        _store.WriteFailure = write => write == "ReleaseLock" ? new TimeoutException("store unreachable") : null;
+
+        var result = await Engine([Migrations.Create("20260101000001", "a")]).UpAsync(null, CancellationToken.None);
+
+        result.ExitCode.ShouldBe(0);
+        result.Applied.ShouldBe(["20260101000001"]);
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message!.Contains("Couldn't release the migration lock"));
+    }
+
+    [Theory]
+    [InlineData(TransactionMode.Never, "up")]
+    [InlineData(TransactionMode.Auto, "up")]
+    [InlineData(TransactionMode.Never, "down")]
+    [InlineData(TransactionMode.Auto, "down")]
+    public async Task Recording_a_failure_that_fails_doesnt_replace_the_migrations_error(TransactionMode transaction, string direction)
+    {
+        var migration = Migrations.Create("20260101000001", "boom", transaction: transaction,
+            up: direction == "up" ? () => throw new InvalidOperationException("kaboom") : null,
+            down: direction == "down" ? () => throw new InvalidOperationException("kaboom") : null);
+        if (direction == "down")
+        {
+            (await Engine([migration]).UpAsync(null, CancellationToken.None)).ExitCode.ShouldBe(0);
+        }
+
+        _store.WriteFailure = write => write is "SaveState:failed" or "AppendHistory:failed" ? new TimeoutException("store unreachable") : null;
+
+        var engine = Engine([migration]);
+        var result = direction == "up"
+            ? await engine.UpAsync(null, CancellationToken.None)
+            : await engine.DownAsync(new CommandArguments(), CancellationToken.None);
+
+        result.ExitCode.ShouldBe(ExitCodes.Failure);
+        result.Message!.ShouldContain("kaboom");
+        _sink.Events.ShouldContain(e => e.Type == "migrationFailed" && e.Error!.Contains("kaboom"));
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message!.Contains("Couldn't record that migration 20260101000001 boom failed") && e.Message.Contains("store unreachable"));
+        _store.Lock.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Down_rolls_back_the_last_migration_by_default()
     {
         var executor = new FakeExecutor();
