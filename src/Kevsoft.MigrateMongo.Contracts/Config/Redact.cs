@@ -26,7 +26,10 @@ internal static partial class Redact
     /// options) is kept, so it still says where the tool would connect. Text with no <c>@</c> after the scheme and no secret
     /// options comes back as it is.
     /// </summary>
-    public static string ConnectionString(string url)
+    public static string ConnectionString(string url) => Parse(url, secrets: null);
+
+    // The redacted connection string; the secrets it hid are added to secrets, as they were written.
+    private static string Parse(string url, List<string>? secrets)
     {
         ArgumentNullException.ThrowIfNull(url);
         var schemeEnd = url.IndexOf("://", StringComparison.Ordinal);
@@ -42,6 +45,12 @@ internal static partial class Redact
         {
             authority = url[..start] + Mask + "@";
             rest = at + 1;
+            var userInformation = url[start..at];
+            var colon = userInformation.IndexOf(':', StringComparison.Ordinal);
+            if (colon >= 0)
+            {
+                secrets?.Add(userInformation[(colon + 1)..]);
+            }
         }
         else
         {
@@ -52,7 +61,7 @@ internal static partial class Redact
         var query = url.IndexOf('?', rest);
         return query < 0
             ? authority + url[rest..]
-            : authority + url[rest..(query + 1)] + Options(url[(query + 1)..]);
+            : authority + url[rest..(query + 1)] + OptionPattern().Replace(url[(query + 1)..], m => Option(m.Value, secrets));
     }
 
     /// <summary>
@@ -72,32 +81,55 @@ internal static partial class Redact
     /// <inheritdoc cref="ConnectionStrings(string)"/>
     public static string? ConnectionStringsOrNull(string? text) => text is null ? null : ConnectionStrings(text);
 
-    // Options are separated by & or ;. Names are matched trimmed and percent-decoded, but kept as they were written.
-    private static string Options(string query) =>
-        OptionPattern().Replace(query, m =>
-        {
-            var option = m.Value;
-            var equals = option.IndexOf('=', StringComparison.Ordinal);
-            if (equals < 0)
-            {
-                return option;
-            }
-
-            var name = option[..equals];
-            var decodedName = Uri.UnescapeDataString(name).Trim();
-            if (SecretOptions.Any(s => s.Equals(decodedName, StringComparison.OrdinalIgnoreCase)))
-            {
-                return name + "=" + Mask;
-            }
-
-            return decodedName.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase)
-                ? name + "=" + string.Join(',', option[(equals + 1)..].Split(',').Select(Property))
-                : option;
-        });
-
-    private static string Property(string property)
+    /// <summary>
+    /// The MongoDB driver's reason for refusing <paramref name="url"/>, with connection strings in it redacted, or
+    /// <see langword="null"/> when it still holds one of the connection string's secrets after that. The driver quotes
+    /// parts of the connection string (the whole <c>authMechanismProperties</c> value, for one) without the
+    /// <c>mongodb://</c> that <see cref="ConnectionStrings"/> looks for, so such a reason can't be shown.
+    /// </summary>
+    public static string? DriverReason(string reason, string url)
     {
-        // KEY:value, though the separator may be percent-encoded (%3A) in a connection string.
+        ArgumentNullException.ThrowIfNull(reason);
+        ArgumentNullException.ThrowIfNull(url);
+        var secrets = new List<string>();
+        Parse(url, secrets);
+        var redacted = ConnectionStrings(reason);
+        return secrets
+            .SelectMany(secret => new[] { secret, Uri.UnescapeDataString(secret) })
+            .Select(secret => secret.Trim())
+            .Any(secret => secret.Length > 0 && redacted.Contains(secret, StringComparison.Ordinal))
+            ? null
+            : redacted;
+    }
+
+    // One name=value option; the driver separates them with & or ;. Names are matched trimmed and percent-decoded, but
+    // kept as they were written.
+    private static string Option(string option, List<string>? secrets)
+    {
+        var equals = option.IndexOf('=', StringComparison.Ordinal);
+        if (equals < 0)
+        {
+            return option;
+        }
+
+        var name = option[..equals];
+        var value = option[(equals + 1)..];
+        var decodedName = Uri.UnescapeDataString(name).Trim();
+        if (SecretOptions.Any(s => s.Equals(decodedName, StringComparison.OrdinalIgnoreCase)))
+        {
+            secrets?.Add(value);
+            return name + "=" + Mask;
+        }
+
+        return decodedName.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase)
+            ? name + "=" + string.Join(',', value.Split(',').Select(p => Property(p, secrets)))
+            : option;
+    }
+
+    private static string Property(string property, List<string>? secrets)
+    {
+        // KEY:value, though the separator may be percent-encoded (%3A) in a connection string. The driver decodes the
+        // property before it splits it, so the key is decoded before it's matched.
         var colon = property.IndexOf(':', StringComparison.Ordinal);
         var encoded = property.IndexOf("%3A", StringComparison.OrdinalIgnoreCase);
         var (end, separator) = colon >= 0 && (encoded < 0 || colon < encoded) ? (colon, 1) : (encoded, 3);
@@ -106,11 +138,14 @@ internal static partial class Redact
             return property;
         }
 
-        // The driver decodes the property before it splits it, so the key is decoded before it's matched.
         var key = Uri.UnescapeDataString(property[..end]);
-        return SecretPropertyWords.Any(w => key.Contains(w, StringComparison.OrdinalIgnoreCase))
-            ? property[..(end + separator)] + Mask
-            : property;
+        if (!SecretPropertyWords.Any(w => key.Contains(w, StringComparison.OrdinalIgnoreCase)))
+        {
+            return property;
+        }
+
+        secrets?.Add(property[(end + separator)..]);
+        return property[..(end + separator)] + Mask;
     }
 
     [GeneratedRegex("[^&;]+", RegexOptions.CultureInvariant)]

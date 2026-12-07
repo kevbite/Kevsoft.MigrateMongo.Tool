@@ -56,6 +56,23 @@ public sealed class RedactTests
         Redact.ConnectionStringsOrNull(null).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:t0ken,broken", "Invalid value AWS_SESSION_TOKEN:t0ken,broken.")]
+    [InlineData("mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3At%2F0ken,broken", "Invalid value AWS_SESSION_TOKEN:t/0ken,broken.")]
+    [InlineData("mongodb://u:pa55word@host/?appName=", "pa55word is wrong.")]
+    [InlineData("mongodb://host/?tlsCertificateKeyFilePassword=hunter2;x", "Bad option: hunter2;x")]
+    public void A_driver_reason_holding_a_secret_from_the_connection_string_is_left_out(string url, string reason)
+    {
+        Redact.DriverReason(reason, url).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_driver_reason_without_secrets_is_kept_with_its_connection_strings_redacted()
+    {
+        Redact.DriverReason("Host 'mongodb://u:p@x' is not valid.", "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:t0ken,SERVICE_NAME:mongodb")
+            .ShouldBe("Host 'mongodb://<redacted>@x' is not valid.");
+    }
+
     [Fact]
     public void No_password_survives_whatever_it_holds()
     {
