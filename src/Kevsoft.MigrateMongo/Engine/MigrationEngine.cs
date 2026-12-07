@@ -48,6 +48,7 @@ internal sealed partial class MigrationEngine
         }
 
         _byId = _migrations.ToDictionary(m => m.Id, StringComparer.Ordinal);
+        EnsureIdsSortAsNumbers(_migrations);
 
         var declared = (collections ?? []).ToList();
         var duplicateCollection = declared.GroupBy(c => c.Name).OrderBy(g => g.Key, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
@@ -62,6 +63,31 @@ internal sealed partial class MigrationEngine
     }
 
     public string RunId { get; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Migrations run in the ordinal order of their ids, which is number order only when the numbers ids start with have
+    /// the same number of digits: '10-add-x' would run before '9-add-y'. So ids whose leading numbers differ in length are
+    /// rejected, naming two of them. Generated ids (14-digit timestamps) always pass; ids that don't start with a digit
+    /// aren't compared.
+    /// </summary>
+    private static void EnsureIdsSortAsNumbers(IReadOnlyList<MigrationDescriptor> migrations)
+    {
+        var byLength = migrations
+            .Select(m => (Migration: m, Digits: m.Id.TakeWhile(char.IsAsciiDigit).Count()))
+            .Where(m => m.Digits > 0)
+            .GroupBy(m => m.Digits)
+            .OrderBy(g => g.Key)
+            .Take(2)
+            .Select(g => g.First().Migration)
+            .ToList();
+        if (byLength is [var shorter, var longer])
+        {
+            throw new InvalidOperationException(
+                $"Migration ids '{shorter.Id}' ({shorter.Origin}) and '{longer.Id}' ({longer.Origin}) start with numbers of different lengths, " +
+                "so they wouldn't run in number order: ids are ordered as text, where '10' comes before '9'. " +
+                "Give every migration id the same number of digits (09 rather than 9), as the timestamps 'migrate-mongo create' makes do.");
+        }
+    }
 
     public Task<CommandResult> ExecuteAsync(string command, CommandArguments arguments, CancellationToken cancellationToken)
     {
