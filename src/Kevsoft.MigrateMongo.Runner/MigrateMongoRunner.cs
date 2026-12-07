@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,7 +28,7 @@ public sealed class MigrateMongoRunnerOptions
     /// </summary>
     public IList<Assembly> Assemblies { get; } = [];
 
-    /// <summary>Additional migration sources (e.g. non C# loaders).</summary>
+    /// <summary>Additional migration sources, loaded alongside the source-generated migrations.</summary>
     public IList<IMigrationSource> Sources { get; } = [];
 
     /// <summary>
@@ -38,20 +39,11 @@ public sealed class MigrateMongoRunnerOptions
     public IMongoTunnelProvider? TunnelProvider { get; set; }
 
     /// <summary>
-    /// Loads a config's <c>scripts</c> folder. Only the migrate-mongo tool sets it, when it runs a scripts project as its own
-    /// runner; without it the runner refuses such a config, keeping script support out of C# runners.
+    /// Chooses where a run's migrations come from. Unset, it's the source-generated migrations
+    /// (<see cref="CompiledRunSourceResolver"/>), which refuses a scripts project. Only the migrate-mongo tool sets it,
+    /// when it runs a scripts project as its own runner, keeping script support out of C# runners.
     /// </summary>
-    internal ScriptsLoader? ScriptsLoader { get; set; }
-}
-
-/// <summary>Loads the migrations and collection definitions in a config's <c>scripts</c> folder.</summary>
-internal sealed class ScriptsLoader
-{
-    /// <summary>Creates the source for a scripts folder; throws <see cref="MigrationSourceException"/> if it can't.</summary>
-    public required Func<string, CancellationToken, IMigrationSource> CreateSource { get; init; }
-
-    /// <summary>The warning shown when a scripts folder has no migrations or collection definitions.</summary>
-    public required Func<string, string> NothingFoundMessage { get; init; }
+    internal IRunSourceResolver? SourceResolver { get; set; }
 }
 
 /// <summary>
@@ -212,9 +204,16 @@ public static class MigrateMongoRunner
                                ?? ConfigLoader.Find(null, AppContext.BaseDirectory)
                                ?? throw new ConfigException($"No {ConfigLoader.DefaultFileName} found in the current directory.");
                     var config = ConfigLoader.LoadFile(path, invocation.Environment);
-                    EnsureRunnable(config, options);
-                    using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct).ConfigureAwait(false);
-                    result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, options, entryAssembly, sink, ct).ConfigureAwait(false);
+                    // Before the tunnel opens, so a config this runner can't run fails without connecting anywhere.
+                    if (TryResolveSource(config, options, entryAssembly, out var source, out var failure))
+                    {
+                        using var tunnel = await OpenTunnelAsync(config, options, invocation.InsecureSkipHostKeyCheck, sink, ct).ConfigureAwait(false);
+                        result = await ExecuteAsync(invocation.Command, invocation.Arguments, config, null, source, options, sink, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result = failure;
+                    }
                 }
                 catch (ConfigException e)
                 {
@@ -233,12 +232,28 @@ public static class MigrateMongoRunner
         return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token).ConfigureAwait(false);
     }
 
-    private static void EnsureRunnable(ResolvedConfig config, MigrateMongoRunnerOptions options)
+    /// <summary>
+    /// The one place a run's migration source is chosen. When this runner can't run the config, or the source can't be
+    /// created, <paramref name="failure"/> is the run's result, so the caller still reports one.
+    /// </summary>
+    private static bool TryResolveSource(
+        ResolvedConfig config,
+        MigrateMongoRunnerOptions options,
+        Assembly? entryAssembly,
+        [NotNullWhen(true)] out RunSource? source,
+        [NotNullWhen(false)] out CommandResult? failure)
     {
-        if (config.Scripts is not null && (options.ScriptsLoader is null || config.Project is not null))
+        try
         {
-            throw new ConfigException(
-                "The config sets 'scripts', which a C# runner can't run; run it with the migrate-mongo tool, or remove 'scripts' for a C# project.");
+            source = (options.SourceResolver ?? new CompiledRunSourceResolver(options, entryAssembly)).Resolve(config);
+            failure = null;
+            return true;
+        }
+        catch (Exception e)
+        {
+            source = null;
+            failure = new CommandResult { ExitCode = ExitCodes.Failure, Message = e is ConfigException ? e.Message : $"{e.GetType().Name}: {e.Message}" };
+            return false;
         }
     }
 
@@ -289,6 +304,24 @@ public static class MigrateMongoRunner
         IMigrationEventSink sink,
         CancellationToken cancellationToken)
     {
+        if (!TryResolveSource(config, options, entryAssembly, out var source, out var failure))
+        {
+            return failure;
+        }
+
+        return await ExecuteAsync(command, arguments, config, tool, source, options, sink, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<CommandResult> ExecuteAsync(
+        string command,
+        CommandArguments arguments,
+        ResolvedConfig config,
+        string? tool,
+        RunSource source,
+        MigrateMongoRunnerOptions options,
+        IMigrationEventSink sink,
+        CancellationToken cancellationToken)
+    {
         if (!MigrateMongoCli.RunnerCommands.Contains(command))
         {
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"The runner doesn't support the '{command}' command." };
@@ -296,27 +329,13 @@ public static class MigrateMongoRunner
 
         try
         {
-            EnsureRunnable(config, options);
             ConfigLoader.EnsureConnectable(config);
             var engineOptions = CreateEngineOptions(config, tool);
 
-            // A scripts project has only its scripts: no compiled migrations are looked for.
-            var (migrations, collections) = config.Scripts is not null
-                ? Load(options.ScriptsLoader!.CreateSource(config.Scripts, cancellationToken))
-                : MigrationDiscovery.Discover(options, entryAssembly);
+            var (migrations, collections) = await source.Source.LoadAsync(cancellationToken).ConfigureAwait(false);
             if (migrations.Count == 0 && collections.Count == 0 && command is not ("unlock" or "history" or "show"))
             {
-                // Silence here would hide a build that skipped the source generator: `up` would report nothing to do.
-                sink.OnEvent(new RunnerEvent
-                {
-                    Type = EventTypes.Log,
-                    Level = "warning",
-                    Message = config.Scripts is not null
-                        ? options.ScriptsLoader!.NothingFoundMessage(config.Scripts)
-                        : "No migrations or collection definitions were found. If you expected some, check the build " +
-                          "output for warning CS9057 (the compiler is too old for the Kevsoft.MigrateMongo source " +
-                          "generator), or add the assembly that contains them to MigrateMongoRunnerOptions.Assemblies.",
-                });
+                sink.OnEvent(new RunnerEvent { Type = EventTypes.Log, Level = "warning", Message = source.NothingFoundMessage });
             }
 
             using var loggerFactory = new EventSinkLoggerFactory(sink);
@@ -360,9 +379,6 @@ public static class MigrateMongoRunner
             return new CommandResult { ExitCode = ExitCodes.Failure, Message = $"{e.GetType().Name}: {e.Message}" };
         }
     }
-
-    private static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Load(IMigrationSource source) =>
-        (source.GetMigrations().ToList(), source.GetCollections().ToList());
 
     private static EngineOptions CreateEngineOptions(ResolvedConfig config, string? tool) => new()
     {

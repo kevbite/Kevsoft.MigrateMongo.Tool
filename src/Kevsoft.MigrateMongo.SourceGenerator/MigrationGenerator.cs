@@ -379,9 +379,10 @@ public sealed class MigrationGenerator : IIncrementalGenerator
 
         sb.AppendLine("        };");
         sb.AppendLine();
-        sb.AppendLine("        public global::System.Collections.Generic.IReadOnlyCollection<global::Kevsoft.MigrateMongo.MigrationDescriptor> GetMigrations() => Migrations;");
+        sb.AppendLine("        private static readonly global::Kevsoft.MigrateMongo.MigrationSourceContents Contents = new global::Kevsoft.MigrateMongo.MigrationSourceContents(Migrations, Collections);");
         sb.AppendLine();
-        sb.AppendLine("        public global::System.Collections.Generic.IReadOnlyCollection<global::Kevsoft.MigrateMongo.CollectionDescriptor> GetCollections() => Collections;");
+        sb.AppendLine("        public global::System.Threading.Tasks.ValueTask<global::Kevsoft.MigrateMongo.MigrationSourceContents> LoadAsync(global::System.Threading.CancellationToken cancellationToken)");
+        sb.AppendLine("            => new global::System.Threading.Tasks.ValueTask<global::Kevsoft.MigrateMongo.MigrationSourceContents>(Contents);");
         sb.AppendLine();
         sb.AppendLine("        private static T Resolve<T>(global::System.IServiceProvider sp, string kind, string type)");
         sb.AppendLine("            => (T?)sp.GetService(typeof(T)) ?? throw new global::System.InvalidOperationException(");

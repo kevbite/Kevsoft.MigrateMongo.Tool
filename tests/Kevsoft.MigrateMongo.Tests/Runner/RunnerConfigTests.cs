@@ -1,5 +1,6 @@
 using Kevsoft.MigrateMongo.Config;
 using Kevsoft.MigrateMongo.Protocol;
+using Kevsoft.MigrateMongo.Runner;
 using Kevsoft.MigrateMongo.Tests.Engine;
 using Shouldly;
 
@@ -43,16 +44,12 @@ public sealed class RunnerConfigTests
     }
 
     [Fact]
-    public async Task A_scripts_loader_failure_is_reported_with_its_message_only()
+    public async Task A_source_that_cant_load_is_reported_with_its_message_only()
     {
-        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app", Scripts = "scripts" };
+        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
         var options = new MigrateMongoRunnerOptions
         {
-            ScriptsLoader = new ScriptsLoader
-            {
-                CreateSource = (folder, _) => throw new MigrationSourceException($"Can't load {folder}."),
-                NothingFoundMessage = folder => $"Nothing in {folder}.",
-            },
+            SourceResolver = new FixedResolver(new RunSource(new FailingSource(new MigrationSourceException("Can't load scripts.")), "Nothing here.")),
         };
 
         var result = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null,
@@ -63,26 +60,59 @@ public sealed class RunnerConfigTests
     }
 
     [Fact]
-    public async Task An_empty_scripts_folder_warns_with_the_loaders_message()
+    public async Task A_compiled_source_that_fails_to_load_ends_in_a_failed_result()
     {
-        var config = new ResolvedConfig { MongoUrl = "mongodb://[", DatabaseName = "app", Scripts = "scripts" };
+        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
+        var options = new MigrateMongoRunnerOptions { Sources = { new FailingSource(new InvalidOperationException("The registry is broken.")) } };
+
+        var result = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null,
+            options, null, new RecordingSink(), CancellationToken.None);
+
+        (result.ExitCode, result.Message).ShouldBe((1, "InvalidOperationException: The registry is broken."));
+    }
+
+    [Fact]
+    public async Task An_empty_source_warns_with_its_message()
+    {
+        var config = new ResolvedConfig { MongoUrl = "mongodb://[", DatabaseName = "app" };
         var sink = new RecordingSink();
-        var options = new MigrateMongoRunnerOptions
-        {
-            ScriptsLoader = new ScriptsLoader
-            {
-                CreateSource = (_, _) => new EmptySource(),
-                NothingFoundMessage = folder => $"Nothing in {folder}.",
-            },
-        };
+        var options = new MigrateMongoRunnerOptions { SourceResolver = new FixedResolver(new RunSource(new EmptySource(), "Nothing here.")) };
 
         await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null, options, null, sink, CancellationToken.None);
 
-        sink.Events.ShouldContain(e => e.Type == EventTypes.Log && e.Level == "warning" && e.Message == "Nothing in scripts.");
+        sink.Events.ShouldContain(e => e.Type == EventTypes.Log && e.Level == "warning" && e.Message == "Nothing here.");
+    }
+
+    [Fact]
+    public async Task A_config_the_resolver_refuses_fails_before_anything_loads()
+    {
+        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
+        var sink = new RecordingSink();
+        var options = new MigrateMongoRunnerOptions { SourceResolver = new RefusingResolver("Not for this runner.") };
+
+        var result = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null, options, null, sink, CancellationToken.None);
+
+        (result.ExitCode, result.Message).ShouldBe((1, "Not for this runner."));
+        sink.Events.ShouldBeEmpty();
+    }
+
+    private sealed class FixedResolver(RunSource source) : IRunSourceResolver
+    {
+        public RunSource Resolve(ResolvedConfig config) => source;
+    }
+
+    private sealed class RefusingResolver(string message) : IRunSourceResolver
+    {
+        public RunSource Resolve(ResolvedConfig config) => throw new ConfigException(message);
     }
 
     private sealed class EmptySource : IMigrationSource
     {
-        public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => [];
+        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => new(MigrationSourceContents.Empty);
+    }
+
+    private sealed class FailingSource(Exception exception) : IMigrationSource
+    {
+        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => throw exception;
     }
 }

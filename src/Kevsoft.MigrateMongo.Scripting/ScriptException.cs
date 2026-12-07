@@ -1,7 +1,7 @@
 namespace Kevsoft.MigrateMongo.Scripting;
 
 /// <summary>A script couldn't be loaded or failed while it ran. The message says which file and where.</summary>
-public sealed class ScriptException : MigrationSourceException
+internal sealed class ScriptException : MigrationSourceException
 {
     /// <summary>Creates the exception with a default message.</summary>
     public ScriptException()

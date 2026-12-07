@@ -238,13 +238,13 @@ public sealed class HostingTests
     }
 
     [Fact]
-    public void An_assembly_without_migrations_logs_a_warning()
+    public async Task An_assembly_without_migrations_logs_a_warning()
     {
         var services = new ServiceCollection();
         var builder = services.AddMongoMigrations(o => o.DatabaseName = "app").FromAssemblyContaining<HostingTests>();
         var logger = new RecordingLogger();
 
-        builder.Registration.Discover(logger).Migrations.ShouldBeEmpty();
+        (await builder.Registration.DiscoverAsync(logger, TestContext.Current.CancellationToken)).Migrations.ShouldBeEmpty();
 
         logger.Entries.ShouldBe([(LogLevel.Warning, "Assembly Kevsoft.MigrateMongo.Tests doesn't contain any migrations.")]);
     }
@@ -430,7 +430,7 @@ public sealed class HostingTests
 
     private sealed class EmptySource : IMigrationSource
     {
-        public IReadOnlyCollection<MigrationDescriptor> GetMigrations() => [];
+        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => new(MigrationSourceContents.Empty);
     }
 
     private sealed class InvalidPortTunnelProvider : IMongoTunnelProvider

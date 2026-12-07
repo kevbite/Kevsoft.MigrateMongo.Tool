@@ -19,13 +19,15 @@ Which NuGet packages to reference, and where.
 | `Kevsoft.MigrateMongo.Abstractions` | `IMigration`, `[Migration]`, `MigrationContext`, collection and view definitions, and the source generator. Reference it directly to keep migrations in a class library. |
 | `Kevsoft.MigrateMongo` | The engine: planning, locking, state and checksums. |
 | `Kevsoft.MigrateMongo.MongoDriver` | The engine's MongoDB driver adapter. |
-| `Kevsoft.MigrateMongo.Scripting` | Runs [JavaScript migrations](../guides/JavaScript-Migrations.md) and collection definitions (Jint). Used only by the tool: Runner and Hosting don't depend on it, so C# projects don't bring in Jint. |
 | `Kevsoft.MigrateMongo.Contracts` | The runner protocol, resolved configuration and tunnel interfaces. No dependencies. |
 | `Kevsoft.MigrateMongo.Cli` | The command line, `migrate-mongo.yaml` loading and console output used by the tool and Runner (System.CommandLine, YamlDotNet). |
 | `Kevsoft.MigrateMongo.Hosting` | [Run migrations from your application](../guides/Running-from-Your-Application.md). Brings in the same packages as Runner except Cli. |
 | `Kevsoft.MigrateMongo.Tunnel` | Opt-in: lets the runner, bundles and Hosting open [SSH tunnels](../guides/SSH-Tunnels.md) themselves. |
 | `Kevsoft.MigrateMongo.Aws` | Opt-in: [AWS IAM authentication](../guides/AWS-IAM-Authentication.md). |
 | `Kevsoft.MigrateMongo.Templates` | The `dotnet new` templates. See [Project Setup](../getting-started/Project-Setup.md#with-dotnet-new). |
+
+[JavaScript and TypeScript migrations](../guides/JavaScript-Migrations.md) run inside the tool, which carries the script
+engine (Jint) itself. That code isn't a package of its own, so C# projects, Runner and Hosting never bring in Jint.
 
 ## Versions
 

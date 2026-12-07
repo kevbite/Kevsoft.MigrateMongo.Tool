@@ -14,8 +14,8 @@ internal static class ScriptDefinitions
         var name = definition["name"].AsString;
         return definition["kind"].AsString switch
         {
-            "collection" => CollectionDescriptor.Create(name, ScriptMigrationSource.SourceName, origin, builder => Collection(builder, definition, origin)),
-            "view" => CollectionDescriptor.CreateView(name, definition["on"].AsString, ScriptMigrationSource.SourceName, origin, builder => View(builder, definition, origin)),
+            "collection" => CollectionDescriptor.Create(name, ScriptFiles.SourceName, origin, builder => Collection(builder, definition, origin)),
+            "view" => CollectionDescriptor.CreateView(name, definition["on"].AsString, ScriptFiles.SourceName, origin, builder => View(builder, definition, origin)),
             var kind => throw new ScriptException($"{origin}: unknown definition kind '{kind}'."),
         };
     }
@@ -73,38 +73,37 @@ internal static class ScriptDefinitions
         }
     }
 
+    /// <summary>The index options <see cref="IndexOptions"/> reads, as the runtime passes them; see <see cref="ScriptApi.IndexOptions"/>.</summary>
+    internal static IEnumerable<string> IndexOptionNames => IndexOptionSetters.Keys;
+
+    private static readonly Dictionary<string, Action<CreateIndexOptions<BsonDocument>, BsonValue>> IndexOptionSetters = new(StringComparer.Ordinal)
+    {
+        ["name"] = (o, v) => o.Name = v.AsString,
+        ["unique"] = (o, v) => o.Unique = v.ToBoolean(),
+        ["sparse"] = (o, v) => o.Sparse = v.ToBoolean(),
+        ["hidden"] = (o, v) => o.Hidden = v.ToBoolean(),
+        ["expireAfterSeconds"] = (o, v) => o.ExpireAfter = TimeSpan.FromSeconds(v.ToDouble()),
+        ["partialFilterExpression"] = (o, v) => o.PartialFilterExpression = new BsonDocumentFilterDefinition<BsonDocument>(v.AsBsonDocument),
+        ["collation"] = (o, v) => o.Collation = MongoDB.Driver.Collation.FromBsonDocument(v.AsBsonDocument),
+        ["weights"] = (o, v) => o.Weights = v.AsBsonDocument,
+        ["default_language"] = (o, v) => o.DefaultLanguage = v.AsString,
+        ["language_override"] = (o, v) => o.LanguageOverride = v.AsString,
+        ["textIndexVersion"] = (o, v) => o.TextIndexVersion = v.ToInt32(),
+        ["2dsphereIndexVersion"] = (o, v) => o.SphereIndexVersion = v.ToInt32(),
+        ["bits"] = (o, v) => o.Bits = v.ToInt32(),
+        ["min"] = (o, v) => o.Min = v.ToDouble(),
+        ["max"] = (o, v) => o.Max = v.ToDouble(),
+        ["wildcardProjection"] = (o, v) => o.WildcardProjection = new BsonDocumentProjectionDefinition<BsonDocument>(v.AsBsonDocument),
+        ["storageEngine"] = (o, v) => o.StorageEngine = v.AsBsonDocument,
+    };
+
     private static CreateIndexOptions<BsonDocument> IndexOptions(BsonDocument options)
     {
         var result = new CreateIndexOptions<BsonDocument>();
-        foreach (var option in options)
+        foreach (var option in options.Where(o => !o.Value.IsBsonNull))
         {
-            var value = option.Value;
-            if (value.IsBsonNull)
-            {
-                continue;
-            }
-
-            switch (option.Name)
-            {
-                case "name": result.Name = value.AsString; break;
-                case "unique": result.Unique = value.ToBoolean(); break;
-                case "sparse": result.Sparse = value.ToBoolean(); break;
-                case "hidden": result.Hidden = value.ToBoolean(); break;
-                case "expireAfterSeconds": result.ExpireAfter = TimeSpan.FromSeconds(value.ToDouble()); break;
-                case "partialFilterExpression": result.PartialFilterExpression = new BsonDocumentFilterDefinition<BsonDocument>(value.AsBsonDocument); break;
-                case "collation": result.Collation = MongoDB.Driver.Collation.FromBsonDocument(value.AsBsonDocument); break;
-                case "weights": result.Weights = value.AsBsonDocument; break;
-                case "default_language": result.DefaultLanguage = value.AsString; break;
-                case "language_override": result.LanguageOverride = value.AsString; break;
-                case "textIndexVersion": result.TextIndexVersion = value.ToInt32(); break;
-                case "2dsphereIndexVersion": result.SphereIndexVersion = value.ToInt32(); break;
-                case "bits": result.Bits = value.ToInt32(); break;
-                case "min": result.Min = value.ToDouble(); break;
-                case "max": result.Max = value.ToDouble(); break;
-                case "wildcardProjection": result.WildcardProjection = new BsonDocumentProjectionDefinition<BsonDocument>(value.AsBsonDocument); break;
-                case "storageEngine": result.StorageEngine = value.AsBsonDocument; break;
-                default: throw new ArgumentException($"Unknown index option '{option.Name}'.");
-            }
+            var set = IndexOptionSetters.GetValueOrDefault(option.Name) ?? throw new ArgumentException($"Unknown index option '{option.Name}'.");
+            set(result, option.Value);
         }
 
         return result;
@@ -209,12 +208,10 @@ internal static class ScriptDefinitions
     private static BsonValue? Value(BsonDocument document, string name) =>
         document.TryGetValue(name, out var value) && !value.IsBsonNull ? value : null;
 
-    /// <summary>Script values are camelCase ('errorAndLog'); the C# enums are PascalCase.</summary>
+    /// <summary>Script values are the enum members' names in camelCase ('errorAndLog'); see <see cref="ScriptApi"/>.</summary>
     private static TEnum? Enum<TEnum>(BsonDocument document, string name)
         where TEnum : struct, Enum =>
         Value(document, name) is BsonString s
-            ? System.Enum.TryParse<TEnum>(s.Value, ignoreCase: true, out var parsed) && !int.TryParse(s.Value, out _)
-                ? parsed
-                : throw new ArgumentException($"'{s.Value}' isn't a valid {name}.")
+            ? ScriptApi.Parse<TEnum>(s.Value) ?? throw new ArgumentException($"'{s.Value}' isn't a valid {name}.")
             : null;
 }

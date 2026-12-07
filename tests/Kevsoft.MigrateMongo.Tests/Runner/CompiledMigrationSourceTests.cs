@@ -8,7 +8,7 @@ using Shouldly;
 
 namespace Kevsoft.MigrateMongo.Tests.Runner;
 
-public sealed class MigrationDiscoveryTests
+public sealed class CompiledMigrationSourceTests
 {
     [Theory]
     [InlineData("System.Runtime")]
@@ -18,7 +18,7 @@ public sealed class MigrationDiscoveryTests
     [InlineData("MongoDB.Bson")]
     [InlineData("Kevsoft.MigrateMongo.Abstractions")]
     public void Framework_driver_and_library_assemblies_are_skipped(string name) =>
-        MigrationDiscovery.IsSkipped(name).ShouldBeTrue();
+        CompiledMigrationSource.IsSkipped(name).ShouldBeTrue();
 
     [Theory]
     [InlineData("MongoDBShop.Migrations")]
@@ -27,10 +27,10 @@ public sealed class MigrationDiscoveryTests
     [InlineData("MicrosoftGraphSync.Migrations")]
     [InlineData("Kevsoft.MigrateMongoSamples")]
     public void Projects_named_like_them_are_scanned(string name) =>
-        MigrationDiscovery.IsSkipped(name).ShouldBeFalse();
+        CompiledMigrationSource.IsSkipped(name).ShouldBeFalse();
 
     [Fact]
-    public void Migrations_in_a_referenced_project_named_like_the_driver_are_found()
+    public async Task Migrations_in_a_referenced_project_named_like_the_driver_are_found()
     {
         var shop = Compile("MongoDBShop.Migrations_" + Guid.NewGuid().ToString("N"), """
             using System.Threading;
@@ -53,7 +53,7 @@ public sealed class MigrationDiscoveryTests
             }
             """, shop.Reference);
 
-        var (migrations, _) = MigrationDiscovery.Discover(new MigrateMongoRunnerOptions(), entry.Assembly);
+        var (migrations, _) = await new CompiledMigrationSource(new MigrateMongoRunnerOptions(), entry.Assembly).LoadAsync(TestContext.Current.CancellationToken);
 
         migrations.Select(m => m.Origin).ShouldBe(["MongoDBShop.Migrations.AddOrders"]);
     }
