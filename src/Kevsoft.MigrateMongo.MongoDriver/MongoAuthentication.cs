@@ -18,7 +18,7 @@ public static class MongoAuthentication
     internal static readonly IReadOnlyDictionary<string, AuthenticationExtension> Extensions =
         new Dictionary<string, AuthenticationExtension>(StringComparer.OrdinalIgnoreCase)
         {
-            ["MONGODB-AWS"] = new("Kevsoft.MigrateMongo.Aws", "Kevsoft.MigrateMongo.Aws.AwsAuthentication"),
+            ["MONGODB-AWS"] = new("Kevsoft.MigrateMongo.Aws", "Kevsoft.MigrateMongo.Aws.AwsAuthentication, Kevsoft.MigrateMongo.Aws"),
         };
 
     /// <summary>Whether the driver has an implementation registered for <paramref name="mechanism"/>.</summary>
@@ -56,8 +56,6 @@ public static class MongoAuthentication
         EnsureSupported(settings.Credential?.Mechanism, Extensions);
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2057", Justification =
-        "The extension is an optional package. When it isn't in the app (including a trimmed tool), the type isn't found and the error says to add the package.")]
     internal static void EnsureSupported(string? mechanism, IReadOnlyDictionary<string, AuthenticationExtension> extensions)
     {
         if (mechanism is null || !extensions.TryGetValue(mechanism, out var extension) || IsRegistered(mechanism))
@@ -65,7 +63,7 @@ public static class MongoAuthentication
             return;
         }
 
-        var register = Type.GetType($"{extension.TypeName}, {extension.Package}", throwOnError: false)
+        var register = Type.GetType(extension.TypeName, throwOnError: false)
             ?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes);
         if (register is null)
         {
@@ -84,5 +82,14 @@ public static class MongoAuthentication
         }
     }
 
-    internal sealed record AuthenticationExtension(string Package, string TypeName);
+    /// <param name="Package">The package to add for the mechanism.</param>
+    /// <param name="TypeName">
+    /// The assembly-qualified name of the package's type with a public static <c>Register()</c>. The annotation makes
+    /// trimming and Native AOT keep that method whenever the package is in the app, although nothing calls it directly.
+    /// </param>
+    internal sealed record AuthenticationExtension(
+        string Package,
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)]
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)]
+        string TypeName);
 }
