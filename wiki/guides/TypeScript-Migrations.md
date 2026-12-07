@@ -128,7 +128,8 @@ JavaScript migrations alongside the TypeScript ones. Add your helper folders to 
 A TypeScript migration's checksum is taken from the JavaScript left after its types are removed. Changing only types in
 an applied migration (adding an annotation, renaming an interface) doesn't trip
 [`onChecksumMismatch`](../reference/Configuration.md#migrations), and nor does renaming an applied `.js` migration to
-`.ts` and adding types to it. Changing what it does still does. See
+`.ts` and adding types to it. Changing what it does still does. As for JavaScript, only the migration's own file is
+covered, not the helpers it imports: see [Safety](../concepts/Safety.md#what-a-checksum-covers) and
 [The JavaScript Runtime](../concepts/JavaScript-Runtime.md#checksums).
 
 ## Running in Docker
