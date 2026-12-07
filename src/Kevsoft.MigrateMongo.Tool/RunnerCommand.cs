@@ -47,12 +47,13 @@ internal sealed class RunnerCommand(ToolEnvironment environment, ToolOutput outp
         else
         {
             var projectFile = ToolConfig.ResolveProjectFile(configPath, config);
+            var dotnet = new DotnetCli(environment, output);
             if (!invocation.NoBuild)
             {
-                await new DotnetCli(environment, output).BuildAsync(projectFile, configDirectory, cancellationToken);
+                await dotnet.BuildAsync(projectFile, configDirectory, cancellationToken);
             }
 
-            runnerPath = await DotnetCli.GetTargetPathAsync(projectFile, configDirectory, cancellationToken);
+            runnerPath = await dotnet.GetTargetPathAsync(projectFile, configDirectory, cancellationToken);
         }
 
         var (fileName, prefix) = runnerPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
@@ -61,7 +62,8 @@ internal sealed class RunnerCommand(ToolEnvironment environment, ToolOutput outp
                 ? (runnerPath, new[] { Path.Combine(AppContext.BaseDirectory, "migrate-mongo.dll") })
                 : (runnerPath, Array.Empty<string>());
 
-        var handshake = await RunnerProcess.HandshakeAsync(fileName, prefix, configDirectory, cancellationToken);
+        var runner = new RunnerProcess(environment, output);
+        var handshake = await runner.HandshakeAsync(fileName, prefix, configDirectory, cancellationToken);
         var protocol = handshake.Protocol.Intersect(ProtocolVersions.Supported).DefaultIfEmpty(0).Max();
         if (protocol == 0)
         {
@@ -103,7 +105,7 @@ internal sealed class RunnerCommand(ToolEnvironment environment, ToolOutput outp
             Tool = ToolInfo.Description,
         };
 
-        return await new RunnerProcess(environment, output).RunAsync(fileName, prefix, protocol, request, configDirectory, cancellationToken);
+        return await runner.RunAsync(fileName, prefix, protocol, request, configDirectory, cancellationToken);
     }
 
     private static bool IsDotnetHost(string path) =>
