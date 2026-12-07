@@ -11,10 +11,8 @@ internal static class MigrationOutputMapper
 {
     private static readonly JsonWriterSettings Canonical = new() { OutputMode = JsonOutputMode.CanonicalExtendedJson };
 
-    private static readonly HashSet<string> OperationFields = new(StringComparer.Ordinal)
-    {
-        "kind", "collection", "label", "counts", "error", "durationMs", "at", "statementTruncated",
-    };
+    private static readonly HashSet<string> OperationFields =
+        [with(StringComparer.Ordinal), "kind", "collection", "label", "counts", "error", "durationMs", "at", "statementTruncated"];
 
     /// <summary>
     /// What <paramref name="results"/> holds, or null when nothing was recorded. When the named values are over

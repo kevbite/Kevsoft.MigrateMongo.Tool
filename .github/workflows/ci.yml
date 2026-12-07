@@ -47,6 +47,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dotnet format Kevsoft.MigrateMongo.slnx --verify-no-changes --severity warn --no-restore
 
+      # On both target frameworks, so the libraries' net10.0 and net11.0 builds are each tested.
       - name: Unit tests
         run: dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release --no-build
 
@@ -483,8 +484,9 @@ jobs:
           echo "MIGRATE_MONGO_TEST_TOOL_IMAGE=migrate-mongo:ci" >> "$GITHUB_ENV"
           echo "MIGRATE_MONGO_TEST_BUNDLE_IMAGE=migrate-mongo:ci-bundle" >> "$GITHUB_ENV"
 
+      # net10.0 only here to keep pull requests quick; the nightly workflow runs them on net11.0 too.
       - name: Integration tests
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release
+        run: dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0
 
   smoke:
     name: Tool install (${{ matrix.name }}, .NET ${{ matrix.sdk }} SDK)

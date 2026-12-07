@@ -1,4 +1,3 @@
-using Kevsoft.MigrateMongo.Protocol;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -15,21 +14,29 @@ internal static class CollectionOptionsApplier
         var database = context.Track(context.Database);
         foreach (var change in plan.Changes)
         {
-            // Recreating a view drops then creates, which can't be done in place and leaves nothing behind if it fails, so it
-            // has its own recovery path rather than the straight run-each-command loop.
-            if (change.Info.Action == IndexActions.RecreateView)
+            // A switch expression rather than a statement, so a kind of change that isn't handled here doesn't compile.
+            var apply = change switch
             {
-                await RecreateViewAsync(database, change, cancellationToken).ConfigureAwait(false);
-                continue;
-            }
+                CollectionOptionsChange.CreateCollection create => RunAsync(database, [create.Command], null, cancellationToken),
+                CollectionOptionsChange.CreateView create => RunAsync(database, [create.Command], null, cancellationToken),
+                CollectionOptionsChange.ConvertToCapped convert => RunAsync(database, [convert.Command], convert.Previous, cancellationToken),
+                CollectionOptionsChange.Modify modify => RunAsync(database, modify.Commands, modify.Previous, cancellationToken),
+                // Recreating a view drops then creates, which can't be done in place and leaves nothing behind if it fails, so
+                // it has its own recovery path rather than the straight run-each-command one.
+                CollectionOptionsChange.RecreateView recreate => RecreateViewAsync(database, recreate, cancellationToken),
+                CollectionOptionsChange.Report => Task.CompletedTask,
+            };
+            await apply.ConfigureAwait(false);
+        }
+    }
 
-            foreach (var command in change.Commands)
-            {
-                var statement = change.Previous is { } previous
-                    ? new BsonDocument { { "command", command }, { "previous", previous } }
-                    : null;
-                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+    /// <summary>Runs each command in order, recording the server's previous values alongside it when there are any.</summary>
+    private static async Task RunAsync(TrackedDatabase database, IReadOnlyList<BsonDocument> commands, BsonDocument? previous, CancellationToken cancellationToken)
+    {
+        foreach (var command in commands)
+        {
+            var statement = previous is null ? null : new BsonDocument { { "command", command }, { "previous", previous } };
+            await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -38,26 +45,23 @@ internal static class CollectionOptionsApplier
     /// isn't cancellable, so once it's sent the view is known to be gone: if creating the new definition fails or is cancelled,
     /// the previous definition is created again with a non-cancelled token, so a working view is never left missing.
     /// </summary>
-    private static async Task RecreateViewAsync(TrackedDatabase database, CollectionOptionsChange change, CancellationToken cancellationToken)
+    private static async Task RecreateViewAsync(TrackedDatabase database, CollectionOptionsChange.RecreateView change, CancellationToken cancellationToken)
     {
-        var drop = change.Commands[0];
-        var create = change.Commands[1];
-        var name = drop["drop"].AsString;
+        var name = change.View;
+        var drop = new BsonDocument("drop", name);
 
         cancellationToken.ThrowIfCancellationRequested();
-        var dropStatement = change.Previous is { } previous
-            ? new BsonDocument { { "command", drop }, { "previous", previous } }
-            : null;
+        var dropStatement = new BsonDocument { { "command", drop }, { "previous", change.Previous } };
         await database.RunCommandAsync(drop, recordStatement: dropStatement, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         try
         {
-            await database.RunCommandAsync(create, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await database.RunCommandAsync(change.Create, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             try
             {
-                await database.RunCommandAsync(RestoreView(name, change.Previous!), cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                await database.RunCommandAsync(RestoreView(name, change.Previous), cancellationToken: CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception restoreError) when (restoreError is MongoException or TimeoutException)
             {

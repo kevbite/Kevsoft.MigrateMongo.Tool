@@ -1,4 +1,3 @@
-using Kevsoft.MigrateMongo.Protocol;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -16,30 +15,30 @@ internal static class IndexApplier
         var database = context.Track(context.Database);
         foreach (var change in plan.Changes)
         {
-            switch (change.Info.Action)
+            // A switch expression rather than a statement, so a kind of change that isn't handled here doesn't compile.
+            var apply = change switch
             {
-                case IndexActions.Create:
-                    await collection.CreateIndexAsync(change.Create!, cancellationToken).ConfigureAwait(false);
-                    break;
-                case IndexActions.Modify or IndexActions.Hide:
-                    foreach (var collMod in change.CollMods)
-                    {
-                        await CollModAsync(database, collectionName, collMod, cancellationToken).ConfigureAwait(false);
-                    }
+                PlannedChange.Create create => collection.CreateIndexAsync(create.Spec, cancellationToken),
+                PlannedChange.Modify modify => ModifyAsync(database, collectionName, modify, cancellationToken),
+                PlannedChange.Hide hide => CollModAsync(database, collectionName, new BsonDocument { { "name", hide.Name }, { "hidden", true } }, cancellationToken),
+                PlannedChange.Rebuild rebuild => RebuildAsync(collection, collectionName, rebuild, cancellationToken),
+                PlannedChange.Drop drop => collection.DropIndexAsync(drop.Name, cancellationToken: cancellationToken),
+                PlannedChange.Keep => Task.CompletedTask,
+            };
+            await apply.ConfigureAwait(false);
+        }
+    }
 
-                    if (change.ConvertToUnique)
-                    {
-                        await ConvertToUniqueAsync(database, collectionName, change.Info.Index, cancellationToken).ConfigureAwait(false);
-                    }
+    private static async Task ModifyAsync(TrackedDatabase database, string collection, PlannedChange.Modify change, CancellationToken cancellationToken)
+    {
+        foreach (var collMod in change.CollMods)
+        {
+            await CollModAsync(database, collection, collMod, cancellationToken).ConfigureAwait(false);
+        }
 
-                    break;
-                case IndexActions.Rebuild:
-                    await RebuildAsync(collection, collectionName, change, cancellationToken).ConfigureAwait(false);
-                    break;
-                case IndexActions.Drop:
-                    await collection.DropIndexAsync(change.DropName!, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    break;
-            }
+        if (change.ConvertToUnique)
+        {
+            await ConvertToUniqueAsync(database, collection, change.Info.Index, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -82,21 +81,21 @@ internal static class IndexApplier
     private static async Task RebuildAsync(
         TrackedCollection<BsonDocument> collection,
         string collectionName,
-        PlannedChange change,
+        PlannedChange.Rebuild change,
         CancellationToken cancellationToken)
     {
         // The drop itself isn't cancellable, so once it's sent the index is known to be gone and is restored on any failure.
         cancellationToken.ThrowIfCancellationRequested();
-        await collection.DropIndexAsync(change.DropName!, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        await collection.DropIndexAsync(change.DropName, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         try
         {
-            await collection.CreateIndexAsync(change.Create!, cancellationToken).ConfigureAwait(false);
+            await collection.CreateIndexAsync(change.Spec, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             try
             {
-                var restore = new BsonDocument(change.Existing!.Where(element => element.Name is not ("v" or "ns")));
+                var restore = new BsonDocument(change.Existing.Where(element => element.Name is not ("v" or "ns")));
                 await collection.CreateIndexAsync(restore, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception restoreError) when (restoreError is MongoException or TimeoutException)

@@ -35,6 +35,19 @@ These work with every command:
 
 `migrate-mongo --help` and `migrate-mongo <command> --help` list them too.
 
+## Colour
+
+Text output is coloured when it goes to a terminal and plain when it's redirected to a file or a pipe. Two environment
+variables change that:
+
+| Variable | Effect |
+|---|---|
+| `NO_COLOR` | Any non-empty value turns colour off ([no-color.org](https://no-color.org/)). |
+| `FORCE_COLOR` | Any non-empty value turns colour on even when output is redirected, e.g. in CI logs ([force-color.org](https://force-color.org/)). |
+
+If both are set, `NO_COLOR` wins. `--json` output is never coloured. Running the project directly or a bundle follows
+the same rules.
+
 ## The tool, the project and bundles
 
 The tool builds the migrations project, then prints the runner's versions before the command's output:

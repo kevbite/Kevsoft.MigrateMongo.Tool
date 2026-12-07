@@ -31,11 +31,9 @@ internal static class ViewPlanner
 
         if (existing is null)
         {
-            plan.Changes.Add(new CollectionOptionsChange
-            {
-                Info = new IndexChangeInfo { Action = IndexActions.CreateView, Index = "view", Detail = $"on {view.ViewOn}, {Stages(view.Pipeline.Count)}" },
-                Commands = [Create(name, view)],
-            });
+            plan.Changes.Add(new CollectionOptionsChange.CreateView(
+                new IndexChangeInfo { Action = IndexActions.CreateView, Index = "view", Detail = $"on {view.ViewOn}, {Stages(view.Pipeline.Count)}" },
+                Create(name, view)));
             return plan;
         }
 
@@ -61,18 +59,17 @@ internal static class ViewPlanner
                 server.GetValue("collation", null) as BsonDocument, compareAll: filledCollation is not null))
         {
             var current = server.GetValue("collation", null) as BsonDocument;
-            plan.Changes.Add(new CollectionOptionsChange
-            {
-                Info = new IndexChangeInfo
+            plan.Changes.Add(new CollectionOptionsChange.RecreateView(
+                new IndexChangeInfo
                 {
                     Action = IndexActions.RecreateView,
                     Index = "collation",
                     Detail = $"{(current is null ? "none" : IndexPlanner.Display(new BsonDocument(current.Where(e => e.Name != "version"))))} → " +
                              $"{(declaredCollation is null ? "none" : IndexPlanner.Display(declaredCollation))}",
                 },
-                Commands = [new BsonDocument("drop", name), Create(name, view)],
-                Previous = previous,
-            });
+                name,
+                Create(name, view),
+                previous));
             return plan;
         }
 
@@ -87,15 +84,13 @@ internal static class ViewPlanner
         differences.AddRange(PipelineDifferences(pipeline, view.Pipeline));
         if (differences.Count > 0)
         {
-            plan.Changes.Add(new CollectionOptionsChange
-            {
-                Info = new IndexChangeInfo
+            plan.Changes.Add(new CollectionOptionsChange.Modify(
+                new IndexChangeInfo
                 {
                     Action = IndexActions.ModifyView,
                     Index = viewOn != view.ViewOn && differences.Count == 1 ? "viewOn" : "pipeline",
                     Detail = string.Join("; ", differences),
                 },
-                Commands =
                 [
                     new BsonDocument
                     {
@@ -104,8 +99,7 @@ internal static class ViewPlanner
                         { "pipeline", new BsonArray(view.Pipeline) },
                     },
                 ],
-                Previous = previous,
-            });
+                previous));
         }
 
         return plan;
