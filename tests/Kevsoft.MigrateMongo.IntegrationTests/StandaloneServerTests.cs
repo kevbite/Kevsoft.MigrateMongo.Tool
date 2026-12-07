@@ -49,7 +49,7 @@ public sealed class StandaloneServerTests(IntegrationEnvironment environment, St
         await using var mongo = new Collections.CollectionHarness(environment);
         var collection = Collections.CollectionHarness.Define<MongoDB.Bson.BsonDocument>(c => c.SearchIndexes.Add("by_text", """{ "mappings": { "dynamic": true } }"""));
 
-        var plan = await mongo.RunAsync("plan", [collection], client: server.Client);
+        var plan = await mongo.RunAsync("plan", [collection], client: server.Client, cancellationToken: TestContext.Current.CancellationToken);
 
         plan.Collections.ShouldNotBeNull().ShouldHaveSingleItem().Problems.ShouldNotBeNull().ShouldHaveSingleItem()
             .ShouldStartWith("things: this deployment doesn't support Atlas search indexes (");
@@ -72,7 +72,7 @@ public sealed class StandaloneServerTests(IntegrationEnvironment environment, St
                 .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Waiting for connections"))
                 .Build();
-            await _container.StartAsync();
+            await _container.StartAsync(TestContext.Current.CancellationToken);
             Url = $"mongodb://{_container.Hostname}:{_container.GetMappedPublicPort(27017)}/";
             Client = new MongoClient(Url);
         }

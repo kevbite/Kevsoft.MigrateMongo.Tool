@@ -95,7 +95,7 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
                 .WithPortBinding(27017, assignRandomHostPort: true)
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilContainerIsHealthy())
                 .Build();
-            await _container.StartAsync();
+            await _container.StartAsync(TestContext.Current.CancellationToken);
             url = $"mongodb://{_container.Hostname}:{_container.GetMappedPublicPort(27017)}/?directConnection=true";
         }
 
@@ -253,7 +253,10 @@ internal static class ProcessHelper
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var cts = new CancellationTokenSource(timeout);
+        // The test's token too, so a cancelled or timed-out test run (dotnet test --timeout) ends the process instead of
+        // waiting for it.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(timeout);
         try
         {
             await process.WaitForExitAsync(cts.Token);
@@ -261,6 +264,7 @@ internal static class ProcessHelper
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
             throw new TimeoutException($"{fileName} {string.Join(' ', arguments)} didn't finish within {timeout}.{System.Environment.NewLine}{await output}{await error}");
         }
 
