@@ -65,11 +65,12 @@ jobs:
           --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
 
       # Test counts and each library's coverage, in the job summary. It fails the job if line coverage drops under the
-      # minimum (the last argument), which is a couple of points under what the tests measured when it was set.
+      # minimum (the last argument), a couple of points under what the tests measured when it was set: 83.1% of lines
+      # (79.2% of branches) on Linux, December 2026.
       - name: Test summary
         if: ${{ !cancelled() }}
         shell: bash
-        run: dotnet run --file .github/scripts/test-summary.cs -- "Unit tests (${{ matrix.os }})" artifacts/test-results 78
+        run: dotnet run --file .github/scripts/test-summary.cs -- "Unit tests (${{ matrix.os }})" artifacts/test-results 81
 
       - name: Upload test results
         if: ${{ !cancelled() }}
