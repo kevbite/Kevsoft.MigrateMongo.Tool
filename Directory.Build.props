@@ -44,8 +44,19 @@
     <MinVerTagPrefix>v</MinVerTagPrefix>
     <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
 
-    <!-- Lowest supported MongoDB.Driver; CI overrides this to test the compat matrix. -->
+    <!--
+      Lowest supported MongoDB.Driver: the libraries compile against it and declare it as their minimum dependency.
+      CI overrides it (-p:MongoDriverVersion=) to test the libraries against other versions.
+    -->
     <MongoDriverVersion Condition="'$(MongoDriverVersion)' == ''">3.9.0</MongoDriverVersion>
-    <DefaultMongoDriverVersion>3.13.0</DefaultMongoDriverVersion>
+    <!--
+      The MongoDB.Driver the tool ships with, for the JavaScript and TypeScript migrations it runs itself: the Native AOT
+      binaries (release assets, npm packages, Docker images) and the tool's NuGet packages. `migrate-mongo init` and the
+      dotnet new template also put it in new projects. Keep it on the newest stable release that's at least three days
+      old (nuget.config's minimum age): the nightly workflow opens an issue when a newer one comes out. CI tests the tool
+      with it (the integration tests and the npm job run migrations through the Native AOT binary), and checks that
+      `migrate-mongo version` reports it.
+    -->
+    <ToolMongoDriverVersion>3.14.1</ToolMongoDriverVersion>
   </PropertyGroup>
 </Project>

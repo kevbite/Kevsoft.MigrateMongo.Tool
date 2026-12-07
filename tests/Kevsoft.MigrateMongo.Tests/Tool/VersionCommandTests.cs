@@ -19,6 +19,7 @@ public sealed class VersionCommandTests
 
         process.ExitCode.ShouldBe(0, await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
         // The tool rolls forward to the newest runtime installed, which needn't be the one running the tests.
-        output.Trim().ShouldMatch(@"^migrate-mongo/\S+ \(\S+; \.NET \d+\.\d+\.\d+\)$");
+        // The driver is the one it loads; here, the tests' (MongoDriverVersion), not the one the tool ships with.
+        output.Trim().ShouldMatch(@"^migrate-mongo/\S+ \(\S+; \.NET \d+\.\d+\.\d+\) MongoDB\.Driver/\d+\.\d+\.\d+$");
     }
 }

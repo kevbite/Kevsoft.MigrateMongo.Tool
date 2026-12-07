@@ -102,7 +102,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor the libraries are compiled against, and the newest stable release (looked up on each run).
+        # The floor the libraries are compiled against and declare, and the newest stable release (looked up on each
+        # run). The tool always builds with ToolMongoDriverVersion, or the version given here if that's newer.
         driver: [floor, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,15 +193,23 @@ jobs:
             git config --global --add safe.directory /src
             dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
             dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
-            ./artifacts/aot/${{ matrix.rid }}/migrate-mongo version
             chown -R '"$(id -u):$(id -g)"' artifacts'
 
+      # The binary runs, says it's the Native AOT build, and carries the MongoDB.Driver the tool ships with
+      # (ToolMongoDriverVersion, not the libraries' floor): the release assets, npm packages and Docker images are all
+      # made from these binaries.
       - name: Smoke test
-        if: ${{ !matrix.alpine }}
         shell: bash
         run: |
-          ./artifacts/aot/${{ matrix.rid }}/migrate-mongo version
-          ./artifacts/aot/${{ matrix.rid }}/migrate-mongo --help
+          expected="(${{ matrix.rid }}; aot) MongoDB.Driver/$(bash .github/scripts/driver-version.sh tool)"
+          if [ '${{ matrix.alpine }}' = true ]; then
+            run() { docker run --rm -v "$PWD:/src" -w /src alpine:3 "./artifacts/aot/${{ matrix.rid }}/migrate-mongo" "$@"; }
+          else
+            run() { "./artifacts/aot/${{ matrix.rid }}/migrate-mongo" "$@"; }
+          fi
+          run version | tee version.txt
+          grep -qF "$expected" version.txt || { echo "::error::Expected '$expected'"; exit 1; }
+          run --help > /dev/null
 
       - name: Upload tool package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

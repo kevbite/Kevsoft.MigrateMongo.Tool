@@ -6,6 +6,10 @@
 #
 # - The package IDs are exactly those in .github/nuget-packages.txt.
 # - Every package has the same version, and with <version>, that one.
+# - The libraries declare the MongoDB.Driver floor (MongoDriverVersion) as their minimum, and the tool's
+#   framework-dependent package carries the driver the tool ships with (ToolMongoDriverVersion), along with every other
+#   assembly its deps.json lists. The Native AOT packages' driver is checked by running `migrate-mongo version` in the
+#   aot job.
 set -euo pipefail
 
 folder=${1:?usage: check-packages.sh <folder> [<version>]}
@@ -47,9 +51,53 @@ elif [ -n "$expected_version" ] && [ "$distinct" != "$expected_version" ]; then
   failed=1
 fi
 
+floor=$("$repository/.github/scripts/driver-version.sh" floor)
+tool=$("$repository/.github/scripts/driver-version.sh" tool)
+declared=0
+for package in "${packages[@]}"; do
+  while read -r dependency range; do
+    declared=1
+    if [ "$range" != "$floor" ]; then
+      echo "::error::$(basename "$package") depends on $dependency $range, not the floor $floor"
+      failed=1
+    fi
+  done < <(nuspec "$package" | sed -nE 's|.*<dependency id="(MongoDB\.Driver[^"]*)" version="([^"]+)".*|\1 \2|p' | sort -u)
+done
+if [ "$declared" -eq 0 ]; then
+  echo "::error::No package depends on MongoDB.Driver"
+  failed=1
+fi
+
+for package in "$folder"/Kevsoft.MigrateMongo.Tool.any.*.nupkg; do
+  files=$(unzip -Z1 "$package")
+  deps_file=$(grep -m 1 -E '^tools/[^/]+/any/migrate-mongo\.deps\.json$' <<< "$files" || true)
+  if [ -z "$deps_file" ]; then
+    echo "::error::$(basename "$package") has no migrate-mongo.deps.json"
+    failed=1
+    continue
+  fi
+
+  # The driver must be one of the tool's runtime assemblies, not only named: a reference that isn't published
+  # (PrivateAssets="all" implies Publish="false") is still in deps.json, but without its assembly.
+  deps=$(unzip -p "$package" "$deps_file")
+  driver=$(jq --arg library "MongoDB.Driver/$tool" '[.targets[][$library].runtime // {} | keys[]] | length' <<< "$deps")
+  if [ "$driver" -eq 0 ]; then
+    echo "::error::$(basename "$package") doesn't carry MongoDB.Driver $tool"
+    failed=1
+  fi
+
+  # And every runtime assembly deps.json lists must be in the package.
+  while read -r assembly; do
+    if ! grep -qxF "$(dirname "$deps_file")/$assembly" <<< "$files"; then
+      echo "::error::$(basename "$package") doesn't contain $assembly, which migrate-mongo.deps.json lists"
+      failed=1
+    fi
+  done < <(jq -r '[.targets[][] | .runtime // {} | keys[] | split("/") | last] | unique[]' <<< "$deps")
+done
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo "${#packages[@]} packages, version $distinct:"
+echo "${#packages[@]} packages, version $distinct; the libraries need MongoDB.Driver $floor or later, the tool ships $tool:"
 printf '  %s\n' "${ids[@]}" | sort
