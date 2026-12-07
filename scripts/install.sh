@@ -121,7 +121,27 @@ download() {
       cat "$temp/wget.log" >&2
       return 1
     fi
-    insecure="$(awk 'tolower($1) == "location:" && $2 ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ && tolower($2) !~ /^https:/ { print $2; exit }' "$temp/wget.log")"
+    # Each Location is resolved against the URL before it (//host/... keeps its scheme; /path and path keep its scheme and
+    # host), and every hop has to be HTTPS, as curl's --proto-redir '=https' requires.
+    insecure="$(awk -v url="$1" '
+      tolower($1) == "location:" {
+        location = $2
+        sub(/\r$/, "", location)
+        if (location ~ /^[A-Za-z][A-Za-z0-9+.-]*:/) {
+          url = location
+        } else if (location ~ /^\/\//) {
+          match(url, /^[A-Za-z][A-Za-z0-9+.-]*:/)
+          url = substr(url, 1, RLENGTH) location
+        } else if (location ~ /^\//) {
+          match(url, /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#]*/)
+          url = substr(url, 1, RLENGTH) location
+        } else {
+          sub(/[?#].*$/, "", url)
+          if (url ~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/]*\//) sub(/[^\/]*$/, "", url); else url = url "/"
+          url = url location
+        }
+        if (tolower(url) !~ /^https:\/\//) { print url; exit }
+      }' "$temp/wget.log")"
     if [ -n "$insecure" ]; then
       rm -f "$2"
       fail "$1 redirected to $insecure, which isn't HTTPS"
