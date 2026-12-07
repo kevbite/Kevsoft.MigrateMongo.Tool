@@ -313,37 +313,38 @@ public sealed class MigrationEngineTests
     [Fact]
     public async Task Cancelling_keeps_the_lock_until_a_running_migration_returns_and_records_what_it_did()
     {
+        // On a manual clock: on a real one, a heartbeat timer held up by a busy machine could make the lock count as lost.
+        var time = new ManualTime();
+        var store = new FakeStore(() => time.GetUtcNow().UtcDateTime);
         using var cancellation = new CancellationTokenSource();
-        var renewals = 0;
         var renewalsWhenCancelled = 0;
-        _store.RenewFailure = () =>
+        var migrations = new[]
         {
-            Interlocked.Increment(ref renewals);
-            return null;
-        };
-        var engine = Engine(
-            [
-                // Outside a transaction and ignoring its token: it keeps changing the database after the cancel.
-                Migrations.Create("20260101000001", "slow", transaction: TransactionMode.Never, up: async () =>
+            // Outside a transaction and ignoring its token: it keeps changing the database for 5 seconds after the cancel.
+            Migrations.Create("20260101000001", "slow", transaction: TransactionMode.Never, up: async () =>
+            {
+                await cancellation.CancelAsync();
+                renewalsWhenCancelled = store.Renewals;
+                for (var i = 0; i < 50; i++)
                 {
-                    await cancellation.CancelAsync();
-                    renewalsWhenCancelled = Volatile.Read(ref renewals);
-                    await Task.Delay(TimeSpan.FromMilliseconds(900));
-                }),
-                Migrations.Create("20260101000002", "next"),
-            ],
-            configure: o => o.LockTtl = TimeSpan.FromMilliseconds(300));
+                    await time.WaitForTimersAsync();
+                    time.Advance(TimeSpan.FromMilliseconds(100));
+                }
+            }),
+            Migrations.Create("20260101000002", "next"),
+        };
+        var options = new EngineOptions { LockWaitTimeout = TimeSpan.Zero, LockTtl = TimeSpan.FromSeconds(3) };
 
-        var result = await engine.UpAsync(null, cancellation.Token);
+        var result = await new MigrationEngine(store, new FakeExecutor(), migrations, options, _sink, time).UpAsync(null, cancellation.Token);
 
         result.ExitCode.ShouldBe(ExitCodes.Failure);
         result.Message.ShouldBe("Cancelled.");
-        // The lock was renewed while the migration carried on, and released once the run stopped.
-        renewals.ShouldBeGreaterThan(renewalsWhenCancelled + 3);
-        _store.ReleaseCount.ShouldBe(1);
+        // The lock was renewed every second while the migration carried on, and released once the run stopped.
+        (store.Renewals - renewalsWhenCancelled).ShouldBe(5);
+        store.ReleaseCount.ShouldBe(1);
         // It finished, so it's recorded as applied rather than failed; the next one never started.
-        _store.States.Values.Select(s => (s.Id, s.State)).ShouldBe([("20260101000001", "applied")]);
-        _store.History.Select(h => (h.MigrationId, h.Event)).ShouldBe([("20260101000001", "applied")]);
+        store.States.Values.Select(s => (s.Id, s.State)).ShouldBe([("20260101000001", "applied")]);
+        store.History.Select(h => (h.MigrationId, h.Event)).ShouldBe([("20260101000001", "applied")]);
     }
 
     [Fact]
@@ -458,19 +459,32 @@ public sealed class MigrationEngineTests
     [Fact]
     public async Task Up_retries_a_failed_lock_renewal_and_still_releases_the_lock()
     {
+        var time = new ManualTime();
+        var store = new FakeStore(() => time.GetUtcNow().UtcDateTime);
         var renewals = 0;
-        _store.RenewFailure = () => Interlocked.Increment(ref renewals) == 1 ? new TimeoutException("blip") : null;
-        var engine = Engine(
-            [Migrations.Create("20260101000001", "slow", up: () => Task.Delay(TimeSpan.FromMilliseconds(800)))],
-            configure: o => o.LockTtl = TimeSpan.FromMilliseconds(600));
+        store.RenewFailure = () => Interlocked.Increment(ref renewals) == 1 ? new TimeoutException("blip") : null;
+        var migrations = new[]
+        {
+            Migrations.Create("20260101000001", "slow", up: async () =>
+            {
+                // Three seconds pass while it runs.
+                for (var i = 0; i < 30; i++)
+                {
+                    await time.WaitForTimersAsync();
+                    time.Advance(TimeSpan.FromMilliseconds(100));
+                }
+            }),
+        };
+        var options = new EngineOptions { LockWaitTimeout = TimeSpan.Zero, LockTtl = TimeSpan.FromSeconds(3) };
 
-        var result = await engine.UpAsync(null, CancellationToken.None);
+        var result = await new MigrationEngine(store, new FakeExecutor(), migrations, options, _sink, time).UpAsync(null, CancellationToken.None);
 
         result.ExitCode.ShouldBe(0);
-        renewals.ShouldBeGreaterThan(1);
+        // The renewal after 1s fails, the retry half a second later succeeds, and the next comes a second after that.
+        renewals.ShouldBe(3);
         _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message!.Contains("blip"));
-        _store.Lock.ShouldBeNull();
-        _store.ReleaseCount.ShouldBe(1);
+        store.Lock.ShouldBeNull();
+        store.ReleaseCount.ShouldBe(1);
     }
 
     [Fact]
