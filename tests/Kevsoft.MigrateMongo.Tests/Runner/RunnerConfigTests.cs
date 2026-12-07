@@ -72,6 +72,20 @@ public sealed class RunnerConfigTests
     }
 
     [Fact]
+    public async Task A_connection_string_in_an_unexpected_error_is_reported_without_its_password()
+    {
+        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
+        var loading = new MigrateMongoRunnerOptions { Sources = { new FailingSource(new InvalidOperationException("No route to mongodb://deploy:s3cret@db.internal/app")) } };
+        var resolving = new MigrateMongoRunnerOptions { SourceResolver = new ThrowingResolver(new InvalidOperationException("No route to mongodb://deploy:s3cret@db.internal/app")) };
+
+        var whileLoading = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null, loading, null, new RecordingSink(), CancellationToken.None);
+        var whileResolving = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null, resolving, null, new RecordingSink(), CancellationToken.None);
+
+        whileLoading.Message.ShouldBe("InvalidOperationException: No route to mongodb://<redacted>@db.internal/app");
+        whileResolving.Message.ShouldBe("InvalidOperationException: No route to mongodb://<redacted>@db.internal/app");
+    }
+
+    [Fact]
     public async Task An_empty_source_warns_with_its_message()
     {
         var config = new ResolvedConfig { MongoUrl = "mongodb://[", DatabaseName = "app" };
@@ -99,6 +113,11 @@ public sealed class RunnerConfigTests
     private sealed class FixedResolver(RunSource source) : IRunSourceResolver
     {
         public RunSource Resolve(ResolvedConfig config) => source;
+    }
+
+    private sealed class ThrowingResolver(Exception exception) : IRunSourceResolver
+    {
+        public RunSource Resolve(ResolvedConfig config) => throw exception;
     }
 
     private sealed class RefusingResolver(string message) : IRunSourceResolver

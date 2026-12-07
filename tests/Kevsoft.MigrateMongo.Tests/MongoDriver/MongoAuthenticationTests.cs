@@ -34,7 +34,7 @@ public class MongoAuthenticationTests
         var error = Should.Throw<ConfigException>(() =>
             MongoDriverBackend.Create(config, services, NullLoggerFactory.Instance));
 
-        error.Message.ShouldBe("'mongodb.url' is not a valid MongoDB connection string.");
+        error.Message.ShouldStartWith("'mongodb.url' (mongodb://<redacted>@db.internal:27017) is not a valid MongoDB connection string: ");
         error.Message.ShouldNotContain("sensitive-password");
         error.Message.ShouldNotContain(connectionString);
     }

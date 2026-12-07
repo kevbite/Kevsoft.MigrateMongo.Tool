@@ -65,4 +65,17 @@ public sealed class MongoUrlRewriterTests
     {
         MongoUrlRewriter.UsesTls(url).ShouldBe(tls);
     }
+
+    [Fact]
+    public void Its_parts_print_without_the_credentials()
+    {
+        // The parts are private, but a record's ToString is what a log, an exception or the debugger would show.
+        var parts = typeof(MongoUrlRewriter).GetNestedType("UrlParts", System.Reflection.BindingFlags.NonPublic)!;
+        var value = Activator.CreateInstance(parts, "mongodb", "deploy:s3cret@", "db.internal:27017", "app", "authMechanismProperties=AWS_SESSION_TOKEN:t0ken")!;
+
+        var printed = value.ToString();
+
+        printed.ShouldBe("mongodb://<redacted>@db.internal:27017/app?authMechanismProperties=AWS_SESSION_TOKEN:<redacted>");
+        $"{value}".ShouldNotContain("s3cret");
+    }
 }

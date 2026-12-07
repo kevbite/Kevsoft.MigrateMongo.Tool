@@ -56,7 +56,14 @@ Keep secrets out of the file:
 - Or avoid passwords altogether with [AWS IAM authentication](./AWS-IAM-Authentication.md).
 
 `migrate-mongo` passes its environment to your migrations project (and [bundles](./Bundles.md) read it directly), so
-set the variables wherever you run the command.
+set the variables wherever you run the command. The resolved settings reach the project on its standard input, never
+on its command line.
+
+Where a connection string has to be shown (an invalid `mongodb.url`, say), its user name and password, and the values
+of secret options such as `tlsCertificateKeyFilePassword` or an `AWS_SESSION_TOKEN`, are replaced by `<redacted>`. The
+same goes for a connection string in a migration's error message before it's shown, logged or stored in the history.
+What your migrations write to the log or record is stored as it is, so keep secrets out of it, and turn off statement
+capture for operations whose filters or commands hold them ([Recording Results](./Recording-Results.md#keeping-secrets-and-personal-data-out)).
 
 ### In GitHub Actions
 
@@ -87,7 +94,8 @@ Export them in your shell, or keep the top-level settings pointing at a local da
 
 The tool needs a user that can read and write the database being migrated, including the
 [state collections](../reference/What-Gets-Stored.md). Collection definitions also need to create, modify and drop
-collections and indexes. A read-only user is enough for `validate`, e.g. as a pull request gate.
+collections and indexes. A read-only user is enough for `validate`, e.g. as a pull request gate. Give it only what migrations need: a migration
+can do anything its user can ([Trust model](../concepts/JavaScript-Runtime.md#trust-model)).
 
 ## See also
 
