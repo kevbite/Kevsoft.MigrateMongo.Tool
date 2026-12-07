@@ -35,7 +35,7 @@ using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context 
 var root = MigrateMongoCli.Create(
     $"migrate-mongo {ToolInfo.Version}: MongoDB migrations for .NET",
     includeToolCommands: true,
-    (invocation, ct) => new ToolCommands(Environment.CurrentDirectory).RunAsync(invocation, ct));
+    (invocation, ct) => new ToolCommands(ToolEnvironment.ForProcess(Environment.CurrentDirectory)).RunAsync(invocation, ct));
 
 // System.CommandLine's own handler would end the process 2s after Ctrl+C/SIGTERM, cutting the graceful stop short.
 return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null }, cancellation.Token);
