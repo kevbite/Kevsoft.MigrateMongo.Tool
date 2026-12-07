@@ -314,4 +314,31 @@ public sealed class TypeScriptEraserTests
         error.Message.ShouldStartWith("test.ts:1:");
         error.Message.ShouldContain("nested too deeply");
     }
+
+    /// <summary>
+    /// A generic arrow function whose body doesn't parse can also be read as a cast of its parameter list when the
+    /// parameters have no types; the error is the one in the body, not the cast.
+    /// </summary>
+    [Theory]
+    [InlineData("const f = <T>(x) => {\n  const y = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("const f = <T>() => {\n  const y = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
+    [InlineData("const f = <T>(x) => 1 +;", "test.ts:1:24: Unexpected token ';'")]
+    [InlineData("const f = <T>(x, y) => x +;", "test.ts:1:27: Unexpected token ';'")]
+    public void A_syntax_error_in_a_generic_arrow_function_with_untyped_parameters_is_reported_where_it_is(string source, string expected)
+    {
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
+
+        error.Message.ShouldStartWith(expected);
+    }
+
+    /// <summary>What's read as a cast is still rejected as one when reading it as a generic arrow function fails earlier.</summary>
+    [Theory]
+    [InlineData("const v = <T>(x + 1);", "test.ts:1:11: Type assertions with angle brackets (<T>expr) aren't supported")]
+    [InlineData("const v = <T>(x) + 1;", "test.ts:1:11: Type assertions with angle brackets (<T>expr) aren't supported")]
+    public void A_cast_that_isnt_a_generic_arrow_function_is_still_rejected_as_a_cast(string source, string expected)
+    {
+        var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
+
+        error.Message.ShouldStartWith(expected);
+    }
 }
