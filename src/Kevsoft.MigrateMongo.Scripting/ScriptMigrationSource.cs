@@ -60,23 +60,29 @@ internal sealed class ScriptMigrationSource : IMigrationSource
             // Read once: the checksum, the transaction mode and the code that runs all come from this snapshot, so an edit
             // made after discovery (e.g. while waiting for the lock) can't run under the old checksum. TypeScript is
             // snapshotted with its types erased, so the checksum only covers code that runs.
-            var source = await ScriptSource.ReadAsync(_root, file, cancellationToken);
-
-            // Each file gets its own engine, as it does when it runs, so one file's globals can't change another's exports.
-            using var host = new ScriptHost(_root, null, cancellationToken);
-            var exports = ScriptMigration.Exports(host, file, source);
-            var root = _root;
-            migrations.Add(new MigrationDescriptor(
-                id,
-                name,
-                ScriptFiles.SourceName,
-                file,
-                ScriptSource.Checksum(source, file),
-                exports.Transaction,
-                _ => new ScriptMigration(root, file, source, id, name)));
+            var text = await File.ReadAllTextAsync(Path.Combine(_root, file), cancellationToken);
+            migrations.Add(await ScriptThread.Run(() => Describe(file, id, name, text, cancellationToken), cancellationToken));
         }
 
         return migrations;
+    }
+
+    private MigrationDescriptor Describe(string file, string id, string name, string text, CancellationToken cancellationToken)
+    {
+        var source = ScriptSource.Prepare(text, file);
+
+        // Each file gets its own engine, as it does when it runs, so one file's globals can't change another's exports.
+        using var host = new ScriptHost(_root, null, cancellationToken);
+        var exports = ScriptMigration.Exports(host, file, source);
+        var root = _root;
+        return new MigrationDescriptor(
+            id,
+            name,
+            ScriptFiles.SourceName,
+            file,
+            ScriptSource.Checksum(source, file),
+            exports.Transaction,
+            _ => new ScriptMigration(root, file, source, id, name));
     }
 
     private async Task<List<CollectionDescriptor>> LoadCollectionsAsync(CancellationToken cancellationToken)
@@ -84,45 +90,48 @@ internal sealed class ScriptMigrationSource : IMigrationSource
         var collections = new List<CollectionDescriptor>();
         foreach (var file in Files(ScriptFiles.CollectionsFolder))
         {
-            var source = await ScriptSource.ReadAsync(_root, file, cancellationToken);
-
-            // Each file gets its own engine, so one file's globals can't change what another exports.
-            using var host = new ScriptHost(_root, null, cancellationToken);
-            var isDefinition = host.Runtime.Get("isDefinition");
-            var module = host.Import(file, source);
-            var definitions = new List<JsValue>();
-            foreach (var key in module.GetOwnPropertyKeys())
-            {
-                var value = module.Get(key);
-                if (value.IsArray())
-                {
-                    var array = value.AsArray();
-                    for (uint i = 0; i < array.Length; i++)
-                    {
-                        definitions.Add(array.Get(i));
-                    }
-                }
-                else
-                {
-                    definitions.Add(value);
-                }
-            }
-
-            definitions = definitions.Where(d => host.Call(isDefinition, d).AsBoolean()).ToList();
-            if (definitions.Count == 0)
-            {
-                throw new ScriptException(
-                    $"{file} doesn't export a collection or view definition. Export one, e.g. " +
-                    "export default collection('orders', c => c.indexes.add({ customerId: 1 })), or an array of them.");
-            }
-
-            foreach (var definition in definitions)
-            {
-                collections.Add(ScriptDefinitions.ToDescriptor(host.ToBson(definition).AsBsonDocument, file));
-            }
+            var text = await File.ReadAllTextAsync(Path.Combine(_root, file), cancellationToken);
+            collections.AddRange(await ScriptThread.Run(() => Describe(file, text, cancellationToken), cancellationToken));
         }
 
         return collections;
+    }
+
+    private List<CollectionDescriptor> Describe(string file, string text, CancellationToken cancellationToken)
+    {
+        var source = ScriptSource.Prepare(text, file);
+
+        // Each file gets its own engine, so one file's globals can't change what another exports.
+        using var host = new ScriptHost(_root, null, cancellationToken);
+        var isDefinition = host.Runtime.Get("isDefinition");
+        var module = host.Import(file, source);
+        var definitions = new List<JsValue>();
+        foreach (var key in module.GetOwnPropertyKeys())
+        {
+            var value = module.Get(key);
+            if (value.IsArray())
+            {
+                var array = value.AsArray();
+                for (uint i = 0; i < array.Length; i++)
+                {
+                    definitions.Add(array.Get(i));
+                }
+            }
+            else
+            {
+                definitions.Add(value);
+            }
+        }
+
+        definitions = definitions.Where(d => host.Call(isDefinition, d).AsBoolean()).ToList();
+        if (definitions.Count == 0)
+        {
+            throw new ScriptException(
+                $"{file} doesn't export a collection or view definition. Export one, e.g. " +
+                "export default collection('orders', c => c.indexes.add({ customerId: 1 })), or an array of them.");
+        }
+
+        return definitions.Select(d => ScriptDefinitions.ToDescriptor(host.ToBson(d).AsBsonDocument, file)).ToList();
     }
 
     /// <summary>

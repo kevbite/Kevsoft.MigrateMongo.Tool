@@ -15,10 +15,6 @@ internal static class ScriptSource
     /// </summary>
     public static string Read(string root, string file) => Prepare(File.ReadAllText(Path.Combine(root, file)), file);
 
-    /// <inheritdoc cref="Read"/>
-    public static async Task<string> ReadAsync(string root, string file, CancellationToken cancellationToken) =>
-        Prepare(await File.ReadAllTextAsync(Path.Combine(root, file), cancellationToken), file);
-
     /// <summary>Erases the types from a script's source when it's TypeScript.</summary>
     public static string Prepare(string source, string file) =>
         ScriptFiles.IsTypeScript(file) ? TypeScriptEraser.Erase(source, file) : source;
