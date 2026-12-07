@@ -48,12 +48,32 @@ if [ -z "$download_url" ]; then
 fi
 download_url="${download_url%/}"
 
-case "$download_url" in
-  https://*) protocols="=https" ;;
-  http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]* | http://\[::1\] | http://\[::1\][:/]*)
-    protocols="=http,https" ;;
-  *) fail "the download URL must start with https:// (http:// only for this machine), not $download_url" ;;
-esac
+# True for an http:// URL whose whole authority is 127.0.0.1, localhost or [::1] with an optional numeric port: no user
+# information (http://localhost:80@example.com is example.com) and nothing else.
+is_local_http() {
+  case "$1" in http://*) ;; *) return 1 ;; esac
+  authority="${1#http://}"
+  authority="${authority%%[/?#]*}"
+  case "$authority" in
+    127.0.0.1 | localhost | \[::1\]) return 0 ;;
+    127.0.0.1:*) port="${authority#127.0.0.1:}" ;;
+    localhost:*) port="${authority#localhost:}" ;;
+    \[::1\]:*) port="${authority#\[::1\]:}" ;;
+    *) return 1 ;;
+  esac
+  case "$port" in
+    '' | *[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+if [ "${download_url#https://}" != "$download_url" ]; then
+  protocols="=https"
+elif is_local_http "$download_url"; then
+  protocols="=http,https"
+else
+  fail "the download URL must start with https:// (http:// only for this machine), not $download_url"
+fi
 
 case "$(uname -s)" in
   Linux) os="linux" ;;
