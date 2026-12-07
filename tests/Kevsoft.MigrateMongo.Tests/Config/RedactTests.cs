@@ -27,6 +27,11 @@ public sealed class RedactTests
         "mongodb://AKIA:secret@host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:t0ken,SERVICE_NAME:x",
         "mongodb://<redacted>@host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,SERVICE_NAME:x")]
     [InlineData("mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3At0ken", "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN%3A<redacted>")]
+    // Options are separated by ; as well as &, and their names may be padded or percent-encoded; the spelling is kept.
+    [InlineData("mongodb://host/?tls=true;tlsCertificateKeyFilePassword=hunter2", "mongodb://host/?tls=true;tlsCertificateKeyFilePassword=<redacted>")]
+    [InlineData("mongodb://host/?tls=true& tlsCertificateKeyFilePassword=hunter2", "mongodb://host/?tls=true& tlsCertificateKeyFilePassword=<redacted>")]
+    [InlineData("mongodb://host/?tlsCertificateKeyFile%50assword=hunter2&w=1", "mongodb://host/?tlsCertificateKeyFile%50assword=<redacted>&w=1")]
+    [InlineData("mongodb://host/?tls=true;authMechanismProperties=AWS_SESSION_TOKEN:t0ken", "mongodb://host/?tls=true;authMechanismProperties=AWS_SESSION_TOKEN:<redacted>")]
     // Not a URL at all (a mistyped config value): an @ still hides what comes before it.
     [InlineData("localhost:27017", "localhost:27017")]
     [InlineData("user:pass@localhost", "<redacted>@localhost")]

@@ -70,9 +70,11 @@ internal static partial class Redact
     /// <inheritdoc cref="ConnectionStrings(string)"/>
     public static string? ConnectionStringsOrNull(string? text) => text is null ? null : ConnectionStrings(text);
 
+    // Options are separated by & or ;. Names are matched trimmed and percent-decoded, but kept as they were written.
     private static string Options(string query) =>
-        string.Join('&', query.Split('&').Select(option =>
+        OptionPattern().Replace(query, m =>
         {
+            var option = m.Value;
             var equals = option.IndexOf('=', StringComparison.Ordinal);
             if (equals < 0)
             {
@@ -80,15 +82,16 @@ internal static partial class Redact
             }
 
             var name = option[..equals];
-            if (SecretOptions.Any(s => s.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            var decodedName = Uri.UnescapeDataString(name).Trim();
+            if (SecretOptions.Any(s => s.Equals(decodedName, StringComparison.OrdinalIgnoreCase)))
             {
                 return name + "=" + Mask;
             }
 
-            return name.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase)
+            return decodedName.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase)
                 ? name + "=" + string.Join(',', option[(equals + 1)..].Split(',').Select(Property))
                 : option;
-        }));
+        });
 
     private static string Property(string property)
     {
@@ -106,6 +109,9 @@ internal static partial class Redact
             ? property[..(end + separator)] + Mask
             : property;
     }
+
+    [GeneratedRegex("[^&;]+", RegexOptions.CultureInvariant)]
+    private static partial Regex OptionPattern();
 
     [GeneratedRegex(@"mongodb(\+srv)?://\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ConnectionStringPattern();
