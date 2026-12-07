@@ -3,11 +3,7 @@
   <PropertyGroup>
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
-    <!--
-      Not IsAotCompatible, although the analysers report nothing here: MongoDriver finds AwsAuthentication.Register by
-      name (MongoAuthentication.EnsureSupported), so in a trimmed or Native AOT app nothing keeps it and referencing this
-      package isn't enough.
-    -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>MongoDB AWS IAM authentication (authMechanism=MONGODB-AWS, e.g. Atlas with an AWS IAM role) for Kevsoft.MigrateMongo. Reference it from a migrations project or an app using Kevsoft.MigrateMongo.Hosting and it's registered automatically; credentials come from the standard AWS sources (environment variables, web identity, ECS/EC2 roles).</Description>
     <PackageTags>$(PackageTags);aws;iam;atlas</PackageTags>
   </PropertyGroup>
