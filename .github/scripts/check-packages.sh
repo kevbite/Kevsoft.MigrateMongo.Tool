@@ -4,7 +4,7 @@
 #
 #   check-packages.sh <folder> [<version>]
 #
-# - The package IDs are exactly those in .github/nuget-packages.txt.
+# - The package IDs are exactly those in .github/nuget-packages.txt, and every symbol package (.snupkg) is one of theirs.
 # - Every package has the same version, and with <version>, that one.
 # - The libraries declare the MongoDB.Driver floor (MongoDriverVersion) as their minimum, and the tool's
 #   framework-dependent package carries the driver the tool ships with (ToolMongoDriverVersion), along with every other
@@ -41,6 +41,14 @@ if [ "$expected" != "$actual" ]; then
   diff <(echo "$expected") <(echo "$actual") | grep '^[<>]' || true
   failed=1
 fi
+
+# A symbol package goes with its package, so the ID list covers it too: the release attaches both.
+for symbols in "$folder"/*.snupkg; do
+  if [ ! -f "${symbols%.snupkg}.nupkg" ]; then
+    echo "::error::$(basename "$symbols") is a symbol package with no package of its own in $folder"
+    failed=1
+  fi
+done
 
 distinct=$(printf '%s\n' "${versions[@]}" | sort -u)
 if [ "$(echo "$distinct" | wc -l)" -ne 1 ]; then
