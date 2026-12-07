@@ -49,7 +49,7 @@ public sealed class RunnerConfigTests
         var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
         var options = new MigrateMongoRunnerOptions
         {
-            SourceResolver = new FixedResolver(new RunSource(new FailingSource("Can't load scripts."), "Nothing here.")),
+            SourceResolver = new FixedResolver(new RunSource(new FailingSource(new MigrationSourceException("Can't load scripts.")), "Nothing here.")),
         };
 
         var result = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null,
@@ -57,6 +57,18 @@ public sealed class RunnerConfigTests
 
         result.ExitCode.ShouldBe(1);
         result.Message.ShouldBe("Can't load scripts.");
+    }
+
+    [Fact]
+    public async Task A_compiled_source_that_fails_to_load_ends_in_a_failed_result()
+    {
+        var config = new ResolvedConfig { MongoUrl = "mongodb://localhost", DatabaseName = "app" };
+        var options = new MigrateMongoRunnerOptions { Sources = { new FailingSource(new InvalidOperationException("The registry is broken.")) } };
+
+        var result = await MigrateMongoRunner.ExecuteAsync("up", new CommandArguments(), config, null,
+            options, null, new RecordingSink(), CancellationToken.None);
+
+        (result.ExitCode, result.Message).ShouldBe((1, "InvalidOperationException: The registry is broken."));
     }
 
     [Fact]
@@ -99,8 +111,8 @@ public sealed class RunnerConfigTests
         public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => new(MigrationSourceContents.Empty);
     }
 
-    private sealed class FailingSource(string message) : IMigrationSource
+    private sealed class FailingSource(Exception exception) : IMigrationSource
     {
-        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => throw new MigrationSourceException(message);
+        public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => throw exception;
     }
 }

@@ -112,6 +112,9 @@ internal static class TypeScriptEraser
         // The failure furthest into the source among the readings that were tried and abandoned.
         private ParseFailure? _furthest;
 
+        // Failures in the body of an arrow function read as far as its =>, by where the arrow function started.
+        private readonly Dictionary<int, ParseFailure> _arrowBodyFailures = [];
+
         // Where the last statement that ends with its own } (a block, function or class declaration, try, switch) ended:
         // nothing after it can continue it, so erasing what follows needs no ;.
         private int _closedAt = -1;
@@ -1115,6 +1118,9 @@ internal static class TypeScriptEraser
 
         private void Class()
         {
+            // A superclass can be another class expression (`class extends class extends ...`), which nests through
+            // LeftHandSide and Primary alone, so it's checked here.
+            EnsureStack();
             ExpectId("class");
             if (_tok.Kind == Kind.Identifier && !AtId("extends") && !AtId("implements"))
             {
@@ -1422,6 +1428,7 @@ internal static class TypeScriptEraser
             // After these, a line break ends the statement (or makes `async` an identifier), so when one is inside the type
             // parameters, the ( moves up to where the < was, as Node.js does: `return <T,\n U>(x: T) => x`.
             var restricted = !_tok.NewlineBefore && (IsId(_prev, "return") || IsId(_prev, "throw") || IsId(_prev, "yield") || IsId(_prev, "async"));
+            var arrowStart = _tok.Start;
             var typeParameters = _tok.Start;
             TypeParameters();
             if (restricted && _tok.Start > typeParameters && At("(") && ContainsLineTerminator(typeParameters, _tok.Start))
@@ -1460,7 +1467,18 @@ internal static class TypeScriptEraser
 
             RejectParameterProperty(modifier, constructor: false);
             Next();
-            ArrowBody(noIn, allowReturnTypeInArrow);
+            try
+            {
+                ArrowBody(noIn, allowReturnTypeInArrow);
+            }
+            catch (ParseFailure e)
+            {
+                // Read as far as =>, so this is an arrow function: what's wrong is in its body, even if what came before
+                // can be read another way (`<T>(x)` as a cast).
+                _arrowBodyFailures.TryAdd(arrowStart, e);
+                throw;
+            }
+
             if (hasReturnType && !allowReturnTypeInArrow && !At(":"))
             {
                 throw Unexpected();
@@ -1591,12 +1609,19 @@ internal static class TypeScriptEraser
                 // <T>x, a type assertion (a generic arrow function was tried first). Erasing it can change what the code
                 // means (`<T>{ a }` would become a block, `return <T>` then a line break would return nothing), so like
                 // Node.js, reject it, once it's read whole: if it doesn't parse, the error that's reported is the one
-                // furthest in, such as one in the body of a generic arrow function that didn't parse.
+                // furthest in, such as one in the body of a generic arrow function that didn't parse. A generic arrow
+                // function with untyped parameters reads as a cast too (`<T>(x) => ...`), so if one was read from here
+                // as far as its =>, the error is the one in its body.
                 var start = _tok.Start;
                 Next();
                 Type();
                 Expect(">");
                 Unary();
+                if (_arrowBodyFailures.TryGetValue(start, out var body))
+                {
+                    throw Error(body.Position, body.Message);
+                }
+
                 throw Error(start,
                     "Type assertions with angle brackets (<T>expr) aren't supported: erasing them can change what the code means. " +
                     "Use 'expr as T' instead.");

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Shouldly;
 
 namespace Kevsoft.MigrateMongo.IntegrationTests;
@@ -56,5 +57,44 @@ public sealed class AwsAuthenticationTests(IntegrationEnvironment environment)
         status.ToString().ShouldNotContain("needs the Kevsoft.MigrateMongo.Aws package");
         status.ToString().ShouldContain("MONGODB-AWS");
         workspace.CollectionNames().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_trimmed_app_that_references_the_aws_package_registers_it()
+    {
+        // Nothing in the app's own code refers to the package; the trimmer has to keep its registration anyway.
+        await using var workspace = Workspace.Empty(environment);
+        var project = workspace.PathOf("TrimmedApp");
+        Directory.CreateDirectory(project);
+        File.WriteAllText(Path.Combine(project, "TrimmedApp.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <TargetFramework>net10.0</TargetFramework>
+                <PublishTrimmed>true</PublishTrimmed>
+                <SelfContained>true</SelfContained>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="MongoDB.Driver" Version="$(MigrateMongoDriverVersion)" />
+                <PackageReference Include="Kevsoft.MigrateMongo.Aws" Version="$(MigrateMongoVersion)" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(project, "Program.cs"), """
+            using Kevsoft.MigrateMongo.MongoDriver;
+            using MongoDB.Driver;
+
+            MongoAuthentication.EnsureSupported(MongoClientSettings.FromConnectionString("mongodb://localhost/?authSource=%24external&authMechanism=MONGODB-AWS"));
+            System.Console.WriteLine($"MONGODB-AWS registered: {MongoAuthentication.IsRegistered("MONGODB-AWS")}");
+            """);
+        var output = Path.Combine(project, "out");
+
+        await Dotnet.RunAsync(project, environment.ProcessEnvironment,
+            "publish", "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier, "-o", output, "-nologo");
+        var run = await ProcessHelper.RunAsync(
+            Path.Combine(output, OperatingSystem.IsWindows() ? "TrimmedApp.exe" : "TrimmedApp"), [], project, environment.ProcessEnvironment, TimeSpan.FromMinutes(1));
+
+        run.ExitCode.ShouldBe(0, run.ToString());
+        run.Output.ShouldContain("MONGODB-AWS registered: True");
     }
 }
