@@ -15,9 +15,10 @@ internal static class TestProcess
 
     /// <summary>
     /// Waits for an exclusive lock on <paramref name="path"/> and holds it until the returned stream is disposed. It's
-    /// the operating system's lock, so it goes when the process does.
+    /// the operating system's lock, so it goes when the process does. A cancelled test run (<c>dotnet test --timeout</c>)
+    /// stops the wait.
     /// </summary>
-    public static async Task<FileStream> LockAsync(string path, TimeSpan timeout)
+    public static async Task<FileStream> LockAsync(string path, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var waiting = Stopwatch.StartNew();
         while (true)
@@ -28,7 +29,7 @@ internal static class TestProcess
             }
             catch (IOException) when (waiting.Elapsed < timeout)
             {
-                await Task.Delay(TimeSpan.FromSeconds(1));
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             }
         }
     }
