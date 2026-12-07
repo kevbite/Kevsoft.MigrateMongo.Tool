@@ -244,6 +244,8 @@ dotnet test --project tests/Kevsoft.MigrateMongo.Tests               # unit test
 dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests    # tool tests against MongoDB in Docker
 ```
 
+Each runs its tests on `net10.0` and `net11.0` side by side; add `--framework net10.0` to run just one.
+
 To use your own MongoDB instead of a container, set `MIGRATE_MONGO_TEST_MONGODB_URL` (a replica set, so
 transactions work). To test packages you've already packed, set `MIGRATE_MONGO_PACKAGE_VERSION` and
 `MIGRATE_MONGO_PACKAGE_FEED`. [PLAN.md](PLAN.md) describes the design.

@@ -51,7 +51,8 @@ public sealed class TunnelEnvironment : IAsyncLifetime
 
         _bastionImage = new ImageFromDockerfileBuilder()
             .WithDockerfileDirectory(Path.Combine(AppContext.BaseDirectory, "Tunnel"))
-            .WithName("migrate-mongo-it-bastion:latest")
+            // A tag of its own: each target framework's tests build this image at the same time and delete it afterwards.
+            .WithName($"migrate-mongo-it-bastion:{Guid.NewGuid():N}")
             .WithCleanUp(true)
             .Build();
 
