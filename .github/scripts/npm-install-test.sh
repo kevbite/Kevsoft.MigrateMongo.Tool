@@ -30,6 +30,7 @@ mkdir "$directory"
 # override where the manager reads it: package.json "resolutions" for Yarn, pnpm-workspace.yaml "overrides" for pnpm
 # (pnpm 11 and later ignore the "pnpm" field in package.json; JSON is YAML).
 write_package_json() {
+  # shellcheck disable=SC2016 # the single-quoted program is JavaScript, with its own ${...}
   for tarball in "$tarballs"/kevsoft-migrate-mongo-*.tgz; do
     name=$(tar -xOzf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
     echo "$name $(basename "$tarball")"
