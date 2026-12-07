@@ -20,6 +20,20 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
+  # actionlint checks the workflows' syntax, expressions and types, and runs shellcheck on their scripts.
+  # .github/actionlint.yaml lists what it reports that GitHub supports but it doesn't know yet.
+  actionlint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
   build:
     name: Build & unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -308,7 +322,7 @@ jobs:
             fi
           done
           cp scripts/install.sh scripts/install.ps1 release/
-          (cd release && sha256sum * > SHA256SUMS)
+          (cd release && sha256sum -- * > SHA256SUMS)
           ls -la release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -586,7 +600,9 @@ jobs:
 
       - name: Use the CI packages
         run: |
-          version=$(ls artifacts/packages/Kevsoft.MigrateMongo.Runner.*.nupkg | sed -E 's/.*Kevsoft\.MigrateMongo\.Runner\.(.*)\.nupkg/\1/')
+          runner=(artifacts/packages/Kevsoft.MigrateMongo.Runner.*.nupkg)
+          version=$(basename "${runner[0]}" .nupkg)
+          version=${version#Kevsoft.MigrateMongo.Runner.}
           echo "Testing packages version $version"
           echo "MIGRATE_MONGO_PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
           echo "MIGRATE_MONGO_PACKAGE_FEED=$GITHUB_WORKSPACE/artifacts/packages" >> "$GITHUB_ENV"
@@ -748,7 +764,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [build, driver-compat, aot, packages, integration, smoke, release-assets, install-script, docker, npm, npm-install]
+    needs: [actionlint, build, driver-compat, aot, packages, integration, smoke, release-assets, install-script, docker, npm, npm-install]
     steps:
       - name: Check all jobs passed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
