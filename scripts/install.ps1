@@ -60,7 +60,9 @@ if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\migr
 function Get-Asset([string]$Name, [string]$Destination) {
     $source = "$DownloadUrl/$Name"
     if ($source -match '^https?://') {
-        $request = @{ Uri = $source; OutFile = $Destination; UseBasicParsing = $true; PassThru = $true }
+        # Not -OutFile: the response is needed for where the redirects ended, and Windows PowerShell 5.1 leaves the file
+        # empty when -OutFile is used with -PassThru. The body is written from the response once that's been checked.
+        $request = @{ Uri = $source; UseBasicParsing = $true }
         $sslProtocol = (Get-Command Invoke-WebRequest).Parameters['SslProtocol']
         if ($sslProtocol) {
             $request.SslProtocol = if ([Enum]::IsDefined($sslProtocol.ParameterType, 'Tls13')) { 'Tls12, Tls13' } else { 'Tls12' }
@@ -68,10 +70,11 @@ function Get-Asset([string]$Name, [string]$Destination) {
         $response = Invoke-WebRequest @request
         # Where the redirects ended: PowerShell 7 won't follow one from HTTPS to HTTP, Windows PowerShell has no option.
         $final = if ($response.BaseResponse.ResponseUri) { $response.BaseResponse.ResponseUri } else { $response.BaseResponse.RequestMessage.RequestUri }
-        if ($final -and $final.Scheme -ne 'https' -and -not (Test-LocalHttp $final.AbsoluteUri)) {
-            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        if (-not $final) { throw "migrate-mongo install: couldn't tell where the download of $source ended up" }
+        if ($final.Scheme -ne 'https' -and -not (Test-LocalHttp $final.AbsoluteUri)) {
             throw "migrate-mongo install: $source redirected to $final, which isn't HTTPS"
         }
+        [IO.File]::WriteAllBytes($Destination, $response.RawContentStream.ToArray())
     } else {
         Copy-Item -LiteralPath (($source -replace '^file:///?', '') -replace '/', '\') -Destination $Destination
     }
