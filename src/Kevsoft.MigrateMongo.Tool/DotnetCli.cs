@@ -9,7 +9,7 @@ internal sealed class DotnetCli(ToolEnvironment environment, ToolOutput output)
     public async Task BuildAsync(string projectFile, string workingDir, CancellationToken cancellationToken)
     {
         var started = environment.Time.GetTimestamp();
-        var result = await ProcessRunner.RunAsync(
+        var result = await environment.Processes.RunAsync(
             ProcessRunner.DotnetHost,
             ["build", projectFile, "-nologo", "-v", "q", "-clp:NoSummary"],
             workingDir,
@@ -25,7 +25,7 @@ internal sealed class DotnetCli(ToolEnvironment environment, ToolOutput output)
             $"Built {environment.Relative(projectFile)} ({environment.Time.GetElapsedTime(started).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s)");
     }
 
-    public static async Task<string> GetTargetPathAsync(string projectFile, string workingDir, CancellationToken cancellationToken)
+    public async Task<string> GetTargetPathAsync(string projectFile, string workingDir, CancellationToken cancellationToken)
     {
         var targetPath = await GetProjectPropertyAsync(projectFile, "TargetPath", workingDir, cancellationToken);
         if (!File.Exists(targetPath))
@@ -36,9 +36,9 @@ internal sealed class DotnetCli(ToolEnvironment environment, ToolOutput output)
         return targetPath;
     }
 
-    public static async Task<string> GetProjectPropertyAsync(string projectFile, string property, string workingDir, CancellationToken cancellationToken)
+    public async Task<string> GetProjectPropertyAsync(string projectFile, string property, string workingDir, CancellationToken cancellationToken)
     {
-        var result = await ProcessRunner.RunAsync(
+        var result = await environment.Processes.RunAsync(
             ProcessRunner.DotnetHost,
             ["msbuild", projectFile, "-nologo", $"-getProperty:{property}"],
             workingDir,

@@ -56,7 +56,7 @@ internal sealed class CollectionHarness(IntegrationEnvironment environment) : IA
     public Task<CommandResult> PlanAsync(CollectionDescriptor collection, Action<EngineOptions>? options = null, CommandArguments? arguments = null) =>
         RunAsync("plan", [collection], options, arguments);
 
-    public Task<CommandResult> RunAsync(
+    public async Task<CommandResult> RunAsync(
         string command,
         IEnumerable<CollectionDescriptor> collections,
         Action<EngineOptions>? options = null,
@@ -72,7 +72,9 @@ internal sealed class CollectionHarness(IntegrationEnvironment environment) : IA
         options?.Invoke(engineOptions);
         var backend = MongoDriverBackend.Create(client ?? environment.Client, DatabaseName, "_migrations", new NoServices(), NullLoggerFactory.Instance);
         var engine = new MigrationEngine(backend.Store, backend.Executor, [], engineOptions, new Sink(Events), collections: collections);
-        return engine.ExecuteAsync(command, arguments ?? new CommandArguments(), cancellationToken);
+        // The test's token as well as the caller's, so a cancelled or timed-out test run stops the engine.
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, TestContext.Current.CancellationToken);
+        return await engine.ExecuteAsync(command, arguments ?? new CommandArguments(), cancel.Token);
     }
 
     /// <summary>

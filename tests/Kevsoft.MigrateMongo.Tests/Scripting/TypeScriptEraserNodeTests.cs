@@ -8,8 +8,9 @@ namespace Kevsoft.MigrateMongo.Tests.Scripting;
 
 /// <summary>
 /// Compares <see cref="TypeScriptEraser"/> with Node.js's own type stripping (<c>module.stripTypeScriptTypes</c>, Node 22.15+ and 24+),
-/// an independent implementation that also replaces types with spaces, so the outputs should match exactly. Skipped
-/// when Node.js (with type stripping) isn't installed.
+/// an independent implementation that also replaces types with spaces, so the outputs should match exactly, and both
+/// should refuse the same TypeScript. Skipped when Node.js (with type stripping) isn't installed, except on CI (the
+/// <c>CI</c> environment variable is set), which installs it: there a missing Node.js fails the tests.
 /// </summary>
 public sealed class TypeScriptEraserNodeTests
 {
@@ -77,6 +78,10 @@ public sealed class TypeScriptEraserNodeTests
         "function f(){ throw <\nT>(x: T) => x; }",
         "function* g(){ yield <\nT>(x: T) => x; }",
         "const x = async <\nT>(x: T) => x;",
+        // Generic arrow functions with untyped parameters, which could also be read as a cast of the parameter list
+        "const f = <T>(x) => x;",
+        "const f = <T>(x, y) => { return [x, y]; };",
+        "const f = <T>() => 1;",
         "const x = async <T\n>(x: T) => x;",
         "const x = <\nT>(x: T) => x;",
         "const x = <\nT>(x: T): T => x;",
@@ -194,6 +199,7 @@ public sealed class TypeScriptEraserNodeTests
         "class C { x: number\n ['a'] }",
         "class C { handler = (e: Event): void => {}; }",
         "const C = class<T> implements I { x: T; };",
+        "let x = class extends class extends Object {} {};",
         // Modules
         "import type A from 'a';",
         "import type { A, B } from 'a';",
@@ -271,37 +277,173 @@ public sealed class TypeScriptEraserNodeTests
         "let x: number;\u2028let y: string;",
     ];
 
+    /// <summary>
+    /// TypeScript that generates code (enums, namespaces with values, parameter properties, <c>import x = ...</c>,
+    /// <c>export =</c>), or whose meaning erasing could change (<c>&lt;T&gt;expr</c>), and plain syntax errors: Node.js and
+    /// we both refuse it. Each was checked against Node.js 24.
+    /// </summary>
+    public static readonly string[] MustReject =
+    [
+        // Enums
+        "enum Color { Red, Green }",
+        "const enum E { A = 1 }",
+        "export enum E { A }",
+        // Namespaces with values, and the old `module Foo` form
+        "namespace N { export const a = 1; }",
+        "namespace N { const a = 1; }",
+        "namespace A.B { export const x = 1; }",
+        "export namespace N { export function f() {} }",
+        "module Foo { }",
+        "module Foo { export const a = 1; }",
+        "declare module Foo { }",
+        // Parameter properties, and parameter modifiers anywhere else
+        "class C { constructor(public a: number) {} }",
+        "class C { constructor(private readonly a: number) {} }",
+        "class C { constructor(readonly a: number) {} }",
+        "class C { constructor(protected a?: number) {} }",
+        "class C { constructor(override a: number) {} }",
+        "abstract class C { constructor(public a: number) {} }",
+        "class C { constructor(public a: number); constructor(a: any) {} }",
+        "function f(public a: number) {}",
+        "class C { m(private a: number) {} }",
+        // Angle-bracket type assertions
+        "const u = <User>value;",
+        "const u = <any>{ name: 'a' };",
+        "const n = <number><unknown>x;",
+        "let a = <T,>(x) => x; let b = <T>x;",
+        "const v = <T>(x + 1);",
+        "const v = <T>(x) + 1;",
+        // import x = ... and export =
+        "import x = require('x');",
+        "import A = N.B;",
+        "export import A = N.B;",
+        "export = foo;",
+        // Syntax errors
+        "let x: number = ;",
+        "type A = ;",
+        // ... including in the body of a generic arrow function with untyped parameters
+        "const f = <T>(x) => {\n  const y = 1 +;\n}",
+        "const f = <T>() => {\n  const y = 1 +;\n}",
+        "const f = <T>(x) => 1 +;",
+        "const f = <T>(x, y) => x +;",
+    ];
+
+    /// <summary>
+    /// Where we deliberately differ from Node.js. Each case says what we do (<c>error: </c> and the start of the message
+    /// when we refuse it) and why. The test checks we still do it and Node.js still doesn't, so a Node.js release that
+    /// closes a difference is noticed (move the case to <see cref="Corpus"/> or <see cref="MustReject"/>).
+    /// </summary>
+    public static readonly (string Source, string Ours, string Why)[] Differences =
+    [
+        ("let done\n!done && (flag = 'ran')",
+         "let done\n!done && (flag = 'ran')",
+         "Node.js reads the ! as a definite assignment and fails; TypeScript only does on the same line, so the ! stays."),
+        ("const x = async <T>\n(x: T) => x;",
+         "const x = async (  \n x   ) => x;",
+         "Node.js leaves `async` then a line break before the parameters, which isn't valid JavaScript; we move the ( up."),
+        ("class C extends B<<T>() => T> {}",
+         "class C extends B             {}",
+         "Type arguments starting <<, valid TypeScript that Node.js fails to read."),
+        ("@dec class C {}",
+         "error: test.ts:1:1: Decorators aren't supported.",
+         "Node.js passes decorators through, but neither V8 nor Jint can run them; we say so where they are."),
+        ("class C { m(@inject x: number) {} }",
+         "error: test.ts:1:13: Decorators aren't supported.",
+         "As above, for a parameter decorator."),
+    ];
+
     [Fact]
     public async Task Erasing_matches_node()
     {
-        var node = await StripWithNode(Corpus);
-        Assert.SkipWhen(node is null, "Node.js with module.stripTypeScriptTypes (22.15+ or 24+) isn't installed.");
+        var node = await StripWithNodeOrSkip(Corpus);
 
         var mismatches = new List<string>();
         for (var i = 0; i < Corpus.Length; i++)
         {
-            var expected = node![i];
-            string actual;
-            try
+            var actual = Erase(Corpus[i]);
+            if (actual != node[i])
             {
-                actual = TypeScriptEraser.Erase(Corpus[i], "test.ts");
-            }
-            catch (ScriptException e)
-            {
-                actual = "error: " + e.Message;
-            }
-
-            if (actual != expected)
-            {
-                mismatches.Add($"{JsonSerializer.Serialize(Corpus[i])}\n  node: {JsonSerializer.Serialize(expected)}\n  ours: {JsonSerializer.Serialize(actual)}");
+                mismatches.Add($"{JsonSerializer.Serialize(Corpus[i])}\n  node: {JsonSerializer.Serialize(node[i])}\n  ours: {JsonSerializer.Serialize(actual)}");
             }
         }
 
         mismatches.ShouldBeEmpty(string.Join("\n", mismatches));
     }
 
-    /// <summary>Node.js's output for each source (or <c>error: ...</c>), or null when Node.js can't strip types.</summary>
-    private static async Task<string[]?> StripWithNode(string[] sources)
+    [Fact]
+    public async Task What_node_refuses_we_refuse()
+    {
+        var node = await StripWithNodeOrSkip(MustReject);
+
+        var mismatches = new List<string>();
+        for (var i = 0; i < MustReject.Length; i++)
+        {
+            var actual = Erase(MustReject[i]);
+            if (!node[i].StartsWith("error: ", StringComparison.Ordinal) || !actual.StartsWith("error: ", StringComparison.Ordinal))
+            {
+                mismatches.Add($"{JsonSerializer.Serialize(MustReject[i])}\n  node: {JsonSerializer.Serialize(node[i])}\n  ours: {JsonSerializer.Serialize(actual)}");
+            }
+        }
+
+        mismatches.ShouldBeEmpty(string.Join("\n", mismatches));
+    }
+
+    [Fact]
+    public async Task The_deliberate_differences_still_hold()
+    {
+        var node = await StripWithNodeOrSkip(Differences.Select(d => d.Source).ToArray());
+
+        var mismatches = new List<string>();
+        for (var i = 0; i < Differences.Length; i++)
+        {
+            var (source, ours, why) = Differences[i];
+            var actual = Erase(source);
+            if (!actual.StartsWith(ours, StringComparison.Ordinal) || (ours.StartsWith("error: ", StringComparison.Ordinal) != actual.StartsWith("error: ", StringComparison.Ordinal)))
+            {
+                mismatches.Add($"{JsonSerializer.Serialize(source)} ({why})\n  expected: {JsonSerializer.Serialize(ours)}\n  ours: {JsonSerializer.Serialize(actual)}");
+            }
+            else if (node[i] == actual || (node[i].StartsWith("error: ", StringComparison.Ordinal) && actual.StartsWith("error: ", StringComparison.Ordinal)))
+            {
+                mismatches.Add($"{JsonSerializer.Serialize(source)}: Node.js now agrees with us ({JsonSerializer.Serialize(node[i])}); it's no longer a difference.");
+            }
+        }
+
+        mismatches.ShouldBeEmpty(string.Join("\n", mismatches));
+    }
+
+    private static string Erase(string source)
+    {
+        try
+        {
+            return TypeScriptEraser.Erase(source, "test.ts");
+        }
+        catch (ScriptException e)
+        {
+            return "error: " + e.Message;
+        }
+    }
+
+    /// <summary>
+    /// Node.js's output for each source (or <c>error: </c> and its message). Skips the test when Node.js can't strip
+    /// types, unless the <c>CI</c> environment variable is set: CI installs Node.js so that these tests run.
+    /// </summary>
+    private static async Task<string[]> StripWithNodeOrSkip(string[] sources)
+    {
+        var (results, problem) = await StripWithNode(sources);
+        if (results is not null)
+        {
+            return results;
+        }
+
+        var ci = Environment.GetEnvironmentVariable("CI");
+        Assert.False(
+            !string.IsNullOrEmpty(ci) && !ci.Equals("false", StringComparison.OrdinalIgnoreCase),
+            $"The CI environment variable is set, and CI must run the Node.js comparison, but {problem}");
+        Assert.Skip($"{problem} (it's needed for the Node.js comparison).");
+        return [];
+    }
+
+    private static async Task<(string[]? Results, string Problem)> StripWithNode(string[] sources)
     {
         var start = new ProcessStartInfo("node", ["--no-warnings", "-e", Script])
         {
@@ -316,31 +458,39 @@ public sealed class TypeScriptEraserNodeTests
         {
             process = Process.Start(start);
         }
-        catch (Win32Exception)
+        catch (Win32Exception e)
         {
-            return null;
+            return (null, $"Node.js couldn't be started: {e.Message}");
         }
 
         using (process)
         {
             if (process is null)
             {
-                return null;
+                return (null, "Node.js couldn't be started.");
             }
 
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(sources));
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(sources).AsMemory(), cancellationToken);
             process.StandardInput.Close();
-            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var error = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+            if (process.ExitCode == 2)
+            {
+                return (null, "Node.js has no module.stripTypeScriptTypes (22.15+ or 24+ has).");
+            }
+
             if (process.ExitCode != 0)
             {
-                return null;
+                return (null, $"Node.js failed (exit code {process.ExitCode}): {await error}");
             }
 
-            using var json = JsonDocument.Parse(output);
-            return json.RootElement.EnumerateArray()
+            using var json = JsonDocument.Parse(await output);
+            var results = json.RootElement.EnumerateArray()
                 .Select(r => r.TryGetProperty("output", out var o) ? o.GetString()! : "error: " + r.GetProperty("error").GetString())
                 .ToArray();
+            return (results, "");
         }
     }
 }

@@ -17,7 +17,7 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
             await store.SaveStateAsync(new StoredMigrationState
             {
                 Id = "20260101000001",
@@ -29,19 +29,19 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                     Committed = true,
                     Operations = [new OperationRecord { Kind = "insertMany", Collection = "large", Label = "seed" }],
                 },
-            }, null, CancellationToken.None);
+            }, null, TestContext.Current.CancellationToken);
 
-            var statusState = (await store.GetStatesAsync(CancellationToken.None)).Single();
+            var statusState = (await store.GetStatesAsync(TestContext.Current.CancellationToken)).Single();
             statusState.Output!.Committed.ShouldBe(true);
             statusState.Output.Operations.ShouldBeNull();
 
-            var showState = (await store.GetStatesAsync(CancellationToken.None, includeOperations: true)).Single();
+            var showState = (await store.GetStatesAsync(TestContext.Current.CancellationToken, includeOperations: true)).Single();
             showState.Output!.Operations!.Select(o => (o.Kind, o.Collection, o.Label))
                 .ShouldBe([("insertMany", "large", "seed")]);
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -57,7 +57,7 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
             { "acquiredAt", DateTime.UtcNow },
             { "expiresAt", DateTime.UtcNow.AddMinutes(10) },
             { "heartbeatAt", DateTime.UtcNow },
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await workspace.RunAsync("up");
         up.ExitCode.ShouldBe(3, up.ToString());
@@ -81,20 +81,20 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("first", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            (await store.RenewLockAsync("first", TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldBeTrue();
-            (await store.TryAcquireLockAsync("second", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldBeNull();
-            await store.ReleaseLockAsync("first", CancellationToken.None);
-            (await store.GetLockAsync(CancellationToken.None)).ShouldBeNull();
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("first", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            (await store.RenewLockAsync("first", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldBeTrue();
+            (await store.TryAcquireLockAsync("second", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldBeNull();
+            await store.ReleaseLockAsync("first", TestContext.Current.CancellationToken);
+            (await store.GetLockAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
 
-            (await store.TryAcquireLockAsync("second", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            (await store.DeleteLockAsync(onlyIfExpired: false, CancellationToken.None)).ShouldBeTrue();
-            (await database.GetCollection<BsonDocument>("_migrations.lock").Find(FilterDefinition<BsonDocument>.Empty).ToListAsync()).ShouldBeEmpty();
+            (await store.TryAcquireLockAsync("second", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            (await store.DeleteLockAsync(onlyIfExpired: false, TestContext.Current.CancellationToken)).ShouldBeTrue();
+            (await database.GetCollection<BsonDocument>("_migrations.lock").Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ShouldBeEmpty();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -106,20 +106,20 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("stale-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            (await store.DeleteLockAsync(onlyIfExpired: false, CancellationToken.None)).ShouldBeTrue();
-            (await store.TryAcquireLockAsync("current-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("stale-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            (await store.DeleteLockAsync(onlyIfExpired: false, TestContext.Current.CancellationToken)).ShouldBeTrue();
+            (await store.TryAcquireLockAsync("current-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
 
-            var session = await environment.Client.StartSessionAsync();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using var scope = new MongoExecutionScope(session);
 
-            (await store.FenceLockAsync("stale-owner", scope, CancellationToken.None)).ShouldBeFalse();
+            (await store.FenceLockAsync("stale-owner", scope, TestContext.Current.CancellationToken)).ShouldBeFalse();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -131,21 +131,19 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("expired-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(
-                new BsonDocument("runId", "expired-owner"),
-                new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))));
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("expired-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(new BsonDocument("runId", "expired-owner"), new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))), cancellationToken: TestContext.Current.CancellationToken);
 
-            var session = await environment.Client.StartSessionAsync();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using var scope = new MongoExecutionScope(session);
 
-            (await store.FenceLockAsync("expired-owner", scope, CancellationToken.None)).ShouldBeFalse();
+            (await store.FenceLockAsync("expired-owner", scope, TestContext.Current.CancellationToken)).ShouldBeFalse();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -157,34 +155,34 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("current-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("current-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
 
-            var session = await environment.Client.StartSessionAsync();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using (var scope = new MongoExecutionScope(session))
             {
-                (await store.FenceLockAsync("current-owner", scope, CancellationToken.None)).ShouldBeTrue();
+                (await store.FenceLockAsync("current-owner", scope, TestContext.Current.CancellationToken)).ShouldBeTrue();
                 await store.SaveStateAsync(new StoredMigrationState
                 {
                     Id = "20260101000001",
                     State = MigrationStates.Applied,
                     RunId = "current-owner",
                     Batch = 1,
-                }, scope, CancellationToken.None);
-                await scope.CommitAsync(CancellationToken.None);
+                }, scope, TestContext.Current.CancellationToken);
+                await scope.CommitAsync(TestContext.Current.CancellationToken);
             }
 
             var saved = await database.GetCollection<BsonDocument>("_migrations")
                 .Find(new BsonDocument("_id", "20260101000001"))
-                .SingleAsync();
+                .SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
             saved["runId"].AsString.ShouldBe("current-owner");
-            (await database.GetCollection<BsonDocument>("_migrations.lock").Find(new BsonDocument("_id", "fence")).SingleAsync())
+            (await database.GetCollection<BsonDocument>("_migrations.lock").Find(new BsonDocument("_id", "fence")).SingleAsync(cancellationToken: TestContext.Current.CancellationToken))
                 .Contains("fencedAt").ShouldBeTrue();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -196,13 +194,11 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(
-                new BsonDocument("_id", "lock"),
-                new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))));
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(new BsonDocument("_id", "lock"), new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))), cancellationToken: TestContext.Current.CancellationToken);
 
-            var session = await environment.Client.StartSessionAsync();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using (var scope = new MongoExecutionScope(session))
             {
@@ -212,20 +208,20 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                     State = MigrationStates.Applied,
                     RunId = "owner",
                     Batch = 1,
-                }, scope, CancellationToken.None);
+                }, scope, TestContext.Current.CancellationToken);
 
-                (await store.RenewLockAsync("owner", TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldBeTrue();
-                (await store.FenceLockAsync("owner", scope, CancellationToken.None)).ShouldBeTrue();
-                await scope.CommitAsync(CancellationToken.None);
+                (await store.RenewLockAsync("owner", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldBeTrue();
+                (await store.FenceLockAsync("owner", scope, TestContext.Current.CancellationToken)).ShouldBeTrue();
+                await scope.CommitAsync(TestContext.Current.CancellationToken);
             }
 
             var saved = await database.GetCollection<BsonDocument>("_migrations")
-                .Find(new BsonDocument("_id", "20260101000001")).SingleAsync();
+                .Find(new BsonDocument("_id", "20260101000001")).SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
             saved["runId"].AsString.ShouldBe("owner");
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -239,9 +235,9 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("old-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            var session = await environment.Client.StartSessionAsync();
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("old-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using (var scope = new MongoExecutionScope(session))
             {
@@ -251,28 +247,26 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                     State = MigrationStates.Applied,
                     RunId = "old-owner",
                     Batch = 1,
-                }, scope, CancellationToken.None);
+                }, scope, TestContext.Current.CancellationToken);
 
                 if (forceUnlock)
                 {
-                    (await store.DeleteLockAsync(onlyIfExpired: false, CancellationToken.None)).ShouldBeTrue();
+                    (await store.DeleteLockAsync(onlyIfExpired: false, TestContext.Current.CancellationToken)).ShouldBeTrue();
                 }
                 else
                 {
-                    await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(
-                        new BsonDocument("_id", "lock"),
-                        new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))));
-                    (await store.TryAcquireLockAsync("new-owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
+                    await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(new BsonDocument("_id", "lock"), new BsonDocument("$set", new BsonDocument("expiresAt", DateTime.UtcNow.AddMinutes(-1))), cancellationToken: TestContext.Current.CancellationToken);
+                    (await store.TryAcquireLockAsync("new-owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
                 }
 
-                (await store.FenceLockAsync("old-owner", scope, CancellationToken.None)).ShouldBeFalse();
+                (await store.FenceLockAsync("old-owner", scope, TestContext.Current.CancellationToken)).ShouldBeFalse();
             }
 
-            (await store.GetStatesAsync(CancellationToken.None)).ShouldBeEmpty();
+            (await store.GetStatesAsync(TestContext.Current.CancellationToken)).ShouldBeEmpty();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -284,9 +278,9 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
-            (await store.TryAcquireLockAsync("owner", null, TimeSpan.FromMinutes(1), CancellationToken.None)).ShouldNotBeNull();
-            var session = await environment.Client.StartSessionAsync();
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
+            (await store.TryAcquireLockAsync("owner", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using var scope = new MongoExecutionScope(session);
             await store.SaveStateAsync(new StoredMigrationState
@@ -295,18 +289,16 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                 State = MigrationStates.Applied,
                 RunId = "owner",
                 Batch = 1,
-            }, scope, CancellationToken.None);
+            }, scope, TestContext.Current.CancellationToken);
 
-            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(
-                new BsonDocument("_id", "fence"),
-                new BsonDocument("$set", new BsonDocument("runId", "new-owner")));
+            await database.GetCollection<BsonDocument>("_migrations.lock").UpdateOneAsync(new BsonDocument("_id", "fence"), new BsonDocument("$set", new BsonDocument("runId", "new-owner")), cancellationToken: TestContext.Current.CancellationToken);
 
-            var error = await Should.ThrowAsync<MongoException>(() => store.FenceLockAsync("owner", scope, CancellationToken.None));
+            var error = await Should.ThrowAsync<MongoException>(() => store.FenceLockAsync("owner", scope, TestContext.Current.CancellationToken));
             error.HasErrorLabel("TransientTransactionError").ShouldBeTrue();
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -353,7 +345,7 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -365,21 +357,21 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         try
         {
             var stores = Enumerable.Range(0, 8).Select(_ => new MongoMigrationStore(database, "_migrations")).ToArray();
-            await stores[0].InitializeAsync(CancellationToken.None);
+            await stores[0].InitializeAsync(TestContext.Current.CancellationToken);
 
             var results = await Task.WhenAll(stores.Select((store, index) =>
-                store.TryAcquireLockAsync($"owner-{index}", null, TimeSpan.FromMinutes(1), CancellationToken.None)));
+                store.TryAcquireLockAsync($"owner-{index}", null, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)));
 
             results.Count(result => result is not null).ShouldBe(1);
             var owner = results.Single(result => result is not null)!.RunId;
             var documents = await database.GetCollection<BsonDocument>("_migrations.lock")
-                .Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+                .Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(cancellationToken: TestContext.Current.CancellationToken);
             documents.Single(d => d["_id"] == "lock")["runId"].AsString.ShouldBe(owner);
             documents.Single(d => d["_id"] == "fence")["runId"].AsString.ShouldBe(owner);
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 
@@ -391,7 +383,7 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
         var store = new MongoMigrationStore(database, "_migrations");
         try
         {
-            await store.InitializeAsync(CancellationToken.None);
+            await store.InitializeAsync(TestContext.Current.CancellationToken);
             var original = new StoredMigrationState
             {
                 Id = "20260101000001",
@@ -399,7 +391,7 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                 RunId = "first-run",
                 Batch = 1,
             };
-            await store.SaveStateAsync(original, null, CancellationToken.None);
+            await store.SaveStateAsync(original, null, TestContext.Current.CancellationToken);
 
             var conflict = new StoredMigrationState
             {
@@ -409,15 +401,15 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
                 Batch = 2,
             };
 
-            await Should.ThrowAsync<MongoWriteException>(() => store.SaveStateAsync(conflict, null, CancellationToken.None));
+            await Should.ThrowAsync<MongoWriteException>(() => store.SaveStateAsync(conflict, null, TestContext.Current.CancellationToken));
 
             var saved = await database.GetCollection<BsonDocument>("_migrations")
                 .Find(new BsonDocument("_id", original.Id))
-                .SingleAsync();
+                .SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
             saved["runId"].AsString.ShouldBe("first-run");
             saved["batch"].AsInt32.ShouldBe(1);
 
-            var session = await environment.Client.StartSessionAsync();
+            var session = await environment.Client.StartSessionAsync(cancellationToken: TestContext.Current.CancellationToken);
             session.StartTransaction();
             await using var scope = new MongoExecutionScope(session);
             var transactionalConflict = new StoredMigrationState
@@ -429,11 +421,11 @@ public sealed class ManagementTests(IntegrationEnvironment environment)
             };
 
             await Should.ThrowAsync<MongoWriteException>(() =>
-                store.SaveStateAsync(transactionalConflict, scope, CancellationToken.None));
+                store.SaveStateAsync(transactionalConflict, scope, TestContext.Current.CancellationToken));
         }
         finally
         {
-            await environment.Client.DropDatabaseAsync(databaseName);
+            await environment.Client.DropDatabaseAsync(databaseName, TestContext.Current.CancellationToken);
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Kevsoft.MigrateMongo.Engine;
 using Kevsoft.MigrateMongo.Protocol;
 using Shouldly;
@@ -26,14 +27,17 @@ public sealed class LockLeaseTests
         _time.Advance(by);
     }
 
-    private static async Task EventuallyAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 500 && !condition(); i++)
-        {
-            await Task.Delay(10);
-        }
+    /// <summary>Waits for the heartbeat to finish what the last advance set off and wait on the clock again.</summary>
+    private async Task HeartbeatWaitingAsync() => await _time.WaitForTimersAsync();
 
-        condition().ShouldBeTrue();
+    /// <summary>Waits for the lease to count as lost, after which the heartbeat stops and has no timer to wait for.</summary>
+    private static async Task LostAsync(LockLease lease)
+    {
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var registration = lease.Lost.Register(lost.SetResult);
+
+        // Not a delay: a lease that's never lost fails the test after this long rather than hanging it.
+        await lost.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -45,7 +49,8 @@ public sealed class LockLeaseTests
         for (var i = 1; i <= 3; i++)
         {
             await AdvanceAsync(TimeSpan.FromSeconds(1));
-            await EventuallyAsync(() => _store.Renewals == i);
+            await HeartbeatWaitingAsync();
+            _store.Renewals.ShouldBe(i);
         }
 
         _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
@@ -60,13 +65,14 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _store.Renewals == 1);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
         await AdvanceAsync(TimeSpan.FromMilliseconds(900));
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
 
         await AdvanceAsync(TimeSpan.FromMilliseconds(100));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (no answer within 1s); cancelling.");
     }
@@ -79,9 +85,11 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _sink.Events.Any(e => e.Level == "warning"));
+        await HeartbeatWaitingAsync();
+        _sink.Events.ShouldContain(e => e.Level == "warning");
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
-        await EventuallyAsync(() => _store.Renewals == 2);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(2);
 
         _store.Lock!.ExpiresAt.ShouldBe(Now + Ttl);
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
@@ -96,14 +104,16 @@ public sealed class LockLeaseTests
         await using var disposeLease = lease;
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _store.Renewals == 1);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
-        await EventuallyAsync(() => _store.Renewals == 2);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(2);
         lease.Lost.IsCancellationRequested.ShouldBeFalse();
 
         await AdvanceAsync(TimeSpan.FromMilliseconds(500));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _store.Renewals.ShouldBe(2);
         _store.Lock!.ExpiresAt.ShouldBe(Now + TimeSpan.FromSeconds(1));
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (down); cancelling.");
@@ -118,7 +128,7 @@ public sealed class LockLeaseTests
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
 
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
         _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Lost the migration lock; cancelling.");
     }
 
@@ -159,9 +169,10 @@ public sealed class LockLeaseTests
         lease.Lost.Register(() => throw new InvalidOperationException("callback failed"));
 
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => _store.Renewals == 1);
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
         await AdvanceAsync(TimeSpan.FromSeconds(1));
-        await EventuallyAsync(() => lease.Lost.IsCancellationRequested);
+        await LostAsync(lease);
 
         await Should.NotThrowAsync(async () => await lease.DisposeAsync());
         _store.Lock.ShouldBeNull();
@@ -196,16 +207,16 @@ public sealed class LockLeaseTests
     public async Task Renewals_that_answer_slowly_are_still_sent_a_third_of_the_ttl_apart()
     {
         var sent = new List<TimeSpan>();
-        var answers = new List<TaskCompletionSource<bool>>();
+        var answers = Channel.CreateUnbounded<TaskCompletionSource<bool>>();
         _store.RenewOverride = _ =>
         {
             var answer = new TaskCompletionSource<bool>();
-            lock (answers)
+            lock (sent)
             {
                 sent.Add(_time.GetUtcNow() - ManualTime.Start);
-                answers.Add(answer);
             }
 
+            answers.Writer.TryWrite(answer);
             return answer.Task;
         };
         var lease = await AcquireAsync();
@@ -214,22 +225,17 @@ public sealed class LockLeaseTests
         for (var i = 1; i <= 9; i++)
         {
             // Waiting for the next renewal: 1s after the last was sent, which is 400ms after it was answered.
-            await EventuallyAsync(() => _time.PendingTimers == 1);
-            _time.Advance(i == 1 ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(400));
-            await EventuallyAsync(() => _store.Renewals == i);
+            await AdvanceAsync(i == 1 ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(400));
 
-            // Waiting for the answer, with a timeout; it comes 600ms later.
-            await EventuallyAsync(() => _time.PendingTimers == 1);
-            _time.Advance(TimeSpan.FromMilliseconds(600));
+            // Not a delay: a renewal that's never sent fails the test after this long rather than hanging it.
+            var answer = await answers.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            // Waiting for the answer, with a timeout; it comes 600ms later, and the heartbeat swaps the timeout for
+            // its wait for the next renewal.
+            await AdvanceAsync(TimeSpan.FromMilliseconds(600));
             var created = _time.TimersCreated;
-            TaskCompletionSource<bool> answer;
-            lock (answers)
-            {
-                answer = answers[i - 1];
-            }
-
             answer.SetResult(true);
-            await EventuallyAsync(() => _time.TimersCreated > created && _time.PendingTimers == 1);
+            await _time.WaitForNewTimersAsync(created);
             lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
         }
 

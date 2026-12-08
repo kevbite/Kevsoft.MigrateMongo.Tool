@@ -38,16 +38,37 @@ jobs:
           echo "MIGRATE_MONGO_TEST_DRIVER_VERSION=$version" >> "$GITHUB_ENV"
 
       # One target framework at a time, so the two runs don't compete for containers. Pull requests run net10.0 only.
+      # Each run takes about five minutes: --timeout stops a hang after 20, and 20 failures stop a broken run.
       - name: Integration tests (net10.0)
         env:
           MIGRATE_MONGO_TEST_IMAGE: mongodb/mongodb-atlas-local:latest
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0
+        run: >-
+          dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0
+          --timeout 20m --maximum-failed-tests 20
+          --results-directory artifacts/test-results --results-directory-layout per-module --no-artifact-post-processing
+          --report-trx --report-trx-filename tests.trx
 
       - name: Integration tests (net11.0)
         if: ${{ !cancelled() }}
         env:
           MIGRATE_MONGO_TEST_IMAGE: mongodb/mongodb-atlas-local:latest
-        run: dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net11.0
+        run: >-
+          dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net11.0
+          --timeout 20m --maximum-failed-tests 20
+          --results-directory artifacts/test-results --results-directory-layout per-module --no-artifact-post-processing
+          --report-trx --report-trx-filename tests.trx
+
+      - name: Test summary
+        if: ${{ !cancelled() }}
+        run: dotnet run --file .github/scripts/test-summary.cs -- "Integration tests (Atlas Local latest, newest MongoDB.Driver)" artifacts/test-results
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-integration
+          path: artifacts/test-results
+          if-no-files-found: warn
 
   audit:
     name: Vulnerable packages
