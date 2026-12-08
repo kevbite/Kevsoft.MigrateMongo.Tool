@@ -324,6 +324,7 @@ public sealed class TypeScriptEraserTests
     [InlineData("const f = <T>() => {\n  const y = 1 +;\n}", "test.ts:2:16: Unexpected token ';'")]
     [InlineData("const f = <T>(x) => 1 +;", "test.ts:1:24: Unexpected token ';'")]
     [InlineData("const f = <T>(x, y) => x +;", "test.ts:1:27: Unexpected token ';'")]
+    [InlineData("const f = <T>(x) => { const g = (y: T) => 1 +; }", "test.ts:1:46: Unexpected token ';'")]
     public void A_syntax_error_in_a_generic_arrow_function_with_untyped_parameters_is_reported_where_it_is(string source, string expected)
     {
         var error = Should.Throw<ScriptException>(() => TypeScriptEraser.Erase(source, "test.ts"));
