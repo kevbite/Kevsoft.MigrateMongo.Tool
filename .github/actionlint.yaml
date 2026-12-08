@@ -1,0 +1,6 @@
+# actionlint (CI's lint job) reads this. Each ignore is for something actionlint doesn't know yet that GitHub supports.
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      # concurrency.queue (max keeps every waiting release instead of only the newest) is newer than actionlint 1.7.12.
+      - 'unexpected key "queue" for "concurrency" section'

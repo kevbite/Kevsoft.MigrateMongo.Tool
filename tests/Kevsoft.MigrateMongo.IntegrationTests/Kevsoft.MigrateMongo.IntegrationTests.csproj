@@ -1,15 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- CI runs these on net10.0 for every change; the nightly workflow runs them on net11.0 too. -->
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="Testcontainers" />
     <PackageReference Include="MongoDB.Driver" />
@@ -23,6 +25,11 @@
 
   <ItemGroup>
     <None Include="Tunnel\Dockerfile" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The store contract, run against MongoMigrationStore here and the engine tests' store in the unit test project. -->
+    <Compile Include="..\Shared\MigrationStoreContract.cs" Link="Shared\MigrationStoreContract.cs" />
   </ItemGroup>
 
 </Project>

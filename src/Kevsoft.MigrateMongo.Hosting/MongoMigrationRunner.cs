@@ -84,7 +84,7 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
             return failure;
         }
 
-        var (migrations, collections) = registration.Discover(logger);
+        var (migrations, collections) = await registration.DiscoverAsync(logger, cancellationToken).ConfigureAwait(false);
 
         IMongoClient client;
         MongoClient? ownedClient = null;
@@ -109,7 +109,8 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
             }
             catch (MongoConfigurationException)
             {
-                throw new ConfigException("'mongodb.url' is not a valid MongoDB connection string.");
+                // Validation checks the configured connection string, so this is one a tunnel made.
+                throw new ConfigException($"{nameof(MongoMigrationOptions)}.{nameof(MongoMigrationOptions.ConnectionString)} is not a valid MongoDB connection string (through the tunnel).");
             }
 
             settings.ApplicationName ??= "Kevsoft.MigrateMongo";

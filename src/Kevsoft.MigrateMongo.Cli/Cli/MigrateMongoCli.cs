@@ -164,13 +164,13 @@ internal static class MigrateMongoCli
         var down = new Command("down", "Roll back applied migrations.") { downTo, count, batch, downDryRun, downNoCapture };
         down.Validators.Add(r =>
         {
-            var selected = (r.GetValue(downTo) is not null ? 1 : 0) + (r.GetValue(count) is not null ? 1 : 0) + (r.GetValue(batch) ? 1 : 0);
+            var selected = (r.GetValue(downTo) is not null ? 1 : 0) + (r.GetResult(count) is not null ? 1 : 0) + (r.GetValue(batch) ? 1 : 0);
             if (selected > 1)
             {
                 r.AddError("Use only one of --to, --count or --batch.");
             }
 
-            if (r.GetValue(count) is < 1)
+            if (Converted(r, count) is < 1)
             {
                 r.AddError("--count must be at least 1.");
             }
@@ -212,7 +212,7 @@ internal static class MigrateMongoCli
         var history = new Command("history", "Show the audit log.") { historyId, limit };
         history.Validators.Add(r =>
         {
-            if (r.GetValue(limit) is < 1)
+            if (Converted(r, limit) is < 1)
             {
                 r.AddError("--limit must be at least 1.");
             }
@@ -225,7 +225,7 @@ internal static class MigrateMongoCli
         var show = new Command("show", "Show one migration in detail: its state, results, notes, operations and history.") { showId, showHistory, noStatements };
         show.Validators.Add(r =>
         {
-            if (r.GetValue(showHistory) is < 0)
+            if (Converted(r, showHistory) is < 0)
             {
                 r.AddError("--history can't be negative.");
             }
@@ -233,6 +233,24 @@ internal static class MigrateMongoCli
         Add(show, p => Common(p, "show", new CommandArguments { Id = p.GetValue(showId), Limit = p.GetValue(showHistory), NoStatements = p.GetValue(noStatements) }));
 
         return root;
+    }
+
+    /// <summary>
+    /// An option's value in a command's validator, or null if it wasn't given or isn't a valid value. Validators run
+    /// before the parser converts option values, and GetValue throws for a value it can't convert (<c>--count many</c>);
+    /// the parser then reports that value itself.
+    /// </summary>
+    private static T? Converted<T>(System.CommandLine.Parsing.CommandResult result, Option<T?> option)
+        where T : struct
+    {
+        try
+        {
+            return result.GetValue(option);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static Option<bool> NoCaptureStatementsOption() =>

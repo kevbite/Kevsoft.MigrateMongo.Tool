@@ -35,7 +35,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
 
-        var plan = await mongo.RunAsync("plan", [Orders]);
+        var plan = await mongo.RunAsync("plan", [Orders], cancellationToken: TestContext.Current.CancellationToken);
 
         plan.Collections.ShouldNotBeNull().Select(c => c.Name).ShouldBe(["orders"]);
         (plan.Issues ?? []).ShouldBeEmpty();
@@ -46,7 +46,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
 
-        var plan = await mongo.RunAsync("plan", [Orders], Prune("report"));
+        var plan = await mongo.RunAsync("plan", [Orders], Prune("report"), cancellationToken: TestContext.Current.CancellationToken);
 
         var undeclared = plan.Collections.ShouldNotBeNull().Single(c => c.Kind == "undeclared");
         undeclared.Changes.Select(c => $"{c.Action} {c.Index}: {c.Detail}").ShouldBe([
@@ -56,7 +56,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
         ]);
         plan.Issues.ShouldNotBeNull().Where(i => i.Kind == "undeclaredCollection").Count().ShouldBe(3);
 
-        var up = await mongo.RunAsync("up", [Orders], Prune("report"));
+        var up = await mongo.RunAsync("up", [Orders], Prune("report"), cancellationToken: TestContext.Current.CancellationToken);
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         mongo.CollectionNames().ShouldContain("empty_leftover");
         mongo.CollectionNames().ShouldContain("old_view");
@@ -67,14 +67,14 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
 
-        var plan = await mongo.RunAsync("plan", [Orders], Prune("drop"));
+        var plan = await mongo.RunAsync("plan", [Orders], Prune("drop"), cancellationToken: TestContext.Current.CancellationToken);
         plan.Collections.ShouldNotBeNull().Single(c => c.Kind == "undeclared").Changes.Select(c => $"{c.Action} {c.Index}").ShouldBe([
             "drop-collection empty_leftover",
             "keep full_leftover",
             "drop-view old_view",
         ]);
 
-        var up = await mongo.RunAsync("up", [Orders], Prune("drop"));
+        var up = await mongo.RunAsync("up", [Orders], Prune("drop"), cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         up.Issues.ShouldNotBeNull().ShouldContain(i => i.Message == "full_leftover isn't declared but isn't empty (2 documents), so it isn't dropped.");
@@ -94,7 +94,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
         statement["droppedCollection"]["options"]["viewOn"].AsString.ShouldBe("orders");
         dropped["empty_leftover"]["operations"][0]["indexes"].AsBsonArray.Select(i => i["name"].AsString).ShouldBe(["_id_"]);
 
-        var again = await mongo.RunAsync("plan", [Orders], Prune("drop"));
+        var again = await mongo.RunAsync("plan", [Orders], Prune("drop"), cancellationToken: TestContext.Current.CancellationToken);
         again.Collections.ShouldNotBeNull().Single(c => c.Kind == "undeclared").Changes.Select(c => $"{c.Action} {c.Index}").ShouldBe(["keep full_leftover"]);
     }
 
@@ -105,7 +105,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
 
         // --no-capture-statements turns off the audit trail of ordinary statements, but a drop's record of the definition and
         // indexes it removed is the only way to recreate a pruned view or collection, so it must still be kept.
-        var up = await mongo.RunAsync("up", [Orders], Prune("drop"), new CommandArguments { NoCaptureStatements = true });
+        var up = await mongo.RunAsync("up", [Orders], Prune("drop"), new CommandArguments { NoCaptureStatements = true }, cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
 
@@ -121,10 +121,10 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
 
-        var plan = await mongo.RunAsync("plan", [Orders], Prune("drop", "*_leftover", "old_*"));
+        var plan = await mongo.RunAsync("plan", [Orders], Prune("drop", "*_leftover", "old_*"), cancellationToken: TestContext.Current.CancellationToken);
         plan.Collections.ShouldNotBeNull().ShouldNotContain(c => c.Kind == "undeclared");
 
-        var up = await mongo.RunAsync("up", [Orders], Prune("drop", "*_leftover", "old_*"));
+        var up = await mongo.RunAsync("up", [Orders], Prune("drop", "*_leftover", "old_*"), cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         mongo.CollectionNames().ShouldContain("empty_leftover");
@@ -136,7 +136,7 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
 
-        var up = await mongo.RunAsync("up", [Orders], Prune("drop"), new CommandArguments { Only = "migrations" });
+        var up = await mongo.RunAsync("up", [Orders], Prune("drop"), new CommandArguments { Only = "migrations" }, cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         mongo.CollectionNames().ShouldContain("empty_leftover");
@@ -154,12 +154,12 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
         await mongo.UpAllAsync([customers, joined]);
         // An undeclared, empty collection the declared view reads from through $lookup: an empty collection would be dropped,
         // but a managed view depends on it, so it must be kept.
-        await mongo.Database.CreateCollectionAsync("lookup_orders");
+        await mongo.Database.CreateCollectionAsync("lookup_orders", cancellationToken: TestContext.Current.CancellationToken);
 
-        var plan = await mongo.RunAsync("plan", [customers, joined], Prune("drop"));
+        var plan = await mongo.RunAsync("plan", [customers, joined], Prune("drop"), cancellationToken: TestContext.Current.CancellationToken);
         plan.Collections.ShouldNotBeNull().ShouldNotContain(c => c.Kind == "undeclared");
 
-        var up = await mongo.RunAsync("up", [customers, joined], Prune("drop"));
+        var up = await mongo.RunAsync("up", [customers, joined], Prune("drop"), cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         mongo.CollectionNames().ShouldContain("lookup_orders");
@@ -170,9 +170,8 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = new CollectionHarness(environment);
         // base_things (undeclared, empty) <- mid_view (undeclared view) <- top_view (declared view).
-        await mongo.Database.CreateCollectionAsync("base_things");
-        await mongo.Database.CreateViewAsync<BsonDocument, BsonDocument>("mid_view", "base_things",
-            PipelineDefinition<BsonDocument, BsonDocument>.Create(BsonDocument.Parse("""{ "$match": { "n": 1 } }""")));
+        await mongo.Database.CreateCollectionAsync("base_things", cancellationToken: TestContext.Current.CancellationToken);
+        await mongo.Database.CreateViewAsync<BsonDocument, BsonDocument>("mid_view", "base_things", PipelineDefinition<BsonDocument, BsonDocument>.Create(BsonDocument.Parse("""{ "$match": { "n": 1 } }""")), cancellationToken: TestContext.Current.CancellationToken);
         var top = CollectionHarness.DefineView("top_view", "mid_view", v => v.Pipeline("""[{ "$limit": 5 }]"""));
 
         var up = await mongo.UpAllAsync([top], Prune("drop"));
@@ -189,9 +188,9 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
     {
         await using var mongo = await SeedAsync(environment);
         // Two empty, undeclared collections so there are at least two drops; the cancel fires after the first one.
-        await mongo.Database.CreateCollectionAsync("aaa_leftover");
-        await mongo.Database.CreateCollectionAsync("bbb_leftover");
-        await mongo.Collection("full_leftover").DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
+        await mongo.Database.CreateCollectionAsync("aaa_leftover", cancellationToken: TestContext.Current.CancellationToken);
+        await mongo.Database.CreateCollectionAsync("bbb_leftover", cancellationToken: TestContext.Current.CancellationToken);
+        await mongo.Collection("full_leftover").DeleteManyAsync(FilterDefinition<BsonDocument>.Empty, TestContext.Current.CancellationToken);
         using var cancel = new CancellationTokenSource();
         using var client = mongo.CancellingAfter("drop", cancel);
 
@@ -210,11 +209,10 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
         await using var mongo = await SeedAsync(environment);
         // audit_view is ignored (so kept); audit_source is undeclared and empty, so without dependency protection for ignored
         // views it would be dropped out from under it.
-        await mongo.Database.CreateCollectionAsync("audit_source");
-        await mongo.Database.CreateViewAsync<BsonDocument, BsonDocument>("audit_view", "audit_source",
-            PipelineDefinition<BsonDocument, BsonDocument>.Create(BsonDocument.Parse("""{ "$match": { "n": 1 } }""")));
+        await mongo.Database.CreateCollectionAsync("audit_source", cancellationToken: TestContext.Current.CancellationToken);
+        await mongo.Database.CreateViewAsync<BsonDocument, BsonDocument>("audit_view", "audit_source", PipelineDefinition<BsonDocument, BsonDocument>.Create(BsonDocument.Parse("""{ "$match": { "n": 1 } }""")), cancellationToken: TestContext.Current.CancellationToken);
 
-        var up = await mongo.RunAsync("up", [Orders], Prune("drop", "audit_view"));
+        var up = await mongo.RunAsync("up", [Orders], Prune("drop", "audit_view"), cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.Success, up.Message);
         var names = mongo.CollectionNames();
@@ -233,13 +231,13 @@ public sealed class UndeclaredCollectionTests(IntegrationEnvironment environment
         var withOne = new Dictionary<string, int>();
         using (var client = mongo.Counting(withOne))
         {
-            await mongo.RunAsync("plan", [one], Prune("report"), client: client);
+            await mongo.RunAsync("plan", [one], Prune("report"), client: client, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         var withThree = new Dictionary<string, int>();
         using (var client = mongo.Counting(withThree))
         {
-            await mongo.RunAsync("plan", [one, two, three], Prune("report"), client: client);
+            await mongo.RunAsync("plan", [one, two, three], Prune("report"), client: client, cancellationToken: TestContext.Current.CancellationToken);
         }
 
         // Planning three definitions reads the namespace listing no more times than planning one does: the pass shares a

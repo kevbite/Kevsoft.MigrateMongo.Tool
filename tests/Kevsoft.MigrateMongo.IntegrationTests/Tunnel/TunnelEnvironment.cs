@@ -47,11 +47,12 @@ public sealed class TunnelEnvironment : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _network = new NetworkBuilder().WithName("migrate-mongo-it-" + Guid.NewGuid().ToString("N")[..8]).Build();
-        await _network.CreateAsync();
+        await _network.CreateAsync(TestContext.Current.CancellationToken);
 
         _bastionImage = new ImageFromDockerfileBuilder()
             .WithDockerfileDirectory(Path.Combine(AppContext.BaseDirectory, "Tunnel"))
-            .WithName("migrate-mongo-it-bastion:latest")
+            // A tag of its own: each target framework's tests build this image at the same time and delete it afterwards.
+            .WithName($"migrate-mongo-it-bastion:{Guid.NewGuid():N}")
             .WithCleanUp(true)
             .Build();
 
@@ -63,14 +64,14 @@ public sealed class TunnelEnvironment : IAsyncLifetime
             .WithWaitStrategy(Wait.ForUnixContainer().UntilContainerIsHealthy())
             .Build();
 
-        await Task.WhenAll(_bastionImage.CreateAsync(), _mongo.StartAsync());
+        await Task.WhenAll(_bastionImage.CreateAsync(TestContext.Current.CancellationToken), _mongo.StartAsync(TestContext.Current.CancellationToken));
 
         _bastion = new ContainerBuilder(_bastionImage)
             .WithNetwork(_network)
             .WithPortBinding(22, assignRandomHostPort: true)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Server listening"))
             .Build();
-        await _bastion.StartAsync();
+        await _bastion.StartAsync(TestContext.Current.CancellationToken);
 
         Client = new MongoClient($"mongodb://{_mongo.Hostname}:{_mongo.GetMappedPublicPort(27017)}/?directConnection=true");
 

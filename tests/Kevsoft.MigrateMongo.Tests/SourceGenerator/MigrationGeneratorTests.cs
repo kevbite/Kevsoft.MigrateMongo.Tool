@@ -26,7 +26,7 @@ public sealed class MigrationGeneratorTests
         """;
 
     [Fact]
-    public void Valid_migrations_produce_no_diagnostics_and_are_registered_in_id_order()
+    public async Task Valid_migrations_produce_no_diagnostics_and_are_registered_in_id_order()
     {
         var (diagnostics, assembly) = Run($$"""
             {{Usings}}
@@ -48,7 +48,7 @@ public sealed class MigrationGeneratorTests
             """);
 
         diagnostics.ShouldBeEmpty();
-        var migrations = MigrationRegistry.ForAssembly(assembly!)!.GetMigrations();
+        var migrations = (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Migrations;
         migrations.Select(m => (m.Id, m.Name, m.Origin, m.Transaction)).ShouldBe([
             ("20260101000001", "first", "App.First", TransactionMode.Auto),
             ("20260101000002", "second", "App.Second", TransactionMode.Never),
@@ -57,7 +57,7 @@ public sealed class MigrationGeneratorTests
     }
 
     [Fact]
-    public void Generated_factory_resolves_constructor_dependencies_from_services()
+    public async Task Generated_factory_resolves_constructor_dependencies_from_services()
     {
         var (_, assembly) = Run($$"""
             {{Usings}}
@@ -73,7 +73,7 @@ public sealed class MigrationGeneratorTests
             }
             """);
 
-        var descriptor = MigrationRegistry.ForAssembly(assembly!)!.GetMigrations().Single();
+        var descriptor = (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Migrations.Single();
         var greeterType = assembly!.GetType("App.Greeter")!;
         var greeter = Activator.CreateInstance(greeterType)!;
 
@@ -84,7 +84,7 @@ public sealed class MigrationGeneratorTests
     }
 
     [Fact]
-    public void Records_are_migrations_too()
+    public async Task Records_are_migrations_too()
     {
         var (diagnostics, assembly) = Run($$"""
             {{Usings}}
@@ -105,7 +105,7 @@ public sealed class MigrationGeneratorTests
             """);
 
         diagnostics.ShouldBeEmpty();
-        var migrations = MigrationRegistry.ForAssembly(assembly!)!.GetMigrations();
+        var migrations = (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Migrations;
         migrations.Select(m => (m.Id, m.Name, m.Origin)).ShouldBe([
             ("20260101000001", "positional", "App.Positional"),
             ("20260101000002", "record-class", "App.Plain"),
@@ -114,7 +114,7 @@ public sealed class MigrationGeneratorTests
         // The primary constructor's parameters are resolved from services, not the record's copy constructor.
         var greeterType = assembly!.GetType("App.Greeter")!;
         var greeter = Activator.CreateInstance(greeterType)!;
-        var instance = migrations.First().Create(new Services(new() { [greeterType] = greeter }));
+        var instance = migrations[0].Create(new Services(new() { [greeterType] = greeter }));
         instance.GetType().GetProperty("Greeter")!.GetValue(instance).ShouldBeSameAs(greeter);
     }
 
@@ -391,7 +391,7 @@ public sealed class MigrationGeneratorTests
     }
 
     [Fact]
-    public void Collection_definitions_are_registered_by_name_alongside_migrations()
+    public async Task Collection_definitions_are_registered_by_name_alongside_migrations()
     {
         var (diagnostics, assembly) = Run($$"""
             {{Usings}}
@@ -416,9 +416,8 @@ public sealed class MigrationGeneratorTests
             """);
 
         diagnostics.ShouldBeEmpty();
-        var source = MigrationRegistry.ForAssembly(assembly!)!;
-        source.GetMigrations().ShouldBeEmpty();
-        var collections = source.GetCollections();
+        var (migrations, collections) = await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken);
+        migrations.ShouldBeEmpty();
         collections.Select(c => (c.Name, c.Source, c.Origin)).ShouldBe([("orders", "csharp", "App.Orders"), ("users", "csharp", "App.Users")]);
 
         var greeterType = assembly!.GetType("App.Greeter")!;
@@ -431,7 +430,7 @@ public sealed class MigrationGeneratorTests
     }
 
     [Fact]
-    public void Records_can_be_collection_definitions()
+    public async Task Records_can_be_collection_definitions()
     {
         var (diagnostics, assembly) = Run($$"""
             {{Usings}}
@@ -446,7 +445,7 @@ public sealed class MigrationGeneratorTests
             """);
 
         diagnostics.ShouldBeEmpty();
-        MigrationRegistry.ForAssembly(assembly!)!.GetCollections().Select(c => (c.Name, c.Origin)).ShouldBe([("users", "App.Users")]);
+        (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Collections.Select(c => (c.Name, c.Origin)).ShouldBe([("users", "App.Users")]);
     }
 
     [Theory]
@@ -481,7 +480,7 @@ public sealed class MigrationGeneratorTests
     private const string ViewBody = "public void Define(ViewBuilder<BsonDocument> view) { }";
 
     [Fact]
-    public void View_definitions_are_registered_with_the_collection_they_read_from()
+    public async Task View_definitions_are_registered_with_the_collection_they_read_from()
     {
         var (diagnostics, assembly) = Run($$"""
             {{Usings}}
@@ -497,12 +496,12 @@ public sealed class MigrationGeneratorTests
             """);
 
         diagnostics.ShouldBeEmpty();
-        var collections = MigrationRegistry.ForAssembly(assembly!)!.GetCollections();
+        var collections = (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Collections;
         collections.Select(c => (c.Name, c.Origin, c.ViewOn)).ShouldBe([("open_orders", "App.OpenOrders", "orders"), ("orders", "App.Orders", (string?)null)]);
 
         using var client = new MongoDB.Driver.MongoClient("mongodb://localhost:27017");
         var database = client.GetDatabase("generated");
-        var view = collections.First().Declare(new Services([]), database).View.ShouldNotBeNull();
+        var view = collections[0].Declare(new Services([]), database).View.ShouldNotBeNull();
         (view.ViewOn, view.Pipeline.ShouldHaveSingleItem()).ShouldBe(("orders", MongoDB.Bson.BsonDocument.Parse("""{ "$match": { "status": "open" } }""")));
     }
 
@@ -540,9 +539,9 @@ public sealed class MigrationGeneratorTests
     }
 
     [Fact]
-    public void Checksum_ignores_whitespace_and_comments_but_not_code()
+    public async Task Checksum_ignores_whitespace_and_comments_but_not_code()
     {
-        var original = Checksum("""
+        var original = await Checksum("""
             [Migration("20260101000001", "a")]
             public sealed class A : IMigration
             {
@@ -550,7 +549,7 @@ public sealed class MigrationGeneratorTests
                 public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;
             }
             """);
-        var reformatted = Checksum("""
+        var reformatted = await Checksum("""
             // Explains the migration.
             [Migration("20260101000001", "a")]
             public sealed class A : IMigration {
@@ -560,7 +559,7 @@ public sealed class MigrationGeneratorTests
                 public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask; // down
             }
             """);
-        var changed = Checksum("""
+        var changed = await Checksum("""
             [Migration("20260101000001", "a")]
             public sealed class A : IMigration
             {
@@ -573,11 +572,27 @@ public sealed class MigrationGeneratorTests
         changed.ShouldNotBe(original);
     }
 
-    private static string Checksum(string declaration)
+    [Fact]
+    public async Task Checksum_doesnt_change_with_line_endings_in_multi_line_strings()
+    {
+        const string lf = "[Migration(\"20260101000001\", \"a\")]\npublic sealed class A : IMigration\n{\n" +
+            "    private const string Verbatim = @\"one\ntwo\";\n" +
+            "    private const string Raw = \"\"\"\n        three\n        four\n        \"\"\";\n" +
+            "    private static string Interpolated(int n) => $$\"\"\"\n        {{n}}\n        five\n        \"\"\";\n" +
+            "    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;\n" +
+            "    public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;\n}\n";
+
+        var original = await Checksum(lf);
+
+        (await Checksum(lf.Replace("\n", "\r\n", StringComparison.Ordinal))).ShouldBe(original);
+        (await Checksum(lf.Replace("one\ntwo", "one\n\ntwo", StringComparison.Ordinal))).ShouldNotBe(original);
+    }
+
+    private static async Task<string> Checksum(string declaration)
     {
         var (diagnostics, assembly) = Run(Usings + "namespace App;\n" + declaration);
         diagnostics.ShouldBeEmpty();
-        return MigrationRegistry.ForAssembly(assembly!)!.GetMigrations().Single().Checksum;
+        return (await MigrationRegistry.ForAssembly(assembly!)!.LoadAsync(TestContext.Current.CancellationToken)).Migrations.Single().Checksum;
     }
 
     private static CSharpCompilation CreateCompilation(params SyntaxTree[] trees)

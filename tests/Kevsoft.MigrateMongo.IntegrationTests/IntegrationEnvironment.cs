@@ -36,7 +36,6 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
         "Kevsoft.MigrateMongo.Cli",
         "Kevsoft.MigrateMongo",
         "Kevsoft.MigrateMongo.MongoDriver",
-        "Kevsoft.MigrateMongo.Scripting",
         "Kevsoft.MigrateMongo.Runner",
         "Kevsoft.MigrateMongo.Hosting",
         "Kevsoft.MigrateMongo.Tunnel",
@@ -96,7 +95,7 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
                 .WithPortBinding(27017, assignRandomHostPort: true)
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilContainerIsHealthy())
                 .Build();
-            await _container.StartAsync();
+            await _container.StartAsync(TestContext.Current.CancellationToken);
             url = $"mongodb://{_container.Hostname}:{_container.GetMappedPublicPort(27017)}/?directConnection=true";
         }
 
@@ -106,6 +105,10 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
 
     private async Task PreparePackagesAsync()
     {
+        // Each target framework's tests run in their own process, at the same time, and take turns here: packing builds
+        // the same projects into the same bin and obj folders.
+        await using var turn = await TestProcess.LockAsync(Path.Combine(ArtifactsDirectory, "packages.lock"), TimeSpan.FromMinutes(30), TestContext.Current.CancellationToken);
+
         var version = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_VERSION");
         var feed = Environment.GetEnvironmentVariable("MIGRATE_MONGO_PACKAGE_FEED");
         if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(feed))
@@ -130,7 +133,8 @@ public sealed class IntegrationEnvironment : IAsyncLifetime
         PackageVersion = version;
         PackageFeed = Path.GetFullPath(feed);
 
-        var toolDirectory = Path.Combine(ArtifactsDirectory, "tool", version);
+        // One per target framework: with MIGRATE_MONGO_PACKAGE_VERSION set, they all install the same version.
+        var toolDirectory = Path.Combine(ArtifactsDirectory, "tool", version, TestProcess.TargetFramework);
         if (Directory.Exists(toolDirectory))
         {
             Directory.Delete(toolDirectory, recursive: true);
@@ -249,7 +253,10 @@ internal static class ProcessHelper
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var cts = new CancellationTokenSource(timeout);
+        // The test's token too, so a cancelled or timed-out test run (dotnet test --timeout) ends the process instead of
+        // waiting for it.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(timeout);
         try
         {
             await process.WaitForExitAsync(cts.Token);
@@ -257,6 +264,7 @@ internal static class ProcessHelper
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
             throw new TimeoutException($"{fileName} {string.Join(' ', arguments)} didn't finish within {timeout}.{System.Environment.NewLine}{await output}{await error}");
         }
 

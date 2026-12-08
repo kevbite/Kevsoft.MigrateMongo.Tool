@@ -23,15 +23,43 @@ public sealed class ArchitectureTests
     private const string Scripting = "Kevsoft.MigrateMongo.Scripting";
     private const string Tool = "Kevsoft.MigrateMongo.Tool";
     private const string Tunnel = "Kevsoft.MigrateMongo.Tunnel";
+    private const string Templates = "Kevsoft.MigrateMongo.Templates";
+    private const string Tests = "Kevsoft.MigrateMongo.Tests";
 
-    private static readonly Dictionary<string, Project> Projects = LoadProjects();
+    private static readonly Dictionary<string, Project> Projects = LoadProjects("src");
+
+    private static readonly Dictionary<string, Project> TestProjects = LoadProjects("tests");
 
     [Fact]
     public void The_projects_are_found() =>
         Projects.Keys.ShouldBe(
             [Engine, Abstractions, Aws, Cli, Contracts, Hosting, MongoDriver, Runner, Scripting, Tool, Tunnel,
-             "Kevsoft.MigrateMongo.SourceGenerator", "Kevsoft.MigrateMongo.Templates"],
+             "Kevsoft.MigrateMongo.SourceGenerator", Templates],
             ignoreOrder: true);
+
+    /// <summary>
+    /// The packages a release publishes (it pushes whatever <c>dotnet pack</c> makes). Adding one is a decision: list
+    /// it in wiki/reference/Packages.md and in the integration tests' local feed too.
+    /// </summary>
+    [Fact]
+    public void Only_these_projects_are_packages() =>
+        Projects.Values.Where(p => p.IsPackable).Select(p => p.Name).ShouldBe(
+            [Engine, Abstractions, Aws, Cli, Contracts, Hosting, MongoDriver, Runner, Tool, Tunnel, Templates],
+            ignoreOrder: true);
+
+    /// <summary>
+    /// Scripting is internal to the tool: it ships inside the tool's packages, Native AOT binaries and Docker images and
+    /// is never published on its own, so nothing but the tool (and its tests) can reference it.
+    /// </summary>
+    [Fact]
+    public void Scripting_is_internal_to_the_tool()
+    {
+        Projects[Scripting].IsPackable.ShouldBeFalse();
+        Projects.Values.Concat(TestProjects.Values)
+            .Where(p => p.ProjectReferences.Contains(Scripting))
+            .Select(p => p.Name)
+            .ShouldBe([Tool, Tests], ignoreOrder: true);
+    }
 
     [Fact]
     public void Contracts_has_no_dependencies()
@@ -62,7 +90,8 @@ public sealed class ArchitectureTests
 
     /// <summary>Each third-party package is referenced by the project that wraps it, and nothing else.</summary>
     [Theory]
-    [InlineData("MongoDB.Driver", new[] { Abstractions, MongoDriver })]
+    // The tool references the driver only to pin the newer version it ships with (ToolMongoDriverVersion).
+    [InlineData("MongoDB.Driver", new[] { Abstractions, MongoDriver, Tool })]
     [InlineData("MongoDB.Driver.Authentication.AWS", new[] { Aws })]
     [InlineData("Jint", new[] { Scripting })]
     [InlineData("SSH.NET", new[] { Tunnel })]
@@ -155,20 +184,22 @@ public sealed class ArchitectureTests
         return closure;
     }
 
-    private static Dictionary<string, Project> LoadProjects() =>
-        Directory.GetDirectories(Path.Combine(RepositoryRoot.Path, "src"))
+    private static Dictionary<string, Project> LoadProjects(string folder) =>
+        Directory.GetDirectories(Path.Combine(RepositoryRoot.Path, folder))
             .Select(directory => Path.Combine(directory, Path.GetFileName(directory) + ".csproj"))
             .Where(File.Exists)
             .Select(Project.Load)
             .ToDictionary(p => p.Name, StringComparer.Ordinal);
 
-    private sealed record Project(string Name, IReadOnlyList<string> ProjectReferences, IReadOnlyList<string> PackageReferences)
+    private sealed record Project(string Name, bool IsPackable, IReadOnlyList<string> ProjectReferences, IReadOnlyList<string> PackageReferences)
     {
         public static Project Load(string path)
         {
             var project = XDocument.Load(path);
             return new Project(
                 Path.GetFileNameWithoutExtension(path),
+                // Directory.Build.props makes every project unpackable unless its project file says otherwise.
+                project.Descendants("IsPackable").LastOrDefault()?.Value == "true",
                 // The source generator is referenced as an analyzer, not as an assembly or a package dependency.
                 project.Descendants("ProjectReference")
                     .Where(r => (string?)r.Attribute("ReferenceOutputAssembly") != "false")

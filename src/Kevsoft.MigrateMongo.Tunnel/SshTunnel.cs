@@ -53,55 +53,67 @@ internal sealed class SshTunnel : IMongoTunnel
                 "Update MongoDB.Driver, or use 'mode: local' to forward a single server.");
         }
 
-        var localPort = FreeLocalPort();
-        string url;
-        ForwardedPort port;
-        string description;
-        if (socks)
-        {
-            url = MongoUrlRewriter.ForSocks(mongoUrl, localPort);
-            port = new ForwardedPortDynamic(IPAddress.Loopback.ToString(), (uint)localPort);
-            description = $"SOCKS proxy 127.0.0.1:{localPort}";
-        }
-        else
-        {
-            (url, var host, var hostPort) = MongoUrlRewriter.ForLocal(mongoUrl, localPort);
-            port = new ForwardedPortLocal(IPAddress.Loopback.ToString(), (uint)localPort, host, (uint)hostPort);
-            description = $"127.0.0.1:{localPort} → {host}:{hostPort}";
-            if (MongoUrlRewriter.UsesTls(mongoUrl))
-            {
-                warn($"TLS certificates won't match 127.0.0.1 through a 'local' tunnel; use 'mode: socks' or add tlsAllowInvalidHostnames=true if you accept that.");
-            }
-        }
-
-        var client = new SshClient(CreateConnectionInfo(config));
-        string? hostKeyProblem = null;
-        client.HostKeyReceived += (_, e) =>
-        {
-            hostKeyProblem = skipHostKeyCheck ? null : CheckHostKey(config, e.HostKey);
-            e.CanTrust = hostKeyProblem is null;
-        };
-
+        // Until the tunnel is handed over, the port and the client are ours to dispose on every other way out (a failure,
+        // and cancellation too, which isn't wrapped below), or they'd leak: so each is set to null once it's handed over.
+        ForwardedPort? port = null;
+        SshClient? client = null;
         try
         {
-            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            client.AddForwardedPort(port);
-            port.Exception += (_, e) => warn($"SSH tunnel: {e.Exception.Message}");
-            port.Start();
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            client.Dispose();
-            port.Dispose();
-            var reason = hostKeyProblem ?? e switch
+            var localPort = FreeLocalPort();
+            string url;
+            string description;
+            if (socks)
             {
-                SshAuthenticationException => $"authentication as '{config.User}' failed ({e.Message})",
-                _ => e.Message,
-            };
-            throw new MongoTunnelException($"Couldn't open the SSH tunnel to {config.Host}:{config.Port}: {reason}", e);
-        }
+                url = MongoUrlRewriter.ForSocks(mongoUrl, localPort);
+                port = new ForwardedPortDynamic(IPAddress.Loopback.ToString(), (uint)localPort);
+                description = $"SOCKS proxy 127.0.0.1:{localPort}";
+            }
+            else
+            {
+                (url, var host, var hostPort) = MongoUrlRewriter.ForLocal(mongoUrl, localPort);
+                port = new ForwardedPortLocal(IPAddress.Loopback.ToString(), (uint)localPort, host, (uint)hostPort);
+                description = $"127.0.0.1:{localPort} → {host}:{hostPort}";
+                if (MongoUrlRewriter.UsesTls(mongoUrl))
+                {
+                    warn($"TLS certificates won't match 127.0.0.1 through a 'local' tunnel; use 'mode: socks' or add tlsAllowInvalidHostnames=true if you accept that.");
+                }
+            }
 
-        return new SshTunnel(client, port, url, $"{config.User}@{config.Host}:{config.Port}, {description}");
+            client = new SshClient(CreateConnectionInfo(config));
+            string? hostKeyProblem = null;
+            client.HostKeyReceived += (_, e) =>
+            {
+                hostKeyProblem = skipHostKeyCheck ? null : CheckHostKey(config, e.HostKey);
+                e.CanTrust = hostKeyProblem is null;
+            };
+
+            try
+            {
+                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                client.AddForwardedPort(port);
+                port.Exception += (_, e) => warn($"SSH tunnel: {e.Exception.Message}");
+                port.Start();
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                var reason = hostKeyProblem ?? e switch
+                {
+                    SshAuthenticationException => $"authentication as '{config.User}' failed ({e.Message})",
+                    _ => e.Message,
+                };
+                throw new MongoTunnelException($"Couldn't open the SSH tunnel to {config.Host}:{config.Port}: {reason}", e);
+            }
+
+            var tunnel = new SshTunnel(client, port, url, $"{config.User}@{config.Host}:{config.Port}, {description}");
+            client = null;
+            port = null;
+            return tunnel;
+        }
+        finally
+        {
+            client?.Dispose();
+            port?.Dispose();
+        }
     }
 
     public void Dispose()

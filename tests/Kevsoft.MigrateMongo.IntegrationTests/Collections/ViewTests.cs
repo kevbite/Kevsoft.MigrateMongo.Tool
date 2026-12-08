@@ -21,7 +21,7 @@ public sealed class ViewTests(IntegrationEnvironment environment)
     public async Task A_view_is_created_after_its_collection()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection("customers").InsertManyAsync([new BsonDocument { { "status", "active" } }, new BsonDocument { { "status", "closed" } }]);
+        await mongo.Collection("customers").InsertManyAsync([new BsonDocument { { "status", "active" } }, new BsonDocument { { "status", "closed" } }], cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAllAsync([Active(), Customers]);
 
@@ -29,7 +29,7 @@ public sealed class ViewTests(IntegrationEnvironment environment)
         var entry = mongo.ListCollection("active_customers").ShouldNotBeNull();
         entry["type"].AsString.ShouldBe("view");
         entry["options"].AsBsonDocument.ShouldBe(BsonDocument.Parse("""{ "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }] }"""));
-        (await mongo.Collection("active_customers").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).ShouldBe(1);
+        (await mongo.Collection("active_customers").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: TestContext.Current.CancellationToken)).ShouldBe(1);
         mongo.Operations("active_customers").ShouldBe(["runCommand"]);
         mongo.History().Select(h => h["migrationId"].AsString).ShouldContain("active_customers");
 
@@ -113,13 +113,12 @@ public sealed class ViewTests(IntegrationEnvironment environment)
     public async Task A_view_with_a_lookup_sub_pipeline_is_created_and_joins_on_the_server()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection("customers").InsertOneAsync(new BsonDocument { { "_id", 1 }, { "status", "active" } });
-        await mongo.Collection("orders").InsertManyAsync(
-        [
+        await mongo.Collection("customers").InsertOneAsync(new BsonDocument { { "_id", 1 }, { "status", "active" } }, cancellationToken: TestContext.Current.CancellationToken);
+        await mongo.Collection("orders").InsertManyAsync([
             new BsonDocument { { "customerId", 1 }, { "total", 10 } },
             new BsonDocument { { "customerId", 1 }, { "total", 20 } },
             new BsonDocument { { "customerId", 2 }, { "total", 99 } },
-        ]);
+        ], cancellationToken: TestContext.Current.CancellationToken);
 
         var orders = CollectionHarness.Define<BsonDocument>(c => c.Indexes.Add(i => i.Ascending("customerId")), "orders");
         var joined = CollectionHarness.DefineView("customer_orders", "customers", v => v.Pipeline(
@@ -140,7 +139,7 @@ public sealed class ViewTests(IntegrationEnvironment environment)
         entry["options"]["viewOn"].AsString.ShouldBe("customers");
         entry["options"]["pipeline"].AsBsonArray.ShouldHaveSingleItem().AsBsonDocument.Names.ShouldHaveSingleItem().ShouldBe("$lookup");
 
-        var document = (await mongo.Collection("customer_orders").FindAsync(FilterDefinition<BsonDocument>.Empty)).ToList().ShouldHaveSingleItem();
+        var document = (await mongo.Collection("customer_orders").FindAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: TestContext.Current.CancellationToken)).ToList(cancellationToken: TestContext.Current.CancellationToken).ShouldHaveSingleItem();
         document["orders"].AsBsonArray.Count.ShouldBe(2);
 
         await mongo.ShouldBeInSyncAsync(joined);
@@ -150,9 +149,9 @@ public sealed class ViewTests(IntegrationEnvironment environment)
     public async Task A_collection_with_the_same_name_blocks_the_view()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Database.CreateCollectionAsync("active_customers");
+        await mongo.Database.CreateCollectionAsync("active_customers", cancellationToken: TestContext.Current.CancellationToken);
 
-        var up = await mongo.RunAsync("up", [Customers, Active()]);
+        var up = await mongo.RunAsync("up", [Customers, Active()], cancellationToken: TestContext.Current.CancellationToken);
 
         up.ExitCode.ShouldBe(ExitCodes.ValidationFailed);
         up.Issues.ShouldNotBeNull().ShouldContain(i => i.Message.Contains("active_customers: a collection with this name exists, so it can't be managed as a view."));

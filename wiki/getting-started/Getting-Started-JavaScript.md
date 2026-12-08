@@ -107,7 +107,7 @@ export default defineMigration({
 
 ```
 $ migrate-mongo status
-Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.9.0 · .NET 10.0.12 · protocol 2
+Runner: Kevsoft.MigrateMongo 0.2.0 · MongoDB.Driver 3.14.1 · .NET 10.0.12 · protocol 2
  ID              Name                      State    Batch  Applied
  20261014164028  add-email-index-to-users  pending
 1 pending migration(s).

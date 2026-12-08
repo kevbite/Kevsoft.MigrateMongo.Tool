@@ -22,7 +22,7 @@ internal static class SearchIndexApplier
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        if (plan.Changes.All(c => c.Commands.Count == 0) && (!waitForReady || plan.Pending.Count == 0))
+        if (plan.Changes.All(c => c is SearchPlannedChange.Keep) && (!waitForReady || plan.Pending.Count == 0))
         {
             return;
         }
@@ -32,25 +32,17 @@ internal static class SearchIndexApplier
 
         foreach (var change in plan.Changes)
         {
-            foreach (var command in change.Commands)
+            // A switch expression rather than a statement, so a kind of change that isn't handled here doesn't compile.
+            var apply = change switch
             {
-                var statement = Drops(command) && change.DroppedIndex is { } dropped
-                    ? new BsonDocument { { "command", command }, { "droppedIndex", dropped } }
-                    : null;
-                await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                // A drop that a create follows (a type change or a failed rebuild) has to finish before the name is free; when
-                // waiting is on, so does any other drop, so the run doesn't return with the index still listed.
-                if (Drops(command) && (change.WaitForDropName is not null || waitForReady))
-                {
-                    await WaitForGoneAsync(collection, collectionName, command["name"].AsString, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            if (waitForReady && change.WaitForName is { } name)
-            {
-                await WaitForReadyAsync(collection, collectionName, name, change.WaitForDefinition, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
-            }
+                SearchPlannedChange.Create create => RunAsync(create.Command, create.Name, create.Definition),
+                SearchPlannedChange.Update update => RunAsync(update.Command, update.Name, update.Definition),
+                SearchPlannedChange.Recreate recreate => RecreateAsync(recreate),
+                // When waiting is on, a drop waits too, so the run doesn't return with the index still listed.
+                SearchPlannedChange.Drop drop => DropAsync(drop.Command, drop.Name, drop.DroppedIndex, waitForGone: waitForReady),
+                SearchPlannedChange.Keep => Task.CompletedTask,
+            };
+            await apply.ConfigureAwait(false);
         }
 
         if (waitForReady)
@@ -60,9 +52,33 @@ internal static class SearchIndexApplier
                 await WaitForReadyAsync(collection, collectionName, name, null, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
-    }
 
-    private static bool Drops(BsonDocument command) => command.Contains("dropSearchIndex");
+        async Task RunAsync(BsonDocument command, string name, BsonDocument definition)
+        {
+            await database.RunCommandAsync(command, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (waitForReady)
+            {
+                await WaitForReadyAsync(collection, collectionName, name, definition, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        async Task DropAsync(BsonDocument command, string name, BsonDocument droppedIndex, bool waitForGone)
+        {
+            var statement = new BsonDocument { { "command", command }, { "droppedIndex", droppedIndex } };
+            await database.RunCommandAsync(command, recordStatement: statement, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (waitForGone)
+            {
+                await WaitForGoneAsync(collection, collectionName, name, waitTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        // The name is only free once the drop has finished, so it always waits for that before creating.
+        async Task RecreateAsync(SearchPlannedChange.Recreate change)
+        {
+            await DropAsync(change.DropCommand, change.Name, change.DroppedIndex, waitForGone: true).ConfigureAwait(false);
+            await RunAsync(change.CreateCommand, change.Name, change.Definition).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Polls until the named index is no longer listed.</summary>
     private static async Task WaitForGoneAsync(

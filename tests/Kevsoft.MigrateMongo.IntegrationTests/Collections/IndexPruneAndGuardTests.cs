@@ -82,7 +82,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
             new CreateIndexModel<BsonDocument>(new BsonDocument("status", 1)),
             new CreateIndexModel<BsonDocument>(new BsonDocument("address.city", 1)),
             new CreateIndexModel<BsonDocument>(new BsonDocument("$**", 1)),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         // The state is keyed by index name, which MongoDB 5.0+ stores as a field name as it is.
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("status"))), Prune("hide", TimeSpan.FromDays(1)));
@@ -98,7 +98,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         await mongo.Collection().Indexes.CreateManyAsync([
             new CreateIndexModel<BsonDocument>(new BsonDocument("status", 1)),
             new CreateIndexModel<BsonDocument>(new BsonDocument("legacy", 1), new CreateIndexOptions { Hidden = true }),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("status"))), Prune("hide", TimeSpan.FromDays(1)));
 
@@ -148,7 +148,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         await mongo.Collection().Indexes.CreateManyAsync([
             new CreateIndexModel<BsonDocument>(new BsonDocument("x", 1), new CreateIndexOptions { Name = "adhoc_x" }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("legacy", 1)),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("legacy")).Ignore("adhoc_*")), Prune("drop"));
         await mongo.ApplyAsync(Define(i => i.Ignore("adhoc_*")), Prune("drop"));
@@ -163,7 +163,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         await mongo.Collection().Indexes.CreateManyAsync([
             new CreateIndexModel<BsonDocument>(new BsonDocument("status", 1)),
             new CreateIndexModel<BsonDocument>(new BsonDocument("body", "text"), new CreateIndexOptions { Name = "search_text" }),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("status")).Add(k => k.Text("title")).Ignore("search_*")));
 
@@ -179,7 +179,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         await mongo.Collection().Indexes.CreateManyAsync([
             new CreateIndexModel<BsonDocument>(new BsonDocument("title", 1), new CreateIndexOptions { Name = "search" }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("body", "text")),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         // Rebuilding search into a text index would fail on every run while body_text exists.
         var up = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("category").Text("title"), new() { Name = "search" })));
@@ -284,7 +284,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         await mongo.Collection().Indexes.CreateManyAsync([
             new CreateIndexModel<BsonDocument>(new BsonDocument("companyId", 1)),
             new CreateIndexModel<BsonDocument>(new BsonDocument("email", 1), new CreateIndexOptions { Unique = true }),
-        ]);
+        ], TestContext.Current.CancellationToken);
         var unmapped = CollectionHarness.Define<Unmapped>(c => c.Indexes
             .Add(k => k.Ascending(u => u.CompanyId))
             .Add(k => k.Ascending(u => u.Email), new CreateIndexOptions<Unmapped> { Unique = true }));
@@ -302,7 +302,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
     public async Task A_declared_name_taken_by_another_declared_index_on_the_server_is_a_problem()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument("b", 1), new CreateIndexOptions { Name = "lookup" }));
+        await mongo.Collection().Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument("b", 1), new CreateIndexOptions { Name = "lookup" }), cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("a"), new() { Name = "lookup" }).Add(k => k.Ascending("b"))));
 
@@ -315,7 +315,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
     public async Task Invalid_definitions_change_nothing()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertOneAsync(new BsonDocument("_id", 1));
+        await mongo.Collection().InsertOneAsync(new BsonDocument("_id", 1), cancellationToken: TestContext.Current.CancellationToken);
 
         var duplicate = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("a")).Add(k => k.Ascending("a"), new() { Unique = true })));
         duplicate.ExitCode.ShouldBe(ExitCodes.ValidationFailed);
@@ -330,7 +330,7 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
         unrenderable.Issues!.Single().Message.ShouldStartWith("things: Index 1 on 'things' couldn't be rendered:");
 
         mongo.Indexes().Keys.ShouldBe(["_id_"]);
-        var validate = await mongo.RunAsync("validate", [Define(i => i.Add(k => k.Text("a")).Add(k => k.Text("b"), new() { Name = "b_text" }))]);
+        var validate = await mongo.RunAsync("validate", [Define(i => i.Add(k => k.Text("a")).Add(k => k.Text("b"), new() { Name = "b_text" }))], cancellationToken: TestContext.Current.CancellationToken);
         validate.ExitCode.ShouldBe(ExitCodes.ValidationFailed);
     }
 
@@ -363,11 +363,11 @@ public sealed class IndexPruneAndGuardTests(IntegrationEnvironment environment)
             new CreateIndexModel<BsonDocument>(new BsonDocument("status", 1), new CreateIndexOptions { Name = "by_status" }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("x", 1), new CreateIndexOptions { Name = "adhoc_x" }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("legacy", 1)),
-        ]);
+        ], TestContext.Current.CancellationToken);
         var collection = Define(i => i.Add(k => k.Ascending("status"), new() { Name = "status_lookup" }).Add(k => k.Ascending("added")).Ignore("adhoc_*"));
         await mongo.ApplyAsync(collection, Prune("hide", TimeSpan.FromDays(1)));
 
-        var show = await mongo.RunAsync("show", [collection], o => o.IndexesPrune = "hide", new CommandArguments { Id = "things" });
+        var show = await mongo.RunAsync("show", [collection], o => o.IndexesPrune = "hide", new CommandArguments { Id = "things" }, cancellationToken: TestContext.Current.CancellationToken);
 
         var info = show.ShowCollection.ShouldNotBeNull();
         info.State.ShouldBe(CollectionStates.InSync);

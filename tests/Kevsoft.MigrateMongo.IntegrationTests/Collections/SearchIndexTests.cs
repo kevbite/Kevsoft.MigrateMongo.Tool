@@ -115,7 +115,7 @@ public sealed class SearchIndexTests(IntegrationEnvironment environment)
         var plan = await mongo.PlanAsync(declared, DropUndeclared);
         CollectionHarness.Changes(plan).ShouldBeEmpty();
 
-        var show = await mongo.RunAsync("show", [declared], DropUndeclared, new CommandArguments { Id = CollectionHarness.Things });
+        var show = await mongo.RunAsync("show", [declared], DropUndeclared, new CommandArguments { Id = CollectionHarness.Things }, cancellationToken: TestContext.Current.CancellationToken);
         show.ShowCollection!.Indexes!.Single(i => i.Name == "adhoc_report").Status.ShouldBe("ignored");
 
         (await mongo.UpAsync(declared, DropUndeclared)).Reconciled.ShouldBeEmpty();

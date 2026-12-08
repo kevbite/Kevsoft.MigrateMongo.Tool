@@ -93,10 +93,14 @@ See [`up`](../reference/commands/Command-up.md) and [`down`](../reference/comman
 
 ## Don't edit applied migrations
 
-A migration's checksum is taken from its source code, ignoring whitespace and comments. If an applied migration is
-edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and stop, depending on
-[`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead. See
+A migration's checksum is taken from its source code, ignoring whitespace, comments and line endings. If an applied
+migration is edited, [`validate`](../reference/commands/Command-validate.md) and `up` report it (exit code `4`) and stop,
+depending on [`onChecksumMismatch`](../reference/Configuration.md#migrations). Write a new migration instead. See
 [Safety](../concepts/Safety.md#checksums).
+
+Only the `[Migration]` class is in the checksum, not the classes and methods it calls. Once a migration that calls a
+helper has been applied, treat the helper as frozen: add a new class or method for changed behaviour rather than editing
+it, or put the code in the migration. See [Safety](../concepts/Safety.md#what-a-checksum-covers).
 
 Similarly, don't delete an applied migration's class, and don't add a migration with an id older than one that's
 already applied; both are reported by `validate`.
@@ -108,7 +112,9 @@ already applied; both are reported by `validate`.
 - **Filter on what you're changing**, e.g. `Filter.Exists("fullName")`, so a second run is a no-op.
 - **Keep them independent of your app's current model.** A migration runs against the data as it was at that point,
   so use `BsonDocument` or types private to the migration rather than your app's entity classes, which will change.
-- **Pass the `CancellationToken` to every driver call.** Ctrl+C, `SIGTERM` and losing the lock cancel it. Projects
+- **Pass the `CancellationToken` to every driver call**, and check it in long loops of your own. Ctrl+C, `SIGTERM`
+  and losing the lock cancel it, and after losing the lock a migration that's slow to stop can overlap with another
+  run. Projects
   from `init` and `dotnet new migratemongo` make
   [CA2016](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2016) a warning, so missing
   ones are pointed out. See [Safety](../concepts/Safety.md#cancellation).

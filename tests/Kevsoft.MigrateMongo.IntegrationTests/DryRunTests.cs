@@ -99,7 +99,7 @@ public sealed class DryRunTests(IntegrationEnvironment environment)
             { "expiresAt", expiresAt },
             { "heartbeatAt", DateTime.UtcNow },
         };
-        await workspace.Database.GetCollection<BsonDocument>("_migrations.lock").InsertOneAsync(held);
+        await workspace.Database.GetCollection<BsonDocument>("_migrations.lock").InsertOneAsync(held, cancellationToken: TestContext.Current.CancellationToken);
 
         var dryRun = await workspace.RunAsync("up", "--dry-run");
 

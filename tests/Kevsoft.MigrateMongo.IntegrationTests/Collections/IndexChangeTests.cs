@@ -57,7 +57,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task Making_an_index_unique_is_made_in_place()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "b@example.com")]);
+        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "b@example.com")], cancellationToken: TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"))));
 
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"), new() { Unique = true })));
@@ -71,7 +71,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task Making_an_index_unique_fails_on_duplicates_and_leaves_it_as_it_was()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")]);
+        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")], cancellationToken: TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"))));
 
         var up = await mongo.UpAsync(Define(i => i.Add(k => k.Ascending("email"), new() { Unique = true })));
@@ -84,7 +84,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
         index.GetValue("unique", false).ToBoolean().ShouldBeFalse();
         index.GetValue("prepareUnique", false).ToBoolean().ShouldBeFalse();
         // New duplicates are still accepted, as before.
-        await mongo.Collection().InsertOneAsync(new BsonDocument("email", "a@example.com"));
+        await mongo.Collection().InsertOneAsync(new BsonDocument("email", "a@example.com"), cancellationToken: TestContext.Current.CancellationToken);
         // prepareUnique goes on, the collMod making it unique fails (recorded with its error), and prepareUnique goes off again.
         var failed = mongo.History().Last();
         failed["event"].AsString.ShouldBe("failed");
@@ -95,7 +95,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task A_failure_part_way_through_records_what_ran_and_the_next_run_finishes_the_rest()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")]);
+        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")], cancellationToken: TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"))));
         var next = Define(i => i.Add(k => k.Ascending("email"), new() { Unique = true }).Add(k => k.Ascending("status")));
 
@@ -110,7 +110,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
 
         // Nothing records the half-applied definition, so the next run works from the server and does only what's left.
         CollectionHarness.Changes(await mongo.PlanAsync(next)).ShouldBe(["modify email_1"]);
-        await mongo.Collection().DeleteOneAsync(new BsonDocument("email", "a@example.com"));
+        await mongo.Collection().DeleteOneAsync(new BsonDocument("email", "a@example.com"), TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(next);
         mongo.Operations().ShouldBe(["runCommand", "runCommand"]);
         mongo.Indexes()["email_1"]["unique"].ToBoolean().ShouldBeTrue();
@@ -120,7 +120,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task Several_in_place_changes_to_one_index_are_made_together()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "b@example.com")]);
+        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "b@example.com")], cancellationToken: TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email")).Add(k => k.Ascending("expiresAt"), new() { ExpireAfter = TimeSpan.FromHours(1) })));
 
         await mongo.ApplyAsync(Define(i => i
@@ -189,7 +189,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task Changing_sparse_rebuilds_the_index_under_its_existing_name()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument("email", 1), new CreateIndexOptions { Name = "by_email" }));
+        await mongo.Collection().Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument("email", 1), new CreateIndexOptions { Name = "by_email" }), cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"), new() { Sparse = true })));
 
@@ -204,7 +204,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task A_failed_rebuild_restores_the_previous_index()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")]);
+        await mongo.Collection().InsertManyAsync([new BsonDocument("email", "a@example.com"), new BsonDocument("email", "a@example.com")], cancellationToken: TestContext.Current.CancellationToken);
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("email"), new() { Sparse = true })));
 
         // Unique can't be built over the duplicates, and dropping sparse means a rebuild rather than collMod.
@@ -285,7 +285,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
     public async Task On_a_collection_with_a_default_collation_an_index_without_one_gets_the_default_and_stays_in_line()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Database.CreateCollectionAsync(CollectionHarness.Things, new CreateCollectionOptions { Collation = new Collation("fr", strength: CollationStrength.Secondary) });
+        await mongo.Database.CreateCollectionAsync(CollectionHarness.Things, new CreateCollectionOptions { Collation = new Collation("fr", strength: CollationStrength.Secondary) }, TestContext.Current.CancellationToken);
 
         // ApplyAsync checks that a second run finds nothing to change, rather than rebuilding name_1 every time.
         await mongo.ApplyAsync(Define(i => i.Add(k => k.Ascending("name")).Add(k => k.Ascending("code"), new() { Collation = Collation.Simple })));
@@ -414,7 +414,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
         mongo.History().Count.ShouldBe(2);
         await mongo.ShouldBeInSyncAsync(renamed);
         mongo.Indexes().Keys.ShouldBe(["_id_", "by_status"], ignoreOrder: true);
-        var show = await mongo.RunAsync("show", [renamed], arguments: new CommandArguments { Id = CollectionHarness.Things });
+        var show = await mongo.RunAsync("show", [renamed], arguments: new CommandArguments { Id = CollectionHarness.Things }, cancellationToken: TestContext.Current.CancellationToken);
         show.ShowCollection!.Indexes!.Single(i => i.Name == "by_status").DeclaredName.ShouldBe("status_lookup");
     }
 
@@ -434,7 +434,7 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
                     new BsonDocument { { "key", new BsonDocument("title", "text") }, { "name", "legacy_text" } },
                 }
             },
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAsync(Define(i => i
             .Add(k => k.Ascending("companyId").Descending("createdAt"))
@@ -453,14 +453,14 @@ public sealed class IndexChangeTests(IntegrationEnvironment environment)
         var collection = Define(i => i.Add(k => k.Ascending("status")).Add(k => k.Ascending("expiresAt"), new() { ExpireAfter = TimeSpan.FromHours(1) }));
         await mongo.ApplyAsync(collection);
 
-        await mongo.Collection().Indexes.DropOneAsync("status_1");
+        await mongo.Collection().Indexes.DropOneAsync("status_1", TestContext.Current.CancellationToken);
         await mongo.Database.RunCommandAsync<BsonDocument>(new BsonDocument
         {
             { "collMod", CollectionHarness.Things },
             { "index", new BsonDocument { { "name", "expiresAt_1" }, { "expireAfterSeconds", 60 } } },
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
-        var status = await mongo.RunAsync("status", [collection], arguments: new CommandArguments { Check = true });
+        var status = await mongo.RunAsync("status", [collection], arguments: new CommandArguments { Check = true }, cancellationToken: TestContext.Current.CancellationToken);
         status.ExitCode.ShouldBe(ExitCodes.PendingMigrations);
         status.Collections!.Single().State.ShouldBe(CollectionStates.Changes);
 

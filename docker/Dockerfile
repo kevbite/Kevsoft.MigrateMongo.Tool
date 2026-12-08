@@ -1,5 +1,6 @@
 # Images for ghcr.io/kevbite/migrate-mongo, built from the prebuilt Native AOT binaries so no step runs under
-# emulation. The build context needs bin/<amd64|arm64>/migrate-mongo (see the docker job in .github/workflows/ci.yml).
+# emulation. The build context needs bin/<amd64|arm64>/migrate-mongo (see .github/actions/docker-images, which CI and
+# the release both build them with).
 #
 #   tool   (default)   the .NET 11 SDK plus the .NET 10 runtime: builds your migrations project on any supported
 #                      target framework (net10.0 the floor, net11.0) and runs it.

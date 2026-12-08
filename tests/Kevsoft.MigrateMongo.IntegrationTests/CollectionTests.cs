@@ -59,7 +59,7 @@ public sealed class CollectionTests(IntegrationEnvironment environment)
             new CreateIndexModel<BsonDocument>(new BsonDocument("reference", 1), new CreateIndexOptions { Name = "legacy_ref", Unique = true }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("status", 1), new CreateIndexOptions { Name = "status_1" }),
             new CreateIndexModel<BsonDocument>(new BsonDocument("x", 1), new CreateIndexOptions { Name = "adhoc_x" }),
-        ]);
+        ], TestContext.Current.CancellationToken);
 
         var up = await workspace.RunAsync("up");
 

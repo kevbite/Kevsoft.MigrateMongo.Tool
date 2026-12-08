@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
@@ -9,7 +9,10 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
     <PackageReference Include="Shouldly" />
+    <PackageReference Include="CsCheck" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <Using Include="Xunit" />
@@ -25,6 +28,11 @@
     <ProjectReference Include="..\..\src\Kevsoft.MigrateMongo.Scripting\Kevsoft.MigrateMongo.Scripting.csproj" />
     <ProjectReference Include="..\..\src\Kevsoft.MigrateMongo.SourceGenerator\Kevsoft.MigrateMongo.SourceGenerator.csproj" />
     <ProjectReference Include="..\..\src\Kevsoft.MigrateMongo.Tool\Kevsoft.MigrateMongo.Tool.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The store contract, run against the engine tests' store here and MongoMigrationStore in the other test project. -->
+    <Compile Include="..\Shared\MigrationStoreContract.cs" Link="Shared\MigrationStoreContract.cs" />
   </ItemGroup>
 
 </Project>

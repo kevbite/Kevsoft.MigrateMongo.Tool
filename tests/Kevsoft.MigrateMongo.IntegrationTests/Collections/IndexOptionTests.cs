@@ -291,7 +291,7 @@ public sealed class IndexOptionTests(IntegrationEnvironment environment)
     public async Task Declaring_the_id_index_changes_nothing()
     {
         await using var mongo = new CollectionHarness(environment);
-        await mongo.Collection().InsertOneAsync(new BsonDocument("_id", 1));
+        await mongo.Collection().InsertOneAsync(new BsonDocument("_id", 1), cancellationToken: TestContext.Current.CancellationToken);
 
         var up = await mongo.UpAsync(CollectionHarness.Define(i => i.Add(k => k.Ascending("_id"))));
 
@@ -306,7 +306,7 @@ public sealed class IndexOptionTests(IntegrationEnvironment environment)
 
         await mongo.ApplyAsync(CollectionHarness.Define(i => i.Add(k => k.Ascending("status"))));
 
-        (await mongo.Database.ListCollectionNames().ToListAsync()).ShouldContain(CollectionHarness.Things);
+        (await mongo.Database.ListCollectionNames(cancellationToken: TestContext.Current.CancellationToken).ToListAsync(cancellationToken: TestContext.Current.CancellationToken)).ShouldContain(CollectionHarness.Things);
     }
 
     [Fact]
@@ -362,7 +362,7 @@ public sealed class IndexOptionTests(IntegrationEnvironment environment)
         await mongo.Database.CreateCollectionAsync(CollectionHarness.Things, new CreateCollectionOptions<BsonDocument>
         {
             ClusteredIndex = new ClusteredIndexOptions<BsonDocument>(),
-        });
+        }, TestContext.Current.CancellationToken);
 
         await mongo.ApplyAsync(CollectionHarness.Define(i => i.Add(k => k.Ascending("status"))), o => o.IndexesPrune = "drop");
 
@@ -378,7 +378,7 @@ public sealed class IndexOptionTests(IntegrationEnvironment environment)
         await mongo.Database.CreateCollectionAsync(CollectionHarness.Things, new CreateCollectionOptions
         {
             TimeSeriesOptions = new TimeSeriesOptions("timestamp", "metadata"),
-        });
+        }, TestContext.Current.CancellationToken);
 
         await mongo.ApplyAsync(CollectionHarness.Define(i => i
             .Add(k => k.Ascending("metadata.sensor").Descending("timestamp"))

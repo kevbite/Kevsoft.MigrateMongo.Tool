@@ -3,15 +3,18 @@ using System.Reflection;
 
 namespace Kevsoft.MigrateMongo.Runner;
 
-internal static class MigrationDiscovery
+/// <summary>
+/// A C# runner's migrations: the source-generated ones in <see cref="MigrateMongoRunnerOptions.Assemblies"/> (or, when
+/// it names none, in the entry assembly and the assemblies it references), plus <see cref="MigrateMongoRunnerOptions.Sources"/>.
+/// </summary>
+internal sealed class CompiledMigrationSource(MigrateMongoRunnerOptions options, Assembly? entryAssembly) : IMigrationSource
 {
     private const string AbstractionsAssembly = "Kevsoft.MigrateMongo.Abstractions";
 
     // .NET, the MongoDB driver and this library, which never contain migrations.
     private static readonly string[] SkippedAssemblies = ["System", "Microsoft", "MongoDB.Bson", "MongoDB.Driver", "Kevsoft.MigrateMongo"];
 
-    public static (List<MigrationDescriptor> Migrations, List<CollectionDescriptor> Collections) Discover(
-        MigrateMongoRunnerOptions options, Assembly? entryAssembly)
+    public async ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken)
     {
         var assemblies = options.Assemblies.Count > 0
             ? options.Assemblies.Distinct().ToList()
@@ -24,12 +27,21 @@ internal static class MigrationDiscovery
             .Distinct()
             .ToList();
 
-        return (sources.SelectMany(s => s.GetMigrations()).ToList(), sources.SelectMany(s => s.GetCollections()).ToList());
+        var migrations = new List<MigrationDescriptor>();
+        var collections = new List<CollectionDescriptor>();
+        foreach (var source in sources)
+        {
+            var contents = await source.LoadAsync(cancellationToken).ConfigureAwait(false);
+            migrations.AddRange(contents.Migrations);
+            collections.AddRange(contents.Collections);
+        }
+
+        return new MigrationSourceContents(migrations, collections);
     }
 
     /// <summary>The entry assembly plus any directly referenced assembly that references the abstractions.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification =
-        "A trimmed reference can't hold migrations the app runs. The trimmed tool names its assemblies, so it never scans.")]
+        "A trimmed reference can't hold migrations the app runs. The trimmed tool runs only scripts, so it never scans.")]
     private static List<Assembly> CandidateAssemblies(Assembly? entryAssembly)
     {
         var result = new List<Assembly>();

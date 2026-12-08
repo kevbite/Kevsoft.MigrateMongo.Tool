@@ -41,9 +41,20 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Called before each write (<c>SaveState:{state}</c>, <c>AppendHistory:{event}</c>, <c>ReleaseLock</c>); return an
+    /// exception to make it fail, as an unreachable database would.
+    /// </summary>
+    public Func<string, Exception?>? WriteFailure { get; set; }
+
     public Task SaveStateAsync(StoredMigrationState state, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (WriteFailure?.Invoke($"SaveState:{state.State}") is { } failure)
+        {
+            throw failure;
+        }
+
         var copy = Clone(state);
         var insert = scope?.Transactional == true || copy.State == MigrationStates.Applying;
         Write(scope, () =>
@@ -68,12 +79,22 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
     public Task AppendHistoryAsync(HistoryRecord record, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (WriteFailure?.Invoke($"AppendHistory:{record.Event}") is { } failure)
+        {
+            throw failure;
+        }
+
         Write(scope, () => History.Add(record));
         return Task.CompletedTask;
     }
 
+    // In time order, as MongoMigrationStore reads it; records at the same time in the order they were appended.
     public Task<IReadOnlyList<HistoryRecord>> GetHistoryAsync(string? migrationId, int limit, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<HistoryRecord>>(History.Where(h => migrationId is null || h.MigrationId == migrationId).TakeLast(limit).ToList());
+        Task.FromResult<IReadOnlyList<HistoryRecord>>(History
+            .Where(h => migrationId is null || h.MigrationId == migrationId)
+            .OrderBy(h => h.At)
+            .TakeLast(limit)
+            .ToList());
 
     public Task<IReadOnlyList<string>> GetHistoryIdsAsync(string prefix, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>>(History.Select(h => h.MigrationId).Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).Distinct().ToList());
@@ -83,7 +104,8 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
         var now = _clock();
         if (Lock is not null && Lock.ExpiresAt >= now)
         {
-            return Task.FromResult<LockInfo?>(null);
+            // The holder asking again gets its lock as it is; anyone else gets nothing.
+            return Task.FromResult(Lock.RunId == runId ? Lock : null);
         }
 
         Lock = new LockInfo { RunId = runId, Host = host, AcquiredAt = now, ExpiresAt = now + ttl };
@@ -93,8 +115,22 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
     /// <summary>Called on each renewal; return an exception to make that renewal fail.</summary>
     public Func<Exception?>? RenewFailure { get; set; }
 
+    /// <summary>Answers renewals instead of the store, e.g. with a task that never completes, as a hung connection would.</summary>
+    public Func<CancellationToken, Task<bool>>? RenewOverride { get; set; }
+
+    private int _renewals;
+
+    /// <summary>How many renewals were asked for.</summary>
+    public int Renewals => Volatile.Read(ref _renewals);
+
     public Task<bool> RenewLockAsync(string runId, TimeSpan ttl, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _renewals);
+        if (RenewOverride is { } renew)
+        {
+            return renew(cancellationToken);
+        }
+
         if (RenewFailure?.Invoke() is { } failure)
         {
             throw failure;
@@ -122,6 +158,11 @@ internal sealed class FakeStore(Func<DateTime>? clock = null) : IMigrationStore
 
     public Task ReleaseLockAsync(string runId, CancellationToken cancellationToken)
     {
+        if (WriteFailure?.Invoke("ReleaseLock") is { } failure)
+        {
+            throw failure;
+        }
+
         if (Lock?.RunId == runId)
         {
             Lock = null;
@@ -387,14 +428,33 @@ internal static class Collections
 
 internal sealed class RecordingSink : IMigrationEventSink
 {
-    public List<RunnerEvent> Events { get; } = [];
+    private readonly Lock _gate = new();
+    private readonly List<RunnerEvent> _events = [];
 
-    public void OnEvent(RunnerEvent runnerEvent) => Events.Add(runnerEvent);
+    /// <summary>The events so far (a copy: the heartbeat adds to them from another thread).</summary>
+    public List<RunnerEvent> Events
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _events];
+            }
+        }
+    }
+
+    public void OnEvent(RunnerEvent runnerEvent)
+    {
+        lock (_gate)
+        {
+            _events.Add(runnerEvent);
+        }
+    }
 }
 
-internal sealed class TestMigration(Func<Task>? up = null, Func<Task>? down = null) : IMigration
+internal sealed class TestMigration(Func<CancellationToken, Task>? up = null, Func<Task>? down = null) : IMigration
 {
-    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => up?.Invoke() ?? Task.CompletedTask;
+    public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => up?.Invoke(cancellationToken) ?? Task.CompletedTask;
 
     public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => down?.Invoke() ?? Task.CompletedTask;
 }
@@ -407,6 +467,7 @@ internal static class Migrations
         string checksum = "sha256:aaaa",
         TransactionMode transaction = TransactionMode.Auto,
         Func<Task>? up = null,
-        Func<Task>? down = null) =>
-        new(id, name, "csharp", $"Test.{name}", checksum, transaction, _ => new TestMigration(up, down));
+        Func<Task>? down = null,
+        Func<CancellationToken, Task>? upWithToken = null) =>
+        new(id, name, "csharp", $"Test.{name}", checksum, transaction, _ => new TestMigration(upWithToken ?? (up is null ? null : _ => up()), down));
 }

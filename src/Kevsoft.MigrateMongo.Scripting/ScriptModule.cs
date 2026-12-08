@@ -6,7 +6,7 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// The <c>@kevsoft/migrate-mongo</c> module that scripts import. Its types for editors and type checking are in the
 /// npm package of the same name.
 /// </summary>
-public static class ScriptModule
+internal static class ScriptModule
 {
     /// <summary>The specifier scripts import the API from.</summary>
     public const string Name = "@kevsoft/migrate-mongo";

@@ -1,3 +1,5 @@
+using Kevsoft.MigrateMongo.Scripting;
+
 namespace Kevsoft.MigrateMongo.Tests.Scripting;
 
 /// <summary>A temporary scripts folder for a test, deleted afterwards.</summary>
@@ -14,6 +16,10 @@ public sealed class ScriptFolder : IDisposable
         File.WriteAllText(path, content);
         return this;
     }
+
+    /// <summary>Loads the folder's migrations and collection definitions, as the tool does when it runs.</summary>
+    public async Task<MigrationSourceContents> LoadAsync() =>
+        await new ScriptMigrationSource(Root).LoadAsync(TestContext.Current.CancellationToken);
 
     public void Dispose()
     {

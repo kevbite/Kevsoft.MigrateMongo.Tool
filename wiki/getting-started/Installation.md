@@ -46,8 +46,8 @@ Installing needs the .NET 10 SDK or later. On Windows, Linux (glibc and musl) an
 framework-dependent build that runs on any .NET runtime from 10 upwards. `migrate-mongo version` shows which you have:
 
 ```
-migrate-mongo/0.2.0 (linux-x64; aot)
-migrate-mongo/0.2.0 (win-x86; .NET 10.0.12)
+migrate-mongo/0.2.0 (linux-x64; aot) MongoDB.Driver/3.14.1
+migrate-mongo/0.2.0 (win-x86; .NET 10.0.12) MongoDB.Driver/3.14.1
 ```
 
 To update: `dotnet tool update Kevsoft.MigrateMongo.Tool` (add `-g` for a global install).

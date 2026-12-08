@@ -44,7 +44,7 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         up.Output.ShouldContain("⟳ orders");
         up.Output.ShouldContain("+ create   companyId_1_createdAt_-1   { companyId: 1, createdAt: -1 }");
         up.Output.ShouldContain("Applied 1 migration(s) in batch 1 and changed 2 collection(s).");
-        workspace.Database.GetCollection<MongoDB.Bson.BsonDocument>("orders").Indexes.List().ToList().Count.ShouldBe(8);
+        workspace.Database.GetCollection<MongoDB.Bson.BsonDocument>("orders").Indexes.List(TestContext.Current.CancellationToken).ToList(cancellationToken: TestContext.Current.CancellationToken).Count.ShouldBe(8);
 
         var status = await DockerRunAsync(image, workspace, feed, "status", "--check", "--no-build");
         status.ExitCode.ShouldBe(0, status.ToString());

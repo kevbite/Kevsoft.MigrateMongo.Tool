@@ -27,11 +27,10 @@ public sealed class ViewPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Action, change.Info.Index, change.Info.Detail).ShouldBe(("create-view", "view", "on customers, 1 stage"));
-        change.Commands.ShouldBe([
+        change.ShouldBeOfType<CollectionOptionsChange.CreateView>().Command.ShouldBe(
             BsonDocument.Parse("""
                 { "create": "active", "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }], "collation": { "locale": "fr" } }
-                """),
-        ]);
+                """));
         plan.IsView.ShouldBeTrue();
         plan.Declaration.ShouldStartWith("sha256:");
     }
@@ -56,12 +55,13 @@ public sealed class ViewPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Action, change.Info.Index, change.Info.Detail).ShouldBe(("modify-view", "pipeline", """$match: { status: "active" } → { status: "open" }; + $limit: 5"""));
-        change.Commands.ShouldBe([
+        var modify = change.ShouldBeOfType<CollectionOptionsChange.Modify>();
+        modify.Commands.ShouldBe([
             BsonDocument.Parse("""
                 { "collMod": "active", "viewOn": "customers", "pipeline": [{ "$match": { "status": "open" } }, { "$limit": 5 }] }
                 """),
         ]);
-        change.Previous.ShouldBe(BsonDocument.Parse("""{ "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }] }"""));
+        modify.Previous.ShouldBe(BsonDocument.Parse("""{ "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }] }"""));
     }
 
     [Fact]
@@ -82,10 +82,12 @@ public sealed class ViewPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         (change.Info.Action, change.Info.Index, change.Info.Detail).ShouldBe(("recreate-view", "collation", """{ locale: "fr", strength: 3 } → none"""));
-        change.Commands.ShouldBe([
-            new BsonDocument("drop", "active"),
-            BsonDocument.Parse("""{ "create": "active", "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }] }"""),
-        ]);
+        var recreate = change.ShouldBeOfType<CollectionOptionsChange.RecreateView>();
+        recreate.View.ShouldBe("active");
+        recreate.Create.ShouldBe(BsonDocument.Parse("""{ "create": "active", "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }] }"""));
+        recreate.Previous.ShouldBe(BsonDocument.Parse("""
+            { "viewOn": "customers", "pipeline": [{ "$match": { "status": "active" } }], "collation": { "locale": "fr", "strength": 3, "version": "57.1" } }
+            """));
     }
 
     [Fact]

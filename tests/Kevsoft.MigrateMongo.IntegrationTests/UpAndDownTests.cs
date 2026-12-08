@@ -63,9 +63,9 @@ public sealed class UpAndDownTests(IntegrationEnvironment environment)
 
         workspace.Find("_migrations.lock").ShouldBeEmpty();
 
-        var users = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "users") }).Single();
+        var users = workspace.Database.ListCollections(new ListCollectionsOptions { Filter = new BsonDocument("name", "users") }, TestContext.Current.CancellationToken).Single(cancellationToken: TestContext.Current.CancellationToken);
         users["options"]["validator"].ShouldBe(BsonDocument.Parse("""{ "$jsonSchema": { "bsonType": "object", "required": ["email"] } }"""));
-        var emailIndex = workspace.Database.GetCollection<BsonDocument>("users").Indexes.List().ToList().Single(i => i["name"] == "email_1");
+        var emailIndex = workspace.Database.GetCollection<BsonDocument>("users").Indexes.List(TestContext.Current.CancellationToken).ToList(cancellationToken: TestContext.Current.CancellationToken).Single(i => i["name"] == "email_1");
         emailIndex["key"].ShouldBe(new BsonDocument("email", 1));
         emailIndex["unique"].AsBoolean.ShouldBeTrue();
 
@@ -115,7 +115,7 @@ public sealed class UpAndDownTests(IntegrationEnvironment environment)
         down.ExitCode.ShouldBe(0, down.ToString());
         workspace.Find("_migrations").Select(s => s["_id"].AsString).ShouldBe(["20260101000001"]);
         workspace.Find("users").ShouldBeEmpty();
-        workspace.Database.GetCollection<BsonDocument>("users").Indexes.List().ToList().Select(i => i["name"].AsString).ShouldBe(["_id_"]);
+        workspace.Database.GetCollection<BsonDocument>("users").Indexes.List(TestContext.Current.CancellationToken).ToList(cancellationToken: TestContext.Current.CancellationToken).Select(i => i["name"].AsString).ShouldBe(["_id_"]);
     }
 
     [Fact]

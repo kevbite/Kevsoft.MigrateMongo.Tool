@@ -35,7 +35,7 @@ public sealed class ScriptMigrationTests : IDisposable
     private async Task<MigrationContext> Run(string code, IMongoDatabase? database = null, MigrationDirection direction = MigrationDirection.Up, ILogger? logger = null, IClientSessionHandle? session = null, string file = "migrations/20260101000000-test.js")
     {
         _folder.Write(file, code);
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
+        var descriptor = (await _folder.LoadAsync()).Migrations.Single();
         var context = Context(database ?? Shop(name => throw new NotSupportedException(name)), direction, logger, session);
         var migration = descriptor.Create(null!);
         await (direction == MigrationDirection.Up
@@ -115,6 +115,14 @@ public sealed class ScriptMigrationTests : IDisposable
         context.Results["gone"].ShouldBeNull();
         context.Results["previous"].ShouldBe(new BsonInt32(5));
         context.Results.Notes.Select(n => (n.Level, n.Message)).ShouldBe([(NoteLevel.Warning, "heads up")]);
+    }
+
+    [Fact]
+    public async Task A_note_is_info_or_a_warning()
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("export async function up(db, context) { context.results.note('heads up', 'warn'); }"));
+
+        error.Message.ShouldContain("TypeError: A note's level must be 'info' or 'warning', not 'warn'.");
     }
 
     [Fact]
@@ -216,7 +224,7 @@ public sealed class ScriptMigrationTests : IDisposable
 
         _folder.Dispose();
         using var other = new ScriptFolder().Write("migrations/1-x.js", "export async function up(db) { await db.collection('orders').deleteMany({}); }");
-        var migration = new ScriptMigrationSource(other.Root).GetMigrations().Single().Create(null!);
+        var migration = (await other.LoadAsync()).Migrations.Single().Create(null!);
         var thrown = await Should.ThrowAsync<MongoException>(() => migration.UpAsync(Context(database), TestContext.Current.CancellationToken));
         thrown.ShouldBeSameAs(failure);
     }
@@ -233,6 +241,9 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task Writes_that_arent_awaited_still_finish_before_the_migration_does()
     {
         var calls = 0;
+        // A real delay: the write has to be still going when the script returns, and nothing marks that moment for a
+        // signal to wait for. A slow machine can only make the write finish sooner relative to the script, so this can't
+        // fail when the migration does wait; it can only miss it not waiting.
         var database = Shop(name => name == "InsertOneAsync"
             ? Task.Delay(50).ContinueWith(_ => Interlocked.Increment(ref calls), TaskScheduler.Default)
             : throw new NotSupportedException(name));
@@ -246,11 +257,73 @@ public sealed class ScriptMigrationTests : IDisposable
     [Fact]
     public async Task A_cancelled_run_stops_the_script()
     {
-        _folder.Write("migrations/1-forever.js", "export async function up() { while (true) {} }");
-        var migration = new ScriptMigrationSource(_folder.Root).GetMigrations().Single().Create(null!);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        // The write cancels the run, so it's cancelled while the script runs, just before its endless loop.
+        _folder.Write("migrations/1-forever.js", "export async function up(db) { db.collection('orders').insertOne({ a: 1 }); while (true) {} }");
+        var migration = (await _folder.LoadAsync()).Migrations.Single().Create(null!);
+        using var cancellation = new CancellationTokenSource();
+        var database = Shop(name =>
+        {
+            cancellation.Cancel();
+            return name == "InsertOneAsync" ? Task.CompletedTask : throw new NotSupportedException(name);
+        });
 
-        await Should.ThrowAsync<OperationCanceledException>(() => migration.UpAsync(Context(Shop(n => throw new NotSupportedException(n))), cancellation.Token));
+        await Should.ThrowAsync<OperationCanceledException>(() => migration.UpAsync(Context(database), cancellation.Token));
+    }
+
+    [Fact]
+    public async Task Runaway_recursion_in_up_fails_the_migration_with_a_range_error()
+    {
+        var error = await Should.ThrowAsync<ScriptException>(() => Run("""
+            function deeper(n) { return deeper(n + 1) + 1; }
+            export async function up() { deeper(0); }
+            """));
+
+        error.Message.ShouldContain("RangeError");
+        error.Message.ShouldContain("Maximum call stack size exceeded");
+        // Thousands of frames of deeper, shown once with a count: the message is stored with the migration's history.
+        error.Message.Split('\n').Length.ShouldBeLessThan(12);
+        error.Message.ShouldMatch(@"\(the frame above \d+ more times\)");
+        error.Message.ShouldContain("at up (");
+        error.ToString().Length.ShouldBeLessThan(5_000);
+    }
+
+    [Fact]
+    public async Task An_error_shows_at_most_ten_frames_of_its_stack()
+    {
+        // a1 calls a2, and so on to a12, which throws: 15 frames with up and the module's.
+        var chain = string.Join("\n", Enumerable.Range(1, 12).Select(i =>
+            $"function a{i}() {{ const r = {(i < 12 ? $"a{i + 1}()" : "(() => { throw new Error('deep'); })()")}; return r; }}"));
+        var error = await Should.ThrowAsync<ScriptException>(() => Run(chain + "\nexport async function up() { a1(); }"));
+
+        var lines = error.Message.Split('\n');
+        lines.Count(l => l.TrimStart().StartsWith("at ", StringComparison.Ordinal)).ShouldBe(10);
+        lines[^1].Trim().ShouldBe("... 5 more frames");
+    }
+
+    [Fact]
+    public async Task A_script_can_catch_runaway_recursion_and_carry_on()
+    {
+        var context = await Run("""
+            function deeper(n) { return deeper(n + 1) + 1; }
+            export async function up(db, context) {
+              try { deeper(0); } catch (e) { context.results.set('caught', e instanceof RangeError); }
+            }
+            """);
+
+        context.Results["caught"].ShouldBe(BsonBoolean.True);
+    }
+
+    [Fact]
+    public async Task Deep_but_finite_recursion_still_runs()
+    {
+        // Node.js manages about 10,000 frames of a function like this; a migration that recurses a few thousand deep (over
+        // a nested document, say) must keep working.
+        var context = await Run("""
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            export async function up(db, context) { context.results.set('depth', depth(5000)); }
+            """);
+
+        context.Results["depth"].ShouldBe(new BsonInt32(5000));
     }
 
     [Fact]
@@ -405,6 +478,7 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task Writes_queued_before_a_synchronous_throw_finish_before_the_migration_fails()
     {
         var calls = 0;
+        // A real delay, for the reason in Writes_that_arent_awaited_still_finish_before_the_migration_does.
         var database = Shop(name => name == "InsertOneAsync"
             ? Task.Delay(100).ContinueWith(_ => Interlocked.Increment(ref calls), TaskScheduler.Default)
             : throw new NotSupportedException(name));
@@ -471,7 +545,7 @@ public sealed class ScriptMigrationTests : IDisposable
     public async Task A_migration_edited_after_discovery_runs_the_code_that_was_checksummed(string discovered, string edited)
     {
         _folder.Write("migrations/20260101000000-test.js", discovered);
-        var descriptor = new ScriptMigrationSource(_folder.Root).GetMigrations().Single();
+        var descriptor = (await _folder.LoadAsync()).Migrations.Single();
         _folder.Write("migrations/20260101000000-test.js", edited);
         var context = Context(Shop(name => throw new NotSupportedException(name)));
 

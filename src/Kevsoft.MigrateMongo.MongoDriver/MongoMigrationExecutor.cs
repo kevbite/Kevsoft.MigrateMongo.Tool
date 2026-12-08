@@ -229,7 +229,7 @@ public sealed class MongoMigrationExecutor(
 
                 // Creating the collection sets the default collation its indexes inherit, and convertToCapped keeps only _id_,
                 // so the indexes are planned again against the collection as it is now.
-                if (collectionOptions.Changes.Any(c => c.Info.Action is IndexActions.CreateCollection or IndexActions.ConvertToCapped))
+                if (collectionOptions.Changes.Any(c => c is CollectionOptionsChange.CreateCollection or CollectionOptionsChange.ConvertToCapped))
                 {
                     var declaration = collection.Declare(services, database);
                     var existing = await ListCollectionAsync(declaration.Name, cancellationToken).ConfigureAwait(false);
@@ -581,9 +581,12 @@ public sealed class MongoMigrationExecutor(
                 }
             }
 
-            if (current is AggregateException { InnerExceptions.Count: 1 } aggregate)
+            // An AggregateException's InnerException is only the first of its exceptions, so look at them all: it can be
+            // retried only if each of them can, in the same way (two parallel writes that both hit a write conflict).
+            if (current is AggregateException aggregate)
             {
-                return ClassifyTransactionError(aggregate.InnerExceptions[0]);
+                var kinds = aggregate.InnerExceptions.Select(ClassifyTransactionError).Distinct().ToList();
+                return kinds.Count == 1 ? kinds[0] : TransactionErrorKind.None;
             }
         }
 

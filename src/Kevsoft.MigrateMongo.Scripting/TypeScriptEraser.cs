@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Kevsoft.MigrateMongo.Scripting;
 
@@ -12,7 +13,12 @@ namespace Kevsoft.MigrateMongo.Scripting;
 /// <remarks>
 /// A tokenizer and recursive-descent parser over JavaScript statements and expressions and TypeScript's type grammar. It
 /// doesn't build a syntax tree; it only records which spans are types. Ambiguities (<c>a &lt; b &gt; (c)</c>, arrow
-/// functions with return types in conditionals, ...) are resolved as TypeScript's parser resolves them.
+/// functions with return types in conditionals, ...) are resolved as TypeScript's parser resolves them, by trying one
+/// reading and backtracking if it fails. A reading that failed at a position isn't tried there again, so nesting can't
+/// make the work grow exponentially, and when nothing parses, the error reported is the one furthest into the file
+/// (a syntax error in an arrow function's body, say, rather than where reading the arrow as something else failed).
+/// What's accepted follows Node.js's type stripping: where erasing would change what the code means (<c>&lt;T&gt;x</c>
+/// casts) or TypeScript itself rejects it (parameter modifiers outside a constructor), it's an error.
 /// </remarks>
 internal static class TypeScriptEraser
 {
@@ -38,7 +44,16 @@ internal static class TypeScriptEraser
     /// <summary>Blanks <c>[Start, End)</c> (keeping line breaks), or when <see cref="Char"/> isn't a space, puts it at Start.</summary>
     private readonly record struct Edit(int Start, int End, char Char);
 
-    private readonly record struct Snapshot(Token Token, Token Previous, int Edits);
+    private readonly record struct Snapshot(Token Token, Token Previous, int Edits, int ClosedAt);
+
+    /// <summary>A reading tried speculatively, with the flags that change how it parses.</summary>
+    private enum Reading
+    {
+        Arrow,
+        AsyncArrow,
+        TypeArguments,
+        FunctionType,
+    }
 
     /// <summary>The source doesn't parse here. Caught to backtrack when trying one reading of an ambiguity.</summary>
     private sealed class ParseFailure(int position, string message) : Exception(message)
@@ -73,6 +88,12 @@ internal static class TypeScriptEraser
 
         private static readonly HashSet<string> ParameterModifiers = ["public", "private", "protected", "readonly", "override"];
 
+        /// <summary>What can follow <c>declare</c> in a declaration.</summary>
+        private static readonly HashSet<string> DeclarationKeywords =
+        [
+            "var", "let", "const", "function", "class", "enum", "interface", "type", "namespace", "module", "abstract", "global",
+        ];
+
         private static readonly HashSet<string> KeywordTypes =
         [
             "any", "unknown", "number", "bigint", "boolean", "string", "symbol", "object", "never", "undefined", "void", "null",
@@ -84,6 +105,15 @@ internal static class TypeScriptEraser
         private Token _tok;
         private Token _prev;
         private int _ambient;
+
+        // Readings that failed, by where they started, so they aren't tried there again.
+        private readonly HashSet<(int Position, Reading Reading, bool NoIn, bool AllowReturnTypeInArrow)> _failed = [];
+
+        // The failure furthest into the source among the readings that were tried and abandoned.
+        private ParseFailure? _furthest;
+
+        // Failures in the body of an arrow function read as far as its =>, by where the arrow function started.
+        private readonly Dictionary<int, ParseFailure> _arrowBodyFailures = [];
 
         // Where the last statement that ends with its own } (a block, function or class declaration, try, switch) ended:
         // nothing after it can continue it, so erasing what follows needs no ;.
@@ -102,7 +132,8 @@ internal static class TypeScriptEraser
             }
             catch (ParseFailure e)
             {
-                throw Error(e.Position, e.Message);
+                var failure = _furthest is { } furthest && furthest.Position > e.Position ? furthest : e;
+                throw Error(failure.Position, failure.Message);
             }
 
             var output = _src.ToCharArray();
@@ -171,6 +202,7 @@ internal static class TypeScriptEraser
         /// <summary>Parses a statement, erasing it if it's only types. True when it was erased.</summary>
         private bool Statement()
         {
+            EnsureStack();
             var start = _tok.Start;
             var erased = StatementCore();
             if (erased)
@@ -241,7 +273,7 @@ internal static class TypeScriptEraser
                 case "type" when IsTypeName(peek):
                     TypeAlias();
                     return true;
-                case "declare" when peek.Kind == Kind.Identifier && !peek.NewlineBefore:
+                case "declare" when IsDeclarationAfterDeclare(peek):
                     Next();
                     _ambient++;
                     try
@@ -255,8 +287,18 @@ internal static class TypeScriptEraser
 
                     return true;
                 case "namespace" when IsTypeName(peek):
-                case "module" when (peek.Kind is Kind.Identifier || peek.Kind is Kind.String) && !peek.NewlineBefore:
+                case "module" when peek.Kind is Kind.String && !peek.NewlineBefore:
                     return Namespace();
+                case "module" when IsTypeName(peek):
+                    throw Error(_tok.Start,
+                        $"'module {Text(peek)}' declares a namespace the old way, which isn't supported. Use 'namespace {Text(peek)}' instead.");
+                case "using" when IsUsingBinding(peek, disallowOf: false):
+                    VariableStatement();
+                    return false;
+                case "await" when IsId(peek, "using") && !peek.NewlineBefore && IsUsingBinding(PeekAfter(peek), disallowOf: false):
+                    Next();
+                    VariableStatement();
+                    return false;
                 case "global" when _ambient > 0 && Is(peek, "{"):
                     Next();
                     Block();
@@ -330,8 +372,8 @@ internal static class TypeScriptEraser
 
             if (!IsReserved(_tok) && Is(peek, ":"))
             {
-                Next();
-                Next();
+                ExpectIdentifier();
+                Expect(":");
                 SubStatement();
                 return false;
             }
@@ -389,7 +431,8 @@ internal static class TypeScriptEraser
             do
             {
                 Binding();
-                if (At("!"))
+                // `let x!: T`, a definite assignment. On the next line, a ! starts the next statement.
+                if (At("!") && !_tok.NewlineBefore)
                 {
                     EraseToken();
                 }
@@ -415,8 +458,15 @@ internal static class TypeScriptEraser
             if (!At(";"))
             {
                 var peek = Peek();
-                if (AtId("var") || AtId("const") || AtId("let") && (peek.Kind == Kind.Identifier && !IsId(peek, "in") && !IsId(peek, "of") || Is(peek, "[") || Is(peek, "{")))
+                if (AtId("var") || AtId("const") || AtId("let") && (peek.Kind == Kind.Identifier && !IsId(peek, "in") && !IsId(peek, "of") || Is(peek, "[") || Is(peek, "{"))
+                    || AtId("using") && IsUsingBinding(peek, disallowOf: true))
                 {
+                    Next();
+                    VariableDeclarations(noIn: true);
+                }
+                else if (AtId("await") && IsId(peek, "using") && !peek.NewlineBefore && IsUsingBinding(PeekAfter(peek), disallowOf: false))
+                {
+                    Next();
                     Next();
                     VariableDeclarations(noIn: true);
                 }
@@ -513,8 +563,8 @@ internal static class TypeScriptEraser
                     "Use an object with 'as const' instead, e.g. const Color = { Red: 'red', Green: 'green' } as const;");
             }
 
-            Next();
-            Next();
+            ExpectId("enum");
+            ExpectIdentifier();
             Expect("{");
             while (!At("}"))
             {
@@ -539,10 +589,17 @@ internal static class TypeScriptEraser
         {
             var start = _tok.Start;
             Next();
-            Next();
-            while (Eat("."))
+            if (_tok.Kind == Kind.String)
             {
                 Next();
+            }
+            else
+            {
+                ExpectIdentifier();
+                while (Eat("."))
+                {
+                    ExpectIdentifier();
+                }
             }
 
             var typesOnly = true;
@@ -569,8 +626,8 @@ internal static class TypeScriptEraser
 
         private void Interface()
         {
-            Next();
-            Next();
+            ExpectId("interface");
+            ExpectIdentifier();
             TypeParameters();
             if (AtId("extends"))
             {
@@ -587,8 +644,8 @@ internal static class TypeScriptEraser
 
         private void TypeAlias()
         {
-            Next();
-            Next();
+            ExpectId("type");
+            ExpectIdentifier();
             TypeParameters();
             Expect("=");
             Type();
@@ -643,9 +700,9 @@ internal static class TypeScriptEraser
                     Next();
                     if (AtId("require") && Is(Peek(), "("))
                     {
-                        Next();
-                        Next();
-                        Next();
+                        ExpectId("require");
+                        Expect("(");
+                        ExpectString();
                         Expect(")");
                     }
                     else
@@ -667,7 +724,7 @@ internal static class TypeScriptEraser
             if (Eat("*"))
             {
                 ExpectId("as");
-                Next();
+                ExpectIdentifier();
             }
             else
             {
@@ -782,9 +839,9 @@ internal static class TypeScriptEraser
 
             if (AtId("as") && IsId(Peek(), "namespace"))
             {
-                Next();
-                Next();
-                Next();
+                ExpectId("as");
+                ExpectId("namespace");
+                ExpectIdentifier();
                 Eat(";");
                 return true;
             }
@@ -895,7 +952,7 @@ internal static class TypeScriptEraser
             }
 
             TypeParameters();
-            Parameters(constructor: false);
+            RejectParameterProperty(Parameters(), constructor: false);
             ReturnTypeAnnotation();
             if (declaration && !At("{"))
             {
@@ -914,10 +971,16 @@ internal static class TypeScriptEraser
             Expect("}");
         }
 
-        private void Parameters(bool constructor)
+        /// <summary>
+        /// A parameter list. Returns the first parameter modifier (<c>private x</c> and so on), if there is one: it makes a
+        /// parameter property, which only a constructor can have and which generates code, so the caller rejects it once it
+        /// knows this is a parameter list (see <see cref="RejectParameterProperty"/>).
+        /// </summary>
+        private Token? Parameters()
         {
             Expect("(");
             var first = true;
+            Token? modifier = null;
             while (!At(")"))
             {
                 if (At("@"))
@@ -942,14 +1005,8 @@ internal static class TypeScriptEraser
                 first = false;
                 while (_tok.Kind == Kind.Identifier && ParameterModifiers.Contains(Text(_tok)) && CanFollowModifier(Peek()) && !Peek().NewlineBefore)
                 {
-                    if (_ambient == 0 && constructor)
-                    {
-                        throw Error(_tok.Start,
-                            "TypeScript parameter properties aren't supported: they generate code, so they can't be erased. " +
-                            "Declare the field in the class and assign it in the constructor instead (this.x = x;).");
-                    }
-
-                    EraseToken();
+                    modifier ??= _tok;
+                    Next();
                 }
 
                 Eat("...");
@@ -972,10 +1029,27 @@ internal static class TypeScriptEraser
             }
 
             Expect(")");
+            return modifier;
+        }
+
+        private void RejectParameterProperty(Token? modifier, bool constructor)
+        {
+            if (modifier is not { } token)
+            {
+                return;
+            }
+
+            throw constructor
+                ? Error(token.Start,
+                    "TypeScript parameter properties aren't supported: they generate code, so they can't be erased. " +
+                    "Declare the field in the class and assign it in the constructor instead (this.x = x;).")
+                : Error(token.Start,
+                    $"'{Text(token)}' on a parameter makes a parameter property, which TypeScript only allows in a constructor. Remove it.");
         }
 
         private void Binding()
         {
+            EnsureStack();
             if (At("["))
             {
                 Next();
@@ -1044,6 +1118,9 @@ internal static class TypeScriptEraser
 
         private void Class()
         {
+            // A superclass can be another class expression (`class extends class extends ...`), which nests through
+            // LeftHandSide and Primary alone, so it's checked here.
+            EnsureStack();
             ExpectId("class");
             if (_tok.Kind == Kind.Identifier && !AtId("extends") && !AtId("implements"))
             {
@@ -1055,7 +1132,7 @@ internal static class TypeScriptEraser
             {
                 Next();
                 LeftHandSide();
-                if (At("<"))
+                if (AtTypeArgumentsStart())
                 {
                     var start = _tok.Start;
                     TypeArguments();
@@ -1166,23 +1243,14 @@ internal static class TypeScriptEraser
 
             if (At("[") && Peek().Kind == Kind.Identifier && Is(PeekAfter(Peek()), ":"))
             {
-                Next();
-                Next();
-                Next();
-                Type();
-                Expect("]");
-                if (Eat(":"))
-                {
-                    Type();
-                }
-
+                IndexSignature();
                 Eat(";");
                 return (true, false, null);
             }
 
             var constructor = AtId("constructor") || _tok.Kind == Kind.String && Text(_tok)[1..^1] == "constructor";
             PropertyName();
-            if (At("?") || At("!"))
+            if (At("?") || At("!") && !_tok.NewlineBefore)
             {
                 EraseToken();
             }
@@ -1190,7 +1258,7 @@ internal static class TypeScriptEraser
             if (At("(") || At("<"))
             {
                 TypeParameters();
-                Parameters(constructor);
+                RejectParameterProperty(Parameters(), constructor);
                 ReturnTypeAnnotation();
                 if (At("{"))
                 {
@@ -1246,6 +1314,7 @@ internal static class TypeScriptEraser
         /// </summary>
         private void Assignment(bool noIn, bool allowReturnTypeInArrow = true)
         {
+            EnsureStack();
             if (AtId("yield"))
             {
                 Next();
@@ -1312,7 +1381,7 @@ internal static class TypeScriptEraser
 
                     if (Is(peek, "(") || Is(peek, "<"))
                     {
-                        return Speculate(() =>
+                        return Speculate(Reading.AsyncArrow, noIn, allowReturnTypeInArrow, () =>
                         {
                             Next();
                             ParenthesizedArrow(noIn, allowReturnTypeInArrow);
@@ -1331,7 +1400,8 @@ internal static class TypeScriptEraser
                 return false;
             }
 
-            return (At("<") || At("(") && MaybeArrowParameters()) && Speculate(() => ParenthesizedArrow(noIn, allowReturnTypeInArrow));
+            return (At("<") || At("(") && MaybeArrowParameters())
+                && Speculate(Reading.Arrow, noIn, allowReturnTypeInArrow, () => ParenthesizedArrow(noIn, allowReturnTypeInArrow));
         }
 
         /// <summary>Cheap check that <c>(</c> may start arrow parameters, to skip trying for most parenthesized expressions.</summary>
@@ -1355,8 +1425,19 @@ internal static class TypeScriptEraser
 
         private void ParenthesizedArrow(bool noIn, bool allowReturnTypeInArrow)
         {
+            // After these, a line break ends the statement (or makes `async` an identifier), so when one is inside the type
+            // parameters, the ( moves up to where the < was, as Node.js does: `return <T,\n U>(x: T) => x`.
+            var restricted = !_tok.NewlineBefore && (IsId(_prev, "return") || IsId(_prev, "throw") || IsId(_prev, "yield") || IsId(_prev, "async"));
+            var arrowStart = _tok.Start;
+            var typeParameters = _tok.Start;
             TypeParameters();
-            Parameters(constructor: false);
+            if (restricted && _tok.Start > typeParameters && At("(") && ContainsLineTerminator(typeParameters, _tok.Start))
+            {
+                Put(typeParameters, '(');
+                Put(_tok.Start, ' ');
+            }
+
+            var modifier = Parameters();
             var closeParen = _prev.Start;
             var hasReturnType = At(":");
             if (hasReturnType)
@@ -1384,8 +1465,20 @@ internal static class TypeScriptEraser
                 throw Unexpected();
             }
 
+            RejectParameterProperty(modifier, constructor: false);
             Next();
-            ArrowBody(noIn, allowReturnTypeInArrow);
+            try
+            {
+                ArrowBody(noIn, allowReturnTypeInArrow);
+            }
+            catch (ParseFailure e)
+            {
+                // Read as far as =>, so this is an arrow function: what's wrong is in its body, even if what came before
+                // can be read another way (`<T>(x)` as a cast).
+                _arrowBodyFailures.TryAdd(arrowStart, e);
+                throw;
+            }
+
             if (hasReturnType && !allowReturnTypeInArrow && !At(":"))
             {
                 throw Unexpected();
@@ -1417,6 +1510,7 @@ internal static class TypeScriptEraser
 
         private void Binary(int precedence, bool noIn)
         {
+            EnsureStack();
             Unary();
             while (true)
             {
@@ -1500,30 +1594,40 @@ internal static class TypeScriptEraser
 
         private void Unary()
         {
-            if (_tok.Kind == Kind.Punctuator && (At("!") || At("~") || At("+") || At("-") || At("++") || At("--")))
-            {
-                Next();
-                Unary();
-                return;
-            }
+            EnsureStack();
 
-            if (AtId("delete") || AtId("void") || AtId("typeof") || AtId("await"))
+            // Prefix operators are read in a loop rather than by recursion: the JIT may turn that recursion into a tail
+            // call, so whether a long run of them ran out of stack would depend on how the method was compiled.
+            while ((_tok.Kind == Kind.Punctuator && (At("!") || At("~") || At("+") || At("-") || At("++") || At("--")))
+                || AtId("delete") || AtId("void") || AtId("typeof") || AtId("await"))
             {
                 Next();
-                Unary();
-                return;
             }
 
             if (At("<"))
             {
-                // <T>x, a type assertion.
+                // <T>x, a type assertion (a generic arrow function was tried first). Erasing it can change what the code
+                // means (`<T>{ a }` would become a block, `return <T>` then a line break would return nothing), so like
+                // Node.js, reject it, once it's read whole: if it doesn't parse, the error that's reported is the one
+                // furthest in, such as one in the body of a generic arrow function that didn't parse. A generic arrow
+                // function with untyped parameters reads as a cast too (`<T>(x) => ...`), so if one was read from here
+                // as far as its =>, the error is the one in its body.
                 var start = _tok.Start;
                 Next();
                 Type();
                 Expect(">");
-                Erase(start, _prev.End);
                 Unary();
-                return;
+                if (_arrowBodyFailures.TryGetValue(start, out var body))
+                {
+                    // A reading nested in the body may have failed further in than the one that failed the body (a nested
+                    // arrow function's body, abandoned for another reading that failed sooner).
+                    var failure = _furthest is { } furthest && furthest.Position > body.Position ? furthest : body;
+                    throw Error(failure.Position, failure.Message);
+                }
+
+                throw Error(start,
+                    "Type assertions with angle brackets (<T>expr) aren't supported: erasing them can change what the code means. " +
+                    "Use 'expr as T' instead.");
             }
 
             LeftHandSide();
@@ -1549,10 +1653,11 @@ internal static class TypeScriptEraser
 
         private void New()
         {
+            EnsureStack();
             Next();
             if (Eat("."))
             {
-                Next();
+                ExpectId("target");
                 return;
             }
 
@@ -1588,7 +1693,7 @@ internal static class TypeScriptEraser
                 else if (At("?.") && allowCall)
                 {
                     Next();
-                    if (At("<"))
+                    if (AtTypeArgumentsStart())
                     {
                         var start = _tok.Start;
                         TypeArguments();
@@ -1626,7 +1731,7 @@ internal static class TypeScriptEraser
                 {
                     EraseToken();
                 }
-                else if (At("<") && TypeArgumentsInExpression())
+                else if (AtTypeArgumentsStart() && TypeArgumentsInExpression())
                 {
                 }
                 else if (allowCall && At("("))
@@ -1641,7 +1746,7 @@ internal static class TypeScriptEraser
         }
 
         /// <summary><c>f&lt;T&gt;</c>: type arguments if what follows the <c>&gt;</c> fits (TypeScript's <c>canFollowTypeArguments</c>).</summary>
-        private bool TypeArgumentsInExpression() => Speculate(() =>
+        private bool TypeArgumentsInExpression() => Speculate(Reading.TypeArguments, false, false, () =>
         {
             var start = _tok.Start;
             TypeArguments();
@@ -1696,9 +1801,9 @@ internal static class TypeScriptEraser
                             Class();
                             return;
                         case "import" when Is(peek, "."):
-                            Next();
-                            Next();
-                            Next();
+                            ExpectId("import");
+                            Expect(".");
+                            ExpectId("meta");
                             return;
                     }
 
@@ -1801,7 +1906,7 @@ internal static class TypeScriptEraser
                     if (At("(") || At("<"))
                     {
                         TypeParameters();
-                        Parameters(constructor: false);
+                        RejectParameterProperty(Parameters(), constructor: false);
                         ReturnTypeAnnotation();
                         FunctionBody();
                     }
@@ -1945,7 +2050,16 @@ internal static class TypeScriptEraser
 
         private void TypeArguments()
         {
-            Expect("<");
+            // `f<<T>(x: T) => T>(g)` scans as `<<`: its first < opens the type arguments.
+            if (At("<<"))
+            {
+                Consume(1);
+            }
+            else
+            {
+                Expect("<");
+            }
+
             do
             {
                 if (At(">"))
@@ -1962,11 +2076,13 @@ internal static class TypeScriptEraser
 
         private void Type(bool noConditional = false)
         {
+            EnsureStack();
             if (At("<"))
             {
                 TypeParameters();
-                Parameters(constructor: false);
+                var modifier = Parameters();
                 Expect("=>");
+                RejectParameterProperty(modifier, constructor: false);
                 ReturnType();
                 return;
             }
@@ -1980,16 +2096,18 @@ internal static class TypeScriptEraser
 
                 Next();
                 TypeParameters();
-                Parameters(constructor: false);
+                var modifier = Parameters();
                 Expect("=>");
+                RejectParameterProperty(modifier, constructor: false);
                 ReturnType();
                 return;
             }
 
-            if (At("(") && Speculate(() =>
+            if (At("(") && Speculate(Reading.FunctionType, false, false, () =>
                 {
-                    Parameters(constructor: false);
+                    var modifier = Parameters();
                     Expect("=>");
+                    RejectParameterProperty(modifier, constructor: false);
                     ReturnType();
                 }))
             {
@@ -2030,18 +2148,19 @@ internal static class TypeScriptEraser
 
         private void TypeOperator(bool noConditional)
         {
-            var peek = Peek();
-            if ((AtId("keyof") || AtId("unique") || AtId("readonly")) && CanStartType(peek))
+            EnsureStack();
+
+            // A loop for the same reason as Unary's prefix operators.
+            while ((AtId("keyof") || AtId("unique") || AtId("readonly")) && CanStartType(Peek()))
             {
                 Next();
-                TypeOperator(noConditional);
-                return;
             }
 
+            var peek = Peek();
             if (AtId("infer") && peek.Kind == Kind.Identifier)
             {
-                Next();
-                Next();
+                ExpectId("infer");
+                ExpectIdentifier();
                 if (AtId("extends") && !_tok.NewlineBefore)
                 {
                     // `infer U extends C` has a constraint unless that makes a conditional type: `infer U extends C ? X : Y`.
@@ -2165,7 +2284,7 @@ internal static class TypeScriptEraser
 
         private void TypeArgumentsOnSameLine()
         {
-            if (At("<") && !_tok.NewlineBefore)
+            if (AtTypeArgumentsStart() && !_tok.NewlineBefore)
             {
                 TypeArguments();
             }
@@ -2275,7 +2394,7 @@ internal static class TypeScriptEraser
             }
 
             Expect("[");
-            Next();
+            ExpectIdentifier();
             ExpectId("in");
             Type();
             if (AtId("as"))
@@ -2349,16 +2468,7 @@ internal static class TypeScriptEraser
 
             if (At("[") && Peek().Kind == Kind.Identifier && Is(PeekAfter(Peek()), ":"))
             {
-                Next();
-                Next();
-                Next();
-                Type();
-                Expect("]");
-                if (Eat(":"))
-                {
-                    Type();
-                }
-
+                IndexSignature();
                 return;
             }
 
@@ -2374,10 +2484,24 @@ internal static class TypeScriptEraser
             }
         }
 
+        /// <summary><c>[key: K]: V</c>, in a class or an object type.</summary>
+        private void IndexSignature()
+        {
+            Expect("[");
+            ExpectIdentifier();
+            Expect(":");
+            Type();
+            Expect("]");
+            if (Eat(":"))
+            {
+                Type();
+            }
+        }
+
         private void Signature()
         {
             TypeParameters();
-            Parameters(constructor: false);
+            RejectParameterProperty(Parameters(), constructor: false);
             if (Eat(":"))
             {
                 ReturnType();
@@ -2423,6 +2547,23 @@ internal static class TypeScriptEraser
         };
 
         private bool IsTypeName(Token token) => token.Kind == Kind.Identifier && !token.NewlineBefore && !IsReserved(token);
+
+        /// <summary>
+        /// Whether <c>declare</c> followed by this token starts a declaration (TypeScript's <c>isDeclaration</c>), rather than
+        /// being an identifier: <c>declare in x</c>, <c>declare.x</c>.
+        /// </summary>
+        private bool IsDeclarationAfterDeclare(Token token) =>
+            !token.NewlineBefore && token.Kind == Kind.Identifier && DeclarationKeywords.Contains(Text(token));
+
+        /// <summary>
+        /// Whether <c>using</c> followed by this token starts a <c>using</c> declaration: a binding name on the same line
+        /// (TypeScript's <c>isUsingDeclaration</c>). <c>using[0]</c> and <c>using in x</c> use an identifier named using.
+        /// </summary>
+        private bool IsUsingBinding(Token token, bool disallowOf) =>
+            !token.NewlineBefore && token.Kind == Kind.Identifier && !IsReserved(token) && !(disallowOf && IsId(token, "of"));
+
+        /// <summary>At <c>&lt;</c>, or <c>&lt;&lt;</c> whose first character opens type arguments (<c>f&lt;&lt;T&gt;() =&gt; T&gt;()</c>).</summary>
+        private bool AtTypeArgumentsStart() => At("<") || At("<<");
 
         private bool IsReserved(Token token) => token.Kind == Kind.Identifier && ReservedWords.Contains(Text(token));
 
@@ -2484,32 +2625,83 @@ internal static class TypeScriptEraser
             Next();
         }
 
+        /// <summary>A name: an identifier that isn't a reserved word.</summary>
+        private void ExpectIdentifier()
+        {
+            if (_tok.Kind != Kind.Identifier || IsReserved(_tok))
+            {
+                throw Unexpected();
+            }
+
+            Next();
+        }
+
+        private void ExpectString()
+        {
+            if (_tok.Kind != Kind.String)
+            {
+                throw Unexpected();
+            }
+
+            Next();
+        }
+
         private Token Peek() => ScanAt(_tok.End);
 
         private Token PeekAfter(Token token) => token.Kind == Kind.Eof ? token : ScanAt(token.End);
 
-        private Snapshot Save() => new(_tok, _prev, _edits.Count);
+        private Snapshot Save() => new(_tok, _prev, _edits.Count, _closedAt);
 
         private void Restore(Snapshot snapshot)
         {
             _tok = snapshot.Token;
             _prev = snapshot.Previous;
+            _closedAt = snapshot.ClosedAt;
             _edits.RemoveRange(snapshot.Edits, _edits.Count - snapshot.Edits);
         }
 
-        /// <summary>Tries <paramref name="parse"/>, backtracking (and returning false) if it doesn't parse.</summary>
-        private bool Speculate(Action parse)
+        /// <summary>
+        /// Tries <paramref name="parse"/> (a <paramref name="reading"/> of what's here, parsed with these flags), backtracking
+        /// and returning false if it doesn't parse. A reading that failed here once isn't tried here again: it would fail the
+        /// same way, and retrying it at every level of nesting (each <c>(</c> in <c>(a = (a = (a = ...)))</c> could start
+        /// an arrow function's parameters) made the work double with each level.
+        /// </summary>
+        private bool Speculate(Reading reading, bool noIn, bool allowReturnTypeInArrow, Action parse)
         {
+            var key = (_tok.Start, reading, noIn, allowReturnTypeInArrow);
+            if (_failed.Contains(key))
+            {
+                return false;
+            }
+
             var snapshot = Save();
             try
             {
                 parse();
                 return true;
             }
-            catch (ParseFailure)
+            catch (ParseFailure e)
             {
+                if (_furthest is null || e.Position > _furthest.Position)
+                {
+                    _furthest = e;
+                }
+
                 Restore(snapshot);
+                _failed.Add(key);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Called on the way into each production that can nest: code nested deeper than the stack can take is an error
+        /// rather than a stack overflow, which would end the process.
+        /// </summary>
+        private void EnsureStack()
+        {
+            if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                throw Error(_tok.Start, ScriptSource.NestedTooDeeply);
             }
         }
 

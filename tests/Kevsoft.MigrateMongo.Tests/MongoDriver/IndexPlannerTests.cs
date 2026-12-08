@@ -16,7 +16,7 @@ public sealed class IndexPlannerTests
         var plan = Plan([Declared(new BsonDocument { { "companyId", 1 }, { "status", -1 } }), Declared(new BsonDocument("reference", 1), new BsonDocument("unique", true))], [IdIndex]);
 
         Summary(plan).ShouldBe(["create companyId_1_status_-1", "create reference_1 (unique)"]);
-        plan.Changes[1].Create.ShouldBe(new BsonDocument { { "key", new BsonDocument("reference", 1) }, { "name", "reference_1" }, { "unique", true } });
+        plan.Changes[1].ShouldBeOfType<PlannedChange.Create>().Spec.ShouldBe(new BsonDocument { { "key", new BsonDocument("reference", 1) }, { "name", "reference_1" }, { "unique", true } });
         plan.Problems.ShouldBeEmpty();
     }
 
@@ -51,10 +51,12 @@ public sealed class IndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("modify");
         change.Info.Detail.ShouldBe("hidden: false → true; expireAfterSeconds 3600 → 60");
-        change.CollMods.ShouldBe([
+        var modify = change.ShouldBeOfType<PlannedChange.Modify>();
+        modify.CollMods.ShouldBe([
             new BsonDocument { { "name", "at_1" }, { "hidden", true } },
             new BsonDocument { { "name", "at_1" }, { "expireAfterSeconds", 60L } },
         ]);
+        modify.ConvertToUnique.ShouldBeFalse();
     }
 
     [Theory]
@@ -70,7 +72,14 @@ public sealed class IndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe(action);
         change.Info.Detail.ShouldStartWith("expireAfterSeconds: none → 3600");
-        change.CollMods.ShouldBe(canAddTtl ? [new BsonDocument { { "name", "at_1" }, { "expireAfterSeconds", 3600L } }] : []);
+        if (canAddTtl)
+        {
+            change.ShouldBeOfType<PlannedChange.Modify>().CollMods.ShouldBe([new BsonDocument { { "name", "at_1" }, { "expireAfterSeconds", 3600L } }]);
+        }
+        else
+        {
+            change.ShouldBeOfType<PlannedChange.Rebuild>();
+        }
     }
 
     [Theory]
@@ -107,7 +116,16 @@ public sealed class IndexPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe(action);
-        change.ConvertToUnique.ShouldBe(canConvert);
+        if (canConvert)
+        {
+            var modify = change.ShouldBeOfType<PlannedChange.Modify>();
+            modify.ConvertToUnique.ShouldBeTrue();
+            modify.CollMods.ShouldBeEmpty("unique is made with prepareUnique then unique, not a plain collMod");
+        }
+        else
+        {
+            change.ShouldBeOfType<PlannedChange.Rebuild>();
+        }
     }
 
     [Fact]
@@ -121,8 +139,10 @@ public sealed class IndexPlannerTests
         change.Info.Action.ShouldBe("rebuild");
         change.Info.Index.ShouldBe("by_email");
         change.Info.Detail.ShouldBe("sparse: false → true (drop, then create)");
-        change.DropName.ShouldBe("by_email");
-        change.Create!["name"].AsString.ShouldBe("by_email");
+        var rebuild = change.ShouldBeOfType<PlannedChange.Rebuild>();
+        rebuild.DropName.ShouldBe("by_email");
+        rebuild.Existing["name"].AsString.ShouldBe("by_email");
+        rebuild.Spec["name"].AsString.ShouldBe("by_email");
         change.Info.Blocked.ShouldBeNull();
     }
 
@@ -134,9 +154,10 @@ public sealed class IndexPlannerTests
             [IdIndex, Server("reference_1", new BsonDocument("reference", 1), new BsonDocument { { "unique", true }, { "sparse", true } })]);
 
         var change = plan.Changes.ShouldHaveSingleItem();
-        (change.Info.Action, change.Info.Index, change.DropName).ShouldBe(("rebuild", "reference_1", "reference_1"));
+        var rebuild = change.ShouldBeOfType<PlannedChange.Rebuild>();
+        (change.Info.Action, change.Info.Index, rebuild.DropName).ShouldBe(("rebuild", "reference_1", "reference_1"));
         change.Info.Detail.ShouldBe("sparse: true → false; name reference_1 → reference_unique (drop, then create)");
-        change.Create.ShouldBe(new BsonDocument { { "key", new BsonDocument("reference", 1) }, { "name", "reference_unique" }, { "unique", true } });
+        rebuild.Spec.ShouldBe(new BsonDocument { { "key", new BsonDocument("reference", 1) }, { "name", "reference_unique" }, { "unique", true } });
     }
 
     [Fact]
@@ -149,7 +170,7 @@ public sealed class IndexPlannerTests
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("rebuild");
         change.Info.Detail.ShouldBe("keys { companyId: 1, status: 1 } → { companyId: 1, status: 1, createdAt: -1 } (drop, then create)");
-        change.Create!["key"].ShouldBe(new BsonDocument { { "companyId", 1 }, { "status", 1 }, { "createdAt", -1 } });
+        change.ShouldBeOfType<PlannedChange.Rebuild>().Spec["key"].ShouldBe(new BsonDocument { { "companyId", 1 }, { "status", 1 }, { "createdAt", -1 } });
     }
 
     [Fact]
@@ -250,12 +271,17 @@ public sealed class IndexPlannerTests
         BsonDocument[] existing = [IdIndex, Server("status_1", new BsonDocument("status", 1)), Server("old_1", new BsonDocument("old", 1))];
         IndexDeclaration[] declared = [Declared(new BsonDocument("status", 1))];
 
-        Summary(Plan(declared, existing)).ShouldBe(["keep old_1 (not declared (prune: report))"]);
-        Summary(Plan(declared, existing, Policy(prune: "drop"))).ShouldBe(["drop old_1 (not declared)"]);
+        var report = Plan(declared, existing);
+        Summary(report).ShouldBe(["keep old_1 (not declared (prune: report))"]);
+        report.Changes[0].ShouldBeOfType<PlannedChange.Keep>();
+
+        var drop = Plan(declared, existing, Policy(prune: "drop"));
+        Summary(drop).ShouldBe(["drop old_1 (not declared)"]);
+        drop.Changes[0].ShouldBeOfType<PlannedChange.Drop>().Name.ShouldBe("old_1");
 
         var hide = Plan(declared, existing, Policy(prune: "hide"));
         Summary(hide).ShouldBe(["hide old_1 (not declared)"]);
-        hide.Changes[0].CollMods.ShouldBe([new BsonDocument { { "name", "old_1" }, { "hidden", true } }]);
+        hide.Changes[0].ShouldBeOfType<PlannedChange.Hide>().Name.ShouldBe("old_1");
         hide.Hidden.ShouldBe(new Dictionary<string, DateTime> { ["old_1"] = Now });
     }
 
@@ -299,7 +325,7 @@ public sealed class IndexPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Detail.ShouldBe("hidden: true → false");
-        change.CollMods.ShouldBe([new BsonDocument { { "name", "old_1" }, { "hidden", false } }]);
+        change.ShouldBeOfType<PlannedChange.Modify>().CollMods.ShouldBe([new BsonDocument { { "name", "old_1" }, { "hidden", false } }]);
         plan.Hidden.ShouldBeEmpty();
     }
 
@@ -332,7 +358,7 @@ public sealed class IndexPlannerTests
             [IdIndex, Server("by_email", new BsonDocument("email", 1)), Server("email_lookup", new BsonDocument { { "email", 1 }, { "x", 1 } })],
             Policy(prune: "drop"));
 
-        var rebuild = plan.Changes.Single(c => c.Info.Action == "rebuild");
+        var rebuild = plan.Changes.OfType<PlannedChange.Rebuild>().Single();
         (rebuild.Info.Blocked, rebuild.Info.Reason).ShouldBe((true, "email_lookup is taken"));
         plan.Problems.ShouldBe([
             "users: by_email is rebuilt as email_lookup, but the server already has an index called email_lookup (not declared). " +
@@ -348,7 +374,7 @@ public sealed class IndexPlannerTests
             [IdIndex, Server("by_email", new BsonDocument("email", 1)), Server("email_lookup", new BsonDocument { { "email", 1 }, { "x", 1 } })],
             Policy(prune: "drop", onRebuild: "fail"));
 
-        var rebuild = plan.Changes.Single(c => c.Info.Action == "rebuild");
+        var rebuild = plan.Changes.OfType<PlannedChange.Rebuild>().Single();
         (rebuild.Info.Blocked, rebuild.Info.Reason).ShouldBe((true, "indexes.onRebuild is fail; email_lookup is taken"));
         plan.Problems.Count.ShouldBe(2);
     }
@@ -503,7 +529,7 @@ public sealed class IndexPlannerTests
 
         var change = plan.Changes.ShouldHaveSingleItem();
         change.Info.Action.ShouldBe("rebuild");
-        change.DropName.ShouldBe("body_text");
+        change.ShouldBeOfType<PlannedChange.Rebuild>().DropName.ShouldBe("body_text");
     }
 
     [Fact]
@@ -592,7 +618,7 @@ public sealed class IndexPlannerTests
             ],
             Policy(allowUnmatched: true));
 
-        var rebuild = plan.Changes.Single(c => c.Info.Action == "rebuild");
+        var rebuild = plan.Changes.OfType<PlannedChange.Rebuild>().Single();
         (rebuild.DropName, rebuild.Info.Blocked).ShouldBe(("body_text", true));
         plan.Problems.ShouldBe([
             "users: body_text is rebuilt as search, but the server already has an index called search (not declared). " +
