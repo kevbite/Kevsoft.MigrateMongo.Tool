@@ -3,6 +3,7 @@
 **Get started**
 
 - [Installation](./getting-started/Installation.md)
+- [Verifying Downloads](./getting-started/Verifying-Downloads.md)
 - [Getting Started (C#)](./getting-started/Getting-Started.md)
 - [Getting Started with JavaScript or TypeScript](./getting-started/Getting-Started-JavaScript.md)
 - [Project Setup](./getting-started/Project-Setup.md)

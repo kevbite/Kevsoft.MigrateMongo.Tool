@@ -38,12 +38,18 @@ updates:
       github-actions:
         patterns: ['*']
 
+  # docker/Dockerfile pins each base image by tag and digest; Dependabot updates both together.
   - package-ecosystem: docker
     directory: /docker
     schedule:
       interval: weekly
     cooldown:
       default-days: 3
+    ignore:
+      # The .NET versions in the images are chosen: the SDK and runtime-deps follow the tool's .NET, and the aspnet
+      # stage is there to add the .NET 10 runtime (the floor). A new major is a decision, not an update.
+      - dependency-name: '*dotnet/*'
+        update-types: ['version-update:semver-major']
 
 # No npm entry: npm/migrate-mongo has no dependencies (the platform packages it lists are built from this repository),
 # so there's nothing for Dependabot to update there.

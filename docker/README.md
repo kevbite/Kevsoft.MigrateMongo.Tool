@@ -6,7 +6,7 @@ It has two variants:
 | Image | Includes | Use it when |
 |---|---|---|
 | `ghcr.io/kevbite/migrate-mongo:<tag>` | .NET 11 SDK and .NET 10 runtime | You want the container to build and run your migrations project. |
-| `ghcr.io/kevbite/migrate-mongo:<tag>-bundle` | Runtime dependencies only | You have JavaScript or TypeScript migrations, or a prebuilt Linux bundle, and don't need an SDK in the image. |
+| `ghcr.io/kevbite/migrate-mongo:<tag>-bundle` | The tool on Ubuntu chiseled: no .NET, shell or package manager | You have JavaScript or TypeScript migrations, or a prebuilt Linux bundle, and don't need an SDK in the image. |
 
 Both variants support `linux/amd64` and `linux/arm64`. Releases publish version tags, such as `1.0.1`, and a moving
 `latest` tag (or `latest-bundle`). Pin a version tag in deployment pipelines to control upgrades.
@@ -28,12 +28,14 @@ Set `MONGODB_URL` in the host environment or your CI secret store, then run:
 ```bash
 docker run --rm \
   --mount "type=bind,source=$PWD,target=/src" \
+  --user "$(id -u):$(id -g)" \
   --env MONGODB_URL \
   ghcr.io/kevbite/migrate-mongo:latest \
   up
 ```
 
-In PowerShell, use:
+On Linux `--user` is needed: the image builds your project and writes `bin` and `obj` into the mounted folder (see
+[Users and mounted folders](#users-and-mounted-folders)). In PowerShell, use:
 
 ```powershell
 docker run --rm `
@@ -44,8 +46,7 @@ docker run --rm `
 ```
 
 The SDK image contains .NET 11 and the .NET 10 runtime. It can build projects targeting supported frameworks, but a
-`global.json` that pins an SDK not in the image will prevent the build. If you run on Linux, you can pass
-`--user "$(id -u):$(id -g)" --env HOME=/tmp` to avoid root-owned build files in the mounted repository.
+`global.json` that pins an SDK not in the image will prevent the build.
 
 ## Run JavaScript or TypeScript migrations
 
@@ -99,6 +100,20 @@ docker run --rm \
 
 Replace `MyApp.Migrations` with the executable name produced by your project. The config file can be in the working
 directory or next to the bundle. This image cannot build a project; `up` needs the `--runner` bundle path.
+
+## Users and mounted folders
+
+Both images run as the non-root user `app` (UID 1654). `HOME` is `/tmp`, so the .NET CLI and NuGet can write there
+whichever user the container runs as.
+
+On Linux a mounted folder keeps its host owner and permissions, so `app` can read your repository but not write to it.
+Run as yourself, with `--user "$(id -u):$(id -g)"`, whenever the container writes to the mount: builds in the SDK
+image, and `init` and `create`. What it writes is then yours. Commands that only read, such as `up` in the `-bundle`
+image, work as `app`. Docker Desktop on macOS, and on Windows for a folder on a Windows drive, lets the container write
+to the mount whatever its user.
+
+To run as root, pass `--user root`, or set `USER root` in an image built from these. The `-bundle` image has no shell or
+package manager.
 
 ## Connect to MongoDB
 

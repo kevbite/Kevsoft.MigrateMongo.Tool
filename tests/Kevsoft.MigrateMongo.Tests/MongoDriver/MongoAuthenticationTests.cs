@@ -34,9 +34,27 @@ public class MongoAuthenticationTests
         var error = Should.Throw<ConfigException>(() =>
             MongoDriverBackend.Create(config, services, NullLoggerFactory.Instance));
 
-        error.Message.ShouldBe("'mongodb.url' is not a valid MongoDB connection string.");
+        error.Message.ShouldStartWith("'mongodb.url' (mongodb://<redacted>@db.internal:27017) is not a valid MongoDB connection string: ");
         error.Message.ShouldNotContain("sensitive-password");
         error.Message.ShouldNotContain(connectionString);
+    }
+
+    [Fact]
+    public void Invalid_connection_string_error_leaves_out_a_driver_reason_that_holds_a_secret()
+    {
+        const string connectionString = "mongodb://db.internal:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:s3cr3t-t0ken,broken";
+        var services = new ServiceCollection().BuildServiceProvider();
+        var config = new ResolvedConfig { MongoUrl = connectionString, DatabaseName = "app" };
+
+        var error = Should.Throw<ConfigException>(() =>
+            MongoDriverBackend.Create(config, services, NullLoggerFactory.Instance));
+
+        // Driver 3.9.0 quotes the whole authMechanismProperties value in its reason, so that's left out; later drivers
+        // don't, and their reason is kept. Either way the token never shows.
+        error.Message.ShouldStartWith(
+            "'mongodb.url' (mongodb://db.internal:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,broken) " +
+            "is not a valid MongoDB connection string");
+        error.Message.ShouldNotContain("s3cr3t-t0ken");
     }
 
     [Fact]

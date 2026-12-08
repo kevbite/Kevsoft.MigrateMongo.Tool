@@ -66,7 +66,7 @@ On Windows, Linux and macOS (x64 and arm64) you get a Native AOT build that does
 native executable without .NET, use one of the install scripts below.
 
 ```bash
-curl -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh
 ```
 
 ```powershell

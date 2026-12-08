@@ -133,6 +133,24 @@ public sealed class MigrationEngineTests
     }
 
     [Fact]
+    public async Task A_connection_string_in_a_migrations_error_is_shown_and_stored_without_its_password()
+    {
+        var result = await Engine([Migrations.Create("20260101000001", "boom", transaction: TransactionMode.Never,
+                up: () => throw new InvalidOperationException("Couldn't copy to mongodb://deploy:s3cret@archive.internal/app."))])
+            .UpAsync(null, CancellationToken.None);
+
+        const string error = "InvalidOperationException: Couldn't copy to mongodb://<redacted>@archive.internal/app.";
+        result.Message.ShouldBe($"Migration 20260101000001 boom failed: {error}");
+        _store.States["20260101000001"].Error.ShouldBe(error);
+        _store.History.Single().Error.ShouldBe(error);
+        var failed = _sink.Events.Single(e => e.Type == "migrationFailed");
+        failed.Error.ShouldBe(error);
+        var details = failed.Details.ShouldNotBeNull();
+        details.ShouldNotContain("s3cret");
+        details.ShouldContain("mongodb://<redacted>@archive.internal/app.");
+    }
+
+    [Fact]
     public async Task Transactional_migration_is_not_committed_after_lock_loss()
     {
         var migration = Migrations.Create("20260101000001", "stale", up: () =>

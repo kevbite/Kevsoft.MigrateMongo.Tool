@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Kevsoft.MigrateMongo.Config;
 using Kevsoft.MigrateMongo.Protocol;
 
 namespace Kevsoft.MigrateMongo.Engine;
@@ -1278,7 +1279,7 @@ internal sealed partial class MigrationEngine
             DurationMs = durationMs,
             Error = error,
             // A cancellation's stack trace says nothing about the migration.
-            Details = cause is null or OperationCanceledException ? null : cause.ToString(),
+            Details = cause is null or OperationCanceledException ? null : Redact.ConnectionStrings(cause.ToString()),
             Exception = cause,
             Output = output,
         });
@@ -1290,10 +1291,12 @@ internal sealed partial class MigrationEngine
     /// <summary>The exception that made a migration fail, without the executor's wrapper around it.</summary>
     private static Exception Cause(Exception e) => e is MigrationExecutionException { InnerException: { } inner } ? Cause(inner) : e;
 
+    // The message is shown, logged and stored in the history, so a connection string in it (from a migration's own
+    // exception, say) has its secrets hidden.
     private static string Describe(Exception e) => Cause(e) switch
     {
         OperationCanceledException => "The operation was cancelled.",
-        var cause => $"{cause.GetType().Name}: {OneFullStop(cause.Message)}",
+        var cause => $"{cause.GetType().Name}: {OneFullStop(Redact.ConnectionStrings(cause.Message))}",
     };
 
     /// <summary>

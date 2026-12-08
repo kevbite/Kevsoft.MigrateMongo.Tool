@@ -137,6 +137,7 @@ internal sealed class ScriptMigrationSource : IMigrationSource
     /// <summary>
     /// The scripts (<see cref="ScriptFiles.IsScript"/>) directly in a folder, relative to the root with forward slashes, in ordinal order.
     /// </summary>
+    /// <exception cref="ScriptException">One of them is a link to a file outside the root.</exception>
     private List<string> Files(string folder)
     {
         var directory = Path.Combine(_root, folder);
@@ -145,12 +146,23 @@ internal sealed class ScriptMigrationSource : IMigrationSource
             return [];
         }
 
-        return Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
+        var files = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
             .Select(Path.GetFileName)
             .Where(f => f is not null && ScriptFiles.IsScript(f))
             .Select(f => $"{folder}/{f}")
             .Order(StringComparer.Ordinal)
             .ToList();
+
+        // What runs is what's in the scripts folder, as for the files scripts import (see SnapshotModuleLoader).
+        var outside = files.FirstOrDefault(f => !ScriptFiles.IsInside(_root, Path.Combine(_root, f)));
+        if (outside is not null)
+        {
+            throw new ScriptException(
+                $"{outside} is a link to a file outside the scripts folder '{_root}'. Scripts are only read from the scripts folder; " +
+                "move the file into it, or point the tool at the folder the file is in.");
+        }
+
+        return files;
     }
 
     /// <summary>

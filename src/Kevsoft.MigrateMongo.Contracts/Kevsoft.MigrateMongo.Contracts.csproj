@@ -16,6 +16,7 @@
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Hosting" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.MongoDriver" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Runner" />
+    <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Tunnel" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.IntegrationTests" />
     <InternalsVisibleTo Include="migrate-mongo" />
     <InternalsVisibleTo Include="Kevsoft.MigrateMongo.Tests" />

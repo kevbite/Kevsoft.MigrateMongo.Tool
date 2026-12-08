@@ -29,8 +29,26 @@ internal sealed class ScriptEngine : IDisposable
             // Measures the stack that's left rather than counting calls, so it also catches recursion through getters,
             // `new`, coercions and callbacks, and the script can catch the error like any other.
             options.Constraints.StackOverflowGuard = true;
+
+            // The sandbox (see "Trust model" in wiki/concepts/JavaScript-Runtime.md; SandboxTests pins each part). These
+            // are Jint's defaults, set here so the boundary is stated where the engine is made and a change of default
+            // can't widen it: no .NET types, objects or reflection, and no require() (CommonJS files get one that loads
+            // only @kevsoft/migrate-mongo).
+            options.Interop.Enabled = false;
+            options.Interop.AllowGetType = false;
+            options.Interop.AllowSystemReflection = false;
+            options.Modules.RegisterRequire = false;
+            // Not a default: Atomics.wait would block the script's thread where the run's cancellation can't stop it, and
+            // a migration has no other thread to wait for.
+            options.AgentCanSuspend = false;
+            // Cancellation is checked between steps, so a regular expression that backtracks without end could otherwise
+            // hold the thread for good. Ten seconds for one match is Jint's default, and far more than any sane one takes.
+            options.Constraints.RegexTimeout = RegexTimeout;
         });
     }
+
+    /// <summary>The longest one regular expression match may take before the script fails.</summary>
+    public static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>The engine itself, for the bridges that create JavaScript values and functions.</summary>
     public Engine Jint { get; }
@@ -85,7 +103,7 @@ internal sealed class ScriptEngine : IDisposable
     {
         if (ScriptSource.IsCommonJs(source, file))
         {
-            var specifier = $"(commonjs)/{file}";
+            var specifier = CommonJsPrefix + file;
             Jint.Modules.Add(specifier, ScriptSource.WrapCommonJs(source));
             return Jint.Modules.Import(specifier);
         }
@@ -93,6 +111,16 @@ internal sealed class ScriptEngine : IDisposable
         _loader.Snapshot(Path.Combine(Root, file), source);
         return Jint.Modules.Import("./" + file);
     }
+
+    /// <summary>What a CommonJS file's wrapper is registered as, followed by the file's path under the root.</summary>
+    private const string CommonJsPrefix = "(commonjs)/";
+
+    /// <summary>
+    /// Whether a name (a specifier that isn't a path) is one of the modules this class registers: the runtime and the
+    /// wrappers of CommonJS files. Scripts can't import any other name.
+    /// </summary>
+    public static bool IsRegistered(string name) =>
+        name == ScriptModule.Name || name.StartsWith(CommonJsPrefix, StringComparison.Ordinal);
 
     public void Dispose() => Jint.Dispose();
 }

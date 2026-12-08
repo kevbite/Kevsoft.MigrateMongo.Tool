@@ -61,10 +61,10 @@ install it.
 Linux and macOS install to `~/.local/bin` (`/usr/local/bin` as root):
 
 ```bash
-curl -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh
 
 # a specific version, somewhere else
-curl -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh -s -- --version 0.2.0 --install-dir ./bin
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/releases/latest/download/install.sh | sh -s -- --version 0.2.0 --install-dir ./bin
 ```
 
 Windows installs to `%LOCALAPPDATA%\Programs\migrate-mongo` and adds it to your user `PATH`:
@@ -80,6 +80,10 @@ Both scripts also read these environment variables:
 | `MIGRATE_MONGO_VERSION` | The version to install (default: the latest release). |
 | `MIGRATE_MONGO_INSTALL_DIR` | Where to install it. |
 | `MIGRATE_MONGO_NO_PATH=1` | Stop `install.ps1` changing your user `PATH`. |
+
+The scripts download over HTTPS only, with TLS 1.2 or later; `--proto '=https' --tlsv1.2` does the same for the
+`curl` that fetches `install.sh`. `SHA256SUMS` comes from the same release, so it catches a damaged download rather than
+a tampered one; to check where a binary, package or image came from, see [Verifying Downloads](./Verifying-Downloads.md).
 
 You still need a .NET SDK to *build* a C# migrations project. Without one, run a pre-built
 [bundle](../guides/Bundles.md), or write your migrations in [JavaScript or TypeScript](./Getting-Started-JavaScript.md).

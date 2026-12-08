@@ -514,6 +514,9 @@ jobs:
           sh release/install.sh --download-url http://127.0.0.1:8080 --install-dir "$RUNNER_TEMP/bin"
           "$RUNNER_TEMP/bin/migrate-mongo" version | tee version.txt
           grep -F '(${{ matrix.rid }}; aot)' version.txt
+          # Plain HTTP anywhere but this machine is refused before anything is downloaded.
+          if sh release/install.sh --download-url http://example.com --install-dir "$RUNNER_TEMP/refused"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/refused"
 
       - name: install.sh (Alpine, wget only)
         if: ${{ matrix.alpine }}
@@ -534,6 +537,29 @@ jobs:
           $version
           if ($version -notlike '*(${{ matrix.rid }}; aot)*') { throw "Unexpected version output: $version" }
           if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains "$env:RUNNER_TEMP\bin") { throw 'The install directory was not added to the user PATH' }
+
+      # The step above installs from a folder; this downloads over HTTP, which takes another path through the script, in
+      # Windows PowerShell 5.1 and in PowerShell 7 (5.1 has bugs of its own in Invoke-WebRequest).
+      - name: install.ps1 over HTTP (Windows PowerShell and PowerShell 7)
+        if: ${{ startsWith(matrix.rid, 'win-') }}
+        shell: pwsh
+        run: |
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8080', '--bind', '127.0.0.1' -WorkingDirectory release -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 2
+          try {
+            foreach ($shell in 'powershell', 'pwsh') {
+              $env:MIGRATE_MONGO_DOWNLOAD_URL = 'http://127.0.0.1:8080'
+              $env:MIGRATE_MONGO_INSTALL_DIR = "$env:RUNNER_TEMP\http-$shell"
+              $env:MIGRATE_MONGO_NO_PATH = '1'
+              & $shell -NoProfile -Command 'Get-Content -Raw release\install.ps1 | Invoke-Expression'
+              if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed in $shell" }
+              $version = & "$env:MIGRATE_MONGO_INSTALL_DIR\migrate-mongo.exe" version
+              "$shell`: $version"
+              if ($version -notlike '*(${{ matrix.rid }}; aot)*') { throw "Unexpected version output from $shell's install: $version" }
+            }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
 
   docker:
     name: Docker images (linux/amd64, linux/arm64)

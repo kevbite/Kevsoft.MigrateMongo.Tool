@@ -107,10 +107,15 @@ internal sealed class MongoMigrationRunner(IServiceProvider services, MongoMigra
             {
                 settings = MongoClientSettings.FromConnectionString(connectionString);
             }
-            catch (MongoConfigurationException)
+            catch (MongoConfigurationException e)
             {
                 // Validation checks the configured connection string, so this is one a tunnel made.
-                throw new ConfigException($"{nameof(MongoMigrationOptions)}.{nameof(MongoMigrationOptions.ConnectionString)} is not a valid MongoDB connection string (through the tunnel).");
+                var reason = Redact.DriverReason(e.Message, connectionString) is { } shown
+                    ? ": " + shown
+                    : "; the driver's reason is left out because it includes a secret from it.";
+                throw new ConfigException(
+                    $"{nameof(MongoMigrationOptions)}.{nameof(MongoMigrationOptions.ConnectionString)} is not a valid MongoDB connection string " +
+                    $"through the tunnel ({Redact.ConnectionString(connectionString)}){reason}");
             }
 
             settings.ApplicationName ??= "Kevsoft.MigrateMongo";

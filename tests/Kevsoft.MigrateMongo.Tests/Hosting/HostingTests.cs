@@ -330,6 +330,45 @@ public sealed class HostingTests
     }
 
     [Fact]
+    public async Task A_connection_string_a_tunnel_breaks_is_reported_without_its_password()
+    {
+        var runner = Runner(services => services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.ConnectionString = "mongodb://deploy:sensitive-password@db.internal:27017";
+            o.Tunnel = new TunnelConfig { Host = "bastion", User = "user", Password = "p", Mode = TunnelConfig.LocalMode };
+            o.TunnelProvider = new BrokenTunnelProvider();
+        }).AddSource(new EmptySource()));
+
+        var error = await Should.ThrowAsync<ConfigException>(() => runner.UpAsync());
+
+        error.Message.ShouldStartWith("MongoMigrationOptions.ConnectionString is not a valid MongoDB connection string through the tunnel (mongodb://<redacted>@127.0.0.1:notaport/): ");
+        error.Message.ShouldNotContain("sensitive-password");
+    }
+
+    [Fact]
+    public async Task A_connection_string_a_tunnel_breaks_is_reported_without_a_driver_reason_holding_a_secret()
+    {
+        var runner = Runner(services => services.AddMongoMigrations(o =>
+        {
+            o.DatabaseName = "app";
+            o.ConnectionString = "mongodb://db.internal:27017";
+            o.Tunnel = new TunnelConfig { Host = "bastion", User = "user", Password = "p", Mode = TunnelConfig.LocalMode };
+            o.TunnelProvider = new BrokenTunnelProvider(
+                "mongodb://127.0.0.1:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:s3cr3t-t0ken,broken");
+        }).AddSource(new EmptySource()));
+
+        var error = await Should.ThrowAsync<ConfigException>(() => runner.UpAsync());
+
+        // Driver 3.9.0 quotes the whole authMechanismProperties value in its reason, so that's left out; later drivers
+        // don't, and their reason is kept. Either way the token never shows.
+        error.Message.ShouldStartWith(
+            "MongoMigrationOptions.ConnectionString is not a valid MongoDB connection string through the tunnel " +
+            "(mongodb://127.0.0.1:27017/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<redacted>,broken)");
+        error.Message.ShouldNotContain("s3cr3t-t0ken");
+    }
+
+    [Fact]
     public async Task An_invalid_connection_string_is_reported_before_a_tunnel_opens()
     {
         var runner = Runner(services => services.AddMongoMigrations(o =>
@@ -552,6 +591,24 @@ public sealed class HostingTests
     private sealed class EmptySource : IMigrationSource
     {
         public ValueTask<MigrationSourceContents> LoadAsync(CancellationToken cancellationToken) => new(MigrationSourceContents.Empty);
+    }
+
+    /// <summary>A tunnel whose connection string the driver can't parse.</summary>
+    private sealed class BrokenTunnelProvider(string brokenUrl = "mongodb://deploy:sensitive-password@127.0.0.1:notaport/") : IMongoTunnelProvider
+    {
+        public Task<IMongoTunnel> OpenAsync(TunnelConfig config, string mongoUrl, MongoTunnelOptions options, CancellationToken cancellationToken) =>
+            Task.FromResult<IMongoTunnel>(new BrokenTunnel(brokenUrl));
+
+        private sealed class BrokenTunnel(string brokenUrl) : IMongoTunnel
+        {
+            public string MongoUrl => brokenUrl;
+
+            public string Description => "broken";
+
+            public void Dispose()
+            {
+            }
+        }
     }
 
     private sealed class UnusedTunnelProvider : IMongoTunnelProvider
