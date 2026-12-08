@@ -14,7 +14,7 @@ internal static partial class Redact
     public const string Mask = "<redacted>";
 
     // Options whose whole value is a secret. Names are compared ignoring case, as the driver does.
-    private static readonly string[] SecretOptions = ["password", "tlsCertificateKeyFilePassword", "sslPEMKeyPassword"];
+    private static readonly string[] SecretOptions = ["password", "tlsCertificateKeyFilePassword", "sslPEMKeyPassword", "proxyUsername", "proxyPassword"];
 
     // authMechanismProperties holds KEY:value pairs; the secret ones (AWS_SESSION_TOKEN, say) have one of these in the key.
     private static readonly string[] SecretPropertyWords = ["TOKEN", "SECRET", "PASSWORD", "KEY"];
@@ -41,11 +41,12 @@ internal static partial class Redact
 
         string authority;
         int rest;
+        var userInformation = "";
         if (at >= start)
         {
             authority = url[..start] + Mask + "@";
             rest = at + 1;
-            var userInformation = url[start..at];
+            userInformation = url[start..at];
             var colon = userInformation.IndexOf(':', StringComparison.Ordinal);
             if (colon >= 0)
             {
@@ -59,6 +60,18 @@ internal static partial class Redact
         }
 
         var query = url.IndexOf('?', rest);
+        if (query < 0 && userInformation.Contains('?', StringComparison.Ordinal))
+        {
+            // The @ was in an option's value, so what follows it is still the query: the option the @ is in carries on
+            // up to the next & or ;, and the options after that are read as usual.
+            var head = userInformation[(userInformation.LastIndexOfAny(QueryDelimiters) + 1)..];
+            var tail = url[rest..];
+            var tailEnd = tail.IndexOfAny(OptionDelimiters);
+            var first = tailEnd < 0 ? tail : tail[..tailEnd];
+            var others = tailEnd < 0 ? "" : OptionPattern().Replace(tail[tailEnd..], m => Option(m.Value, secrets));
+            return authority + Continuation(head, first, secrets) + others;
+        }
+
         return query < 0
             ? authority + url[rest..]
             : authority + url[rest..(query + 1)] + OptionPattern().Replace(url[(query + 1)..], m => Option(m.Value, secrets));
@@ -68,14 +81,66 @@ internal static partial class Redact
     /// Text (an error message, an exception's details) with every <c>mongodb://</c> or <c>mongodb+srv://</c> connection
     /// string in it passed through <see cref="ConnectionString"/>. A connection string runs to the next white space, unless
     /// an <c>@</c> follows later on the same line (before any other connection string): a password may hold spaces, so
-    /// everything up to that <c>@</c> is taken as its user name and password.
+    /// everything up to that <c>@</c> is taken as its user name and password. Likewise, when the white space may be inside
+    /// an option (the last one is a secret one, or has no value yet, or the next text starts with <c>&amp;</c>, <c>;</c>
+    /// or <c>=</c>), the connection string runs to the end of the line or the next connection string.
     /// </summary>
     public static string ConnectionStrings(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return text.Contains("mongodb", StringComparison.OrdinalIgnoreCase)
-            ? ConnectionStringPattern().Replace(text, m => ConnectionString(m.Value))
-            : text;
+        if (!text.Contains("mongodb", StringComparison.OrdinalIgnoreCase))
+        {
+            return text;
+        }
+
+        var redacted = new System.Text.StringBuilder(text.Length);
+        var position = 0;
+        for (var match = ConnectionStringPattern().Match(text); match.Success; match = ConnectionStringPattern().Match(text, position))
+        {
+            var end = match.Index + match.Length;
+            if (end < text.Length && OptionContinues(match.Value, text, end))
+            {
+                var lineEnd = text.IndexOfAny(LineBreaks, end);
+                end = lineEnd < 0 ? text.Length : lineEnd;
+                var next = SchemePattern().Match(text, match.Index + match.Length);
+                if (next.Success && next.Index < end)
+                {
+                    end = next.Index;
+                }
+            }
+
+            redacted.Append(text, position, match.Index - position).Append(ConnectionString(text[match.Index..end]));
+            position = end;
+        }
+
+        return redacted.Append(text, position, text.Length - position).ToString();
+    }
+
+    // Whether the white space after a connection string may be in one of its options, so a secret could follow it.
+    private static bool OptionContinues(string url, string text, int end)
+    {
+        var delimiter = url.LastIndexOfAny(QueryDelimiters);
+        if (delimiter < 0)
+        {
+            return false;
+        }
+
+        var option = url[(delimiter + 1)..];
+        var equals = option.IndexOf('=', StringComparison.Ordinal);
+        if (equals < 0)
+        {
+            return true;
+        }
+
+        var name = Uri.UnescapeDataString(option[..equals]).Trim();
+        if (SecretOptions.Any(s => s.Equals(name, StringComparison.OrdinalIgnoreCase))
+            || name.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var after = text.AsSpan(end).TrimStart(" \t");
+        return after.Length > 0 && after[0] is '&' or ';' or '=';
     }
 
     /// <inheritdoc cref="ConnectionStrings(string)"/>
@@ -100,6 +165,51 @@ internal static partial class Redact
             .Any(secret => secret.Length > 0 && redacted.Contains(secret, StringComparison.Ordinal))
             ? null
             : redacted;
+    }
+
+    // The part after an @ of an option whose start (head) was taken for user information: hidden when the option is a
+    // secret one, or holds a secret authMechanismProperties value.
+    private static string Continuation(string head, string tail, List<string>? secrets)
+    {
+        var option = head + "@" + tail;
+        var equals = option.IndexOf('=', StringComparison.Ordinal);
+        if (equals < 0)
+        {
+            return tail;
+        }
+
+        if (equals > head.Length)
+        {
+            // The @ is in the name, which the driver would refuse; the value is all in the tail.
+            var redacted = Option(option, secrets);
+            return redacted == option ? tail : redacted[(head.Length + 1)..];
+        }
+
+        var decodedName = Uri.UnescapeDataString(option[..equals]).Trim();
+        if (SecretOptions.Any(s => s.Equals(decodedName, StringComparison.OrdinalIgnoreCase)))
+        {
+            secrets?.Add(option[(equals + 1)..]);
+            secrets?.Add(tail);
+            return Mask;
+        }
+
+        if (!decodedName.Equals("authMechanismProperties", StringComparison.OrdinalIgnoreCase))
+        {
+            return tail;
+        }
+
+        // The property the @ is in carries on up to the next comma: hidden whole when it's a secret one.
+        var properties = tail.Split(',');
+        var comma = option.LastIndexOf(',', head.Length);
+        var propertyStart = comma > equals ? comma + 1 : equals + 1;
+        var property = option[propertyStart..(head.Length + 1 + properties[0].Length)];
+        if (Property(property, secrets) != property)
+        {
+            secrets?.Add(properties[0]);
+            properties[0] = Mask;
+        }
+
+        return string.Join(',', properties.Select((p, i) => i == 0 ? p : Property(p, secrets)));
     }
 
     // One name=value option; the driver separates them with & or ;. Names are matched trimmed and percent-decoded, but
@@ -147,6 +257,13 @@ internal static partial class Redact
         secrets?.Add(property[(end + separator)..]);
         return property[..(end + separator)] + Mask;
     }
+
+    private static readonly char[] OptionDelimiters = ['&', ';'];
+    private static readonly char[] QueryDelimiters = ['?', '&', ';'];
+    private static readonly char[] LineBreaks = ['\r', '\n'];
+
+    [GeneratedRegex(@"mongodb(\+srv)?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SchemePattern();
 
     [GeneratedRegex("[^&;]+", RegexOptions.CultureInvariant)]
     private static partial Regex OptionPattern();
