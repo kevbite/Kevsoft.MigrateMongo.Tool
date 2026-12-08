@@ -20,6 +20,20 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
+  # actionlint checks the workflows' syntax, expressions and types, and runs shellcheck on their scripts.
+  # .github/actionlint.yaml lists what it reports that GitHub supports but it doesn't know yet.
+  actionlint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
   build:
     name: Build & unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -39,6 +53,10 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: build
 
       # The unit tests compare the TypeScript eraser with Node.js's type stripping (module.stripTypeScriptTypes, Node
       # 22.15+ and 24+). Locally they're skipped without Node.js; with CI set, as here, they fail instead.
@@ -102,7 +120,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor the libraries are compiled against, and the newest stable release (looked up on each run).
+        # The floor the libraries are compiled against and declare, and the newest stable release (looked up on each
+        # run). The tool always builds with ToolMongoDriverVersion, or the version given here if that's newer.
         driver: [floor, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,7 +143,14 @@ jobs:
 
       - name: Resolve the MongoDB.Driver version
         id: driver
-        run: echo "version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Its own entry per driver version: this job restores that driver on top of what the build job restores.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: driver-${{ steps.driver.outputs.version }}
 
       - name: Build and test against MongoDB.Driver ${{ steps.driver.outputs.version }}
         run: >-
@@ -163,6 +189,12 @@ jobs:
           # Native AOT can't cross-compile from glibc to musl, so these build inside an Alpine container.
           - { rid: linux-musl-x64, os: ubuntu-latest, alpine: true }
           - { rid: linux-musl-arm64, os: ubuntu-24.04-arm, alpine: true }
+    env:
+      # The SDK image the musl builds run in, pinned by digest so a release is built with the SDK and packages CI tested.
+      # To update it, take the current digest of the tag, and the apk package versions below from the new image:
+      #   docker buildx imagetools inspect mcr.microsoft.com/dotnet/sdk:11.0-alpine --format '{{json .Manifest.Digest}}'
+      #   docker run --rm <image> sh -c 'apk update -q && apk policy clang22 build-base zlib-dev git'
+      ALPINE_SDK: mcr.microsoft.com/dotnet/sdk:11.0-alpine@sha256:52556c0fb9d0f609ae9aeab9efeeba96f4acc2f7038f7696f2235ccbdbb8e290 # 11.0.100, Alpine 3.24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,6 +208,12 @@ jobs:
             10.0.x
             11.0.x
 
+      # The Alpine builds restore in the container, into this folder.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: aot-${{ matrix.rid }}
+          sdk: ${{ matrix.alpine && env.ALPINE_SDK || '' }}
+
       - name: Publish and pack
         if: ${{ !matrix.alpine }}
         shell: bash
@@ -183,24 +221,35 @@ jobs:
           dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
           dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
 
+      # The toolchain at the versions the image's Alpine release has (~ allows its patch updates), listed in the log.
       - name: Publish and pack (Alpine)
         if: ${{ matrix.alpine }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e CI=true mcr.microsoft.com/dotnet/sdk:11.0-alpine sh -c '
+          mkdir -p "$HOME/.nuget/packages"
+          docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.nuget/packages:/root/.nuget/packages" -e CI=true "$ALPINE_SDK" sh -c '
             set -e
-            apk add -q clang build-base zlib-dev git
+            apk add -q --no-cache "clang22~22.1" "build-base~0.5" "zlib-dev~1.4" "git~2.54"
+            apk info -v 2>/dev/null | grep -E "^(clang22|build-base|zlib-dev|git)-[0-9]"
             git config --global --add safe.directory /src
             dotnet publish src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/aot/${{ matrix.rid }}
             dotnet pack src/Kevsoft.MigrateMongo.Tool -c Release -r ${{ matrix.rid }} -o artifacts/tool-packages
-            ./artifacts/aot/${{ matrix.rid }}/migrate-mongo version
-            chown -R '"$(id -u):$(id -g)"' artifacts'
+            chown -R '"$(id -u):$(id -g)"' artifacts /root/.nuget/packages'
 
+      # The binary runs, says it's the Native AOT build, and carries the MongoDB.Driver the tool ships with
+      # (ToolMongoDriverVersion, not the libraries' floor): the release assets, npm packages and Docker images are all
+      # made from these binaries.
       - name: Smoke test
-        if: ${{ !matrix.alpine }}
         shell: bash
         run: |
-          ./artifacts/aot/${{ matrix.rid }}/migrate-mongo version
-          ./artifacts/aot/${{ matrix.rid }}/migrate-mongo --help
+          expected="(${{ matrix.rid }}; aot) MongoDB.Driver/$(bash .github/scripts/driver-version.sh tool)"
+          if [ '${{ matrix.alpine }}' = true ]; then
+            run() { docker run --rm -v "$PWD:/src" -w /src alpine:3 "./artifacts/aot/${{ matrix.rid }}/migrate-mongo" "$@"; }
+          else
+            run() { "./artifacts/aot/${{ matrix.rid }}/migrate-mongo" "$@"; }
+          fi
+          run version | tee version.txt
+          grep -qF "$expected" version.txt || { echo "::error::Expected '$expected'"; exit 1; }
+          run --help > /dev/null
 
       - name: Upload tool package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,6 +266,32 @@ jobs:
             artifacts/aot/${{ matrix.rid }}/migrate-mongo
             artifacts/aot/${{ matrix.rid }}/migrate-mongo.exe
           if-no-files-found: error
+
+  # The NuGet packages exactly as the release pushes them: the build job's and the aot job's together. The release
+  # workflow runs the same check again, with the tag's version, before it pushes.
+  packages:
+    name: NuGet packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build, aot]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tool-package-*
+          path: packages
+          merge-multiple: true
+
+      - name: Check the packages
+        run: bash .github/scripts/check-packages.sh packages
 
   release-assets:
     name: Release assets
@@ -247,7 +322,7 @@ jobs:
             fi
           done
           cp scripts/install.sh scripts/install.ps1 release/
-          (cd release && sha256sum * > SHA256SUMS)
+          (cd release && sha256sum -- * > SHA256SUMS)
           ls -la release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -287,8 +362,20 @@ jobs:
           chmod +x aot/aot-linux-x64/migrate-mongo
           version=$(aot/aot-linux-x64/migrate-mongo version | sed -E 's|^migrate-mongo/([^ ]+) .*|\1|')
           echo "Packing npm packages version $version"
-          node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm
+          # The commit goes in each package's gitHead, which a re-run of the release compares with what's published.
+          node npm/build.mjs --version "$version" --binaries aot --out artifacts/npm --commit "$GITHUB_SHA"
           ls artifacts/npm/tarballs
+
+      # The launcher in the tarball that's published must start with exactly "#!/usr/bin/env node" and a line feed: a
+      # carriage return there makes Linux and macOS look for a program called "node\r".
+      - name: Check the packed launcher's shebang
+        run: |
+          tar -xzf artifacts/npm/tarballs/kevsoft-migrate-mongo-[0-9]*.tgz -C "$RUNNER_TEMP" package/bin/migrate-mongo.js
+          if ! cmp -n 20 "$RUNNER_TEMP/package/bin/migrate-mongo.js" <(printf '#!/usr/bin/env node\n'); then
+            echo "::error::The packed bin/migrate-mongo.js doesn't start with #!/usr/bin/env node and a line feed:"
+            head -n 1 "$RUNNER_TEMP/package/bin/migrate-mongo.js" | od -c
+            exit 1
+          fi
 
       # A Node-only project: no .NET, the binary from npm, TypeScript migrations run against MongoDB.
       - name: Run TypeScript migrations from the packages
@@ -331,6 +418,10 @@ jobs:
           path: artifacts/npm/tarballs/*.tgz
           if-no-files-found: error
 
+  # Installs the packed packages into a new project as a user would, from a local registry that serves every platform's
+  # package, and runs the tool through the launcher (.github/scripts/npm-install-test.sh): with npm on every platform,
+  # and with Yarn 1 and pnpm, which choose the platform package their own way (Yarn 1 ignores libc), on Linux (glibc
+  # and musl), Windows and macOS.
   npm-install:
     name: npm install (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
@@ -340,15 +431,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: linux-x64, platform: linux-x64, os: ubuntu-latest }
-          - { rid: linux-arm64, platform: linux-arm64, os: ubuntu-24.04-arm }
-          - { rid: win-x64, platform: win32-x64, os: windows-latest }
-          - { rid: win-arm64, platform: win32-arm64, os: windows-11-arm }
-          - { rid: osx-x64, platform: darwin-x64, os: macos-15-intel }
-          - { rid: osx-arm64, platform: darwin-arm64, os: macos-latest }
-          - { rid: linux-musl-x64, platform: linux-x64-musl, os: ubuntu-latest, alpine: true }
-          - { rid: linux-musl-arm64, platform: linux-arm64-musl, os: ubuntu-24.04-arm, alpine: true }
+          - { rid: linux-x64, platform: linux-x64, os: ubuntu-latest, managers: npm yarn pnpm }
+          - { rid: linux-arm64, platform: linux-arm64, os: ubuntu-24.04-arm, managers: npm }
+          - { rid: win-x64, platform: win32-x64, os: windows-latest, managers: npm yarn pnpm }
+          - { rid: win-arm64, platform: win32-arm64, os: windows-11-arm, managers: npm }
+          - { rid: osx-x64, platform: darwin-x64, os: macos-15-intel, managers: npm }
+          - { rid: osx-arm64, platform: darwin-arm64, os: macos-latest, managers: npm yarn pnpm }
+          - { rid: linux-musl-x64, platform: linux-x64-musl, os: ubuntu-latest, managers: npm yarn pnpm, alpine: true }
+          - { rid: linux-musl-arm64, platform: linux-arm64-musl, os: ubuntu-24.04-arm, managers: npm, alpine: true }
+    env:
+      MANAGERS: ${{ matrix.managers }}
+      PLATFORM: ${{ matrix.platform }}
+      EXPECTED: (${{ matrix.rid }}; aot)
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ !matrix.alpine }}
         with:
@@ -359,30 +458,26 @@ jobs:
           name: npm
           path: tarballs
 
-      - name: Write the install script
-        shell: bash
-        run: |
-          cat > install.sh <<'EOF'
-          set -e
-          mkdir demo && cd demo
-          npm init -y > /dev/null
-          npm install --no-audit --no-fund -D ../tarballs/kevsoft-migrate-mongo-[0-9]*.tgz ../tarballs/kevsoft-migrate-mongo-$1-[0-9]*.tgz
-          npx migrate-mongo version | tee version.txt
-          grep -qF "($2; aot)" version.txt
-          npx kevsoft-migrate-mongo init --js
-          npx migrate-mongo create AddUsers
-          npm install --no-audit --no-fund
-          npm run typecheck
-          EOF
-
-      - name: Install and run the package
+      - name: Install and run the packages
         if: ${{ !matrix.alpine }}
         shell: bash
-        run: bash install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+        run: |
+          for manager in $MANAGERS; do
+            echo "::group::$manager"
+            sh .github/scripts/npm-install-test.sh "$manager" tarballs "$PLATFORM" "$EXPECTED"
+            echo "::endgroup::"
+          done
 
-      - name: Install and run the package (Alpine)
+      - name: Install and run the packages (Alpine)
         if: ${{ matrix.alpine }}
-        run: docker run --rm -v "$PWD:/w" -w /w node:22-alpine sh install.sh '${{ matrix.platform }}' '${{ matrix.rid }}'
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e MANAGERS -e PLATFORM -e EXPECTED node:22-alpine sh -c '
+            set -e
+            for manager in $MANAGERS; do
+              echo "::group::$manager"
+              sh .github/scripts/npm-install-test.sh "$manager" tarballs "$PLATFORM" "$EXPECTED"
+              echo "::endgroup::"
+            done'
 
   install-script:
     name: Install script (${{ matrix.rid }})
@@ -450,32 +545,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # The release's build, from the same action with the same platforms, tags, labels and annotations; only the push
+      # is left out. The images are tagged with the binaries' own (pre-release) version.
+      - name: Build the images as the release does
+        uses: ./.github/actions/docker-images
         with:
-          name: aot-linux-x64
-          path: docker/bin/amd64
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aot-linux-arm64
-          path: docker/bin/arm64
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # The Dockerfile only copies the prebuilt binaries, so arm64 builds without QEMU.
-      - name: Build tool image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: tool
-          platforms: linux/amd64,linux/arm64
-
-      - name: Build bundle image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: bundle
-          platforms: linux/amd64,linux/arm64
+          push: 'false'
 
   integration:
     name: Integration tests (MongoDB.Driver ${{ matrix.driver }})
@@ -500,6 +575,13 @@ jobs:
             10.0.x
             11.0.x
 
+      # The test project's packages. The fixtures, the CI packages and the tool the tests install restore into their
+      # own folder (NUGET_PACKAGES in IntegrationEnvironment), which isn't cached: CI packages of the same version can
+      # come from different commits.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: integration
+
       - name: Use MongoDB.Driver ${{ matrix.driver }} in the fixtures
         run: |
           version=$(bash .github/scripts/driver-version.sh ${{ matrix.driver }})
@@ -519,7 +601,9 @@ jobs:
 
       - name: Use the CI packages
         run: |
-          version=$(ls artifacts/packages/Kevsoft.MigrateMongo.Runner.*.nupkg | sed -E 's/.*Kevsoft\.MigrateMongo\.Runner\.(.*)\.nupkg/\1/')
+          runner=(artifacts/packages/Kevsoft.MigrateMongo.Runner.*.nupkg)
+          version=$(basename "${runner[0]}" .nupkg)
+          version=${version#Kevsoft.MigrateMongo.Runner.}
           echo "Testing packages version $version"
           echo "MIGRATE_MONGO_PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
           echo "MIGRATE_MONGO_PACKAGE_FEED=$GITHUB_WORKSPACE/artifacts/packages" >> "$GITHUB_ENV"
@@ -681,7 +765,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [build, driver-compat, aot, integration, smoke, release-assets, install-script, docker, npm, npm-install]
+    needs: [actionlint, build, driver-compat, aot, packages, integration, smoke, release-assets, install-script, docker, npm, npm-install]
     steps:
       - name: Check all jobs passed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

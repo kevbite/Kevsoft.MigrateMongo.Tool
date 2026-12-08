@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v1.2.0 (or v1.2.0-beta.1 for a prerelease). MinVer turns the tag into the package version.
+# Push a tag like v1.2.0 (or v1.2.0-beta.1 for a prerelease) on a commit that's on main. MinVer turns the tag into the
+# package version.
 on:
   push:
     tags: ['v*.*.*']
@@ -8,8 +9,32 @@ on:
 permissions:
   contents: read
 
+# One release at a time, across all tags: two releases mustn't interleave (npm's latest dist-tag, Docker's latest and
+# major.minor tags). A release in progress is never cancelled; queue: max keeps every later one waiting in order,
+# where the default would cancel a waiting run when another arrives.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
+  # Everything else waits for this: only a v<major>.<minor>.<patch>[-<pre-release>] tag on a commit that's on main is
+  # built and released.
+  check-tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # origin/main and the tags
+
+      - name: Check the tag
+        run: bash .github/scripts/check-release-tag.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" main
+
   ci:
+    needs: check-tag
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -17,14 +42,19 @@ jobs:
 
   nuget:
     name: Publish to NuGet
-    needs: ci
+    needs: [check-tag, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: nuget
     permissions:
+      contents: read
       id-token: write # NuGet Trusted Publishing (OIDC); no long-lived API key
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: packages
@@ -35,6 +65,10 @@ jobs:
           pattern: tool-package-*
           path: packages
           merge-multiple: true
+
+      # The packages in .github/nuget-packages.txt and no others, all with the tag's version.
+      - name: Check the packages
+        run: bash .github/scripts/check-packages.sh packages "${GITHUB_REF_NAME#v}"
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -55,28 +89,29 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
 
+      # Safe to re-run: versions already on nuget.org from this commit are skipped, and one from another commit fails
+      # before anything is pushed. The tool's pointer package goes after the runtime-specific packages it refers to.
       - name: Push
-        # The tool's RID-specific packages must exist before the package that points at them, so it goes last.
-        run: |
-          mkdir pointer && mv packages/Kevsoft.MigrateMongo.Tool.[0-9]*.*nupkg pointer/
-          for dir in packages pointer; do
-            dotnet nuget push "$dir/*.nupkg" \
-              --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
-              --source https://api.nuget.org/v3/index.json \
-              --skip-duplicate
-          done
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: bash .github/scripts/publish-nuget.sh packages
 
   # The GitHub release, the images and the npm packages wait for the NuGet job (and its environment's approval), so a
   # rejected or failed NuGet publish doesn't leave a public release, images or packages for a version that isn't on NuGet.
   npm:
     name: Publish to npm
-    needs: [ci, nuget]
+    needs: [check-tag, ci, nuget]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: npm
     permissions:
+      contents: read
       id-token: write # npm trusted publishing (OIDC), which also adds provenance; no long-lived token
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm
@@ -87,30 +122,17 @@ jobs:
           node-version: 24 # npm 11.5.1+ for trusted publishing
           registry-url: https://registry.npmjs.org
 
+      # Safe to re-run: versions already published from this commit (their gitHead) are skipped, and one from another
+      # commit fails before anything is published. The platform packages go before the package that depends on them.
       - name: Publish
-        # The platform packages must exist before the package that depends on them, so it goes last. Versions that are
-        # already published (a re-run) are skipped.
         run: |
           tag=latest
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then tag=next; fi
-          publish() {
-            # shellcheck disable=SC2016 # a JavaScript template literal
-            id=$(tar -xOzf "$1" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0)); `${p.name}@${p.version}`')
-            if npm view "$id" version > /dev/null 2>&1; then
-              echo "$id is already published"
-            else
-              npm publish "$1" --access public --tag "$tag"
-            fi
-          }
-          main=(tarballs/kevsoft-migrate-mongo-[0-9]*.tgz)
-          for tarball in tarballs/*.tgz; do
-            if [[ "$tarball" != "${main[0]}" ]]; then publish "$tarball"; fi
-          done
-          publish "${main[0]}"
+          bash .github/scripts/publish-npm.sh tarballs "$tag"
 
   github-release:
     name: GitHub release
-    needs: [ci, nuget]
+    needs: [check-tag, ci, nuget]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -118,6 +140,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # Archives, SHA256SUMS, install.sh and install.ps1, built and tested by CI.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -130,17 +156,16 @@ jobs:
         with:
           subject-path: release/migrate-mongo-*
 
-      - name: Create release
+      # Safe to re-run: creates the release, or uploads what an earlier attempt's release is missing (replacing files
+      # that differ) and publishes it if that attempt left a draft.
+      - name: Create or complete the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          prerelease=""
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $prerelease
+        run: bash .github/scripts/publish-github-release.sh "$GITHUB_REF_NAME" release
 
   docker:
     name: Publish Docker images (ghcr.io)
-    needs: [ci, nuget]
+    needs: [check-tag, ci, nuget]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -148,27 +173,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/migrate-mongo
-      IMAGE_DESCRIPTION: >-
-        Docker images for Kevsoft.MigrateMongo. The default SDK image builds and runs a migrations project; the -bundle
-        image runs JavaScript or TypeScript migrations, or a prebuilt bundle, without .NET on the host.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aot-linux-x64
-          path: docker/bin/amd64
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aot-linux-arm64
-          path: docker/bin/arm64
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -176,67 +184,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # 1.2.3 → 1.2.3, 1.2, 1 and latest; prereleases (1.2.3-beta.1) only get their own tag.
-      - name: Tool image tags
-        id: tool
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      # The same action CI's docker job builds the images with on every pull request.
+      - name: Build and push the images
+        id: images
+        uses: ./.github/actions/docker-images
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-
-      - name: Bundle image tags
-        id: bundle
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            suffix=-bundle,onlatest=true
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-
-      - name: Push tool image
-        id: push-tool
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: tool
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.tool.outputs.tags }}
-          labels: ${{ steps.tool.outputs.labels }}
-          outputs: >-
-            type=image,name=${{ env.IMAGE }},annotation-index.org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
-
-      - name: Push bundle image
-        id: push-bundle
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker
-          target: bundle
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.bundle.outputs.tags }}
-          labels: ${{ steps.bundle.outputs.labels }}
-          outputs: >-
-            type=image,name=${{ env.IMAGE }},annotation-index.org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+          version: ${{ github.ref_name }}
+          push: 'true'
 
       - name: Attest build provenance
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push-tool.outputs.digest }}
+          subject-name: ${{ steps.images.outputs.image }}
+          subject-digest: ${{ steps.images.outputs.tool-digest }}
           push-to-registry: true
 
       - name: Attest build provenance (bundle)
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push-bundle.outputs.digest }}
+          subject-name: ${{ steps.images.outputs.image }}
+          subject-digest: ${{ steps.images.outputs.bundle-digest }}
           push-to-registry: true

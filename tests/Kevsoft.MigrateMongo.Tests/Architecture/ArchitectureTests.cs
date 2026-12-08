@@ -90,7 +90,8 @@ public sealed class ArchitectureTests
 
     /// <summary>Each third-party package is referenced by the project that wraps it, and nothing else.</summary>
     [Theory]
-    [InlineData("MongoDB.Driver", new[] { Abstractions, MongoDriver })]
+    // The tool references the driver only to pin the newer version it ships with (ToolMongoDriverVersion).
+    [InlineData("MongoDB.Driver", new[] { Abstractions, MongoDriver, Tool })]
     [InlineData("MongoDB.Driver.Authentication.AWS", new[] { Aws })]
     [InlineData("Jint", new[] { Scripting })]
     [InlineData("SSH.NET", new[] { Tunnel })]

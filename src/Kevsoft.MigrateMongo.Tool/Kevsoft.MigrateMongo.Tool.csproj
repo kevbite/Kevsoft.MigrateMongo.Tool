@@ -46,9 +46,22 @@
   </ItemGroup>
 
   <!--
-    JavaScript migrations run inside the tool (it spawns itself as the runner), so it carries the driver. The driver
-    isn't annotated for trimming; rooting it keeps the BsonDocument paths the scripts use working under Native AOT.
+    JavaScript migrations run inside the tool (it spawns itself as the runner), so it carries the driver: the newer
+    $(ToolMongoDriverVersion) rather than the libraries' floor (see Directory.Build.props), or the libraries' version
+    when a build overrides that with a newer one. PrivateAssets keeps it from flowing to the test projects, which test
+    the libraries on $(MongoDriverVersion); it also implies Publish="false", which would leave the driver out of the
+    published tool (and Native AOT fail to compile it), so Publish is set back. The driver isn't annotated for trimming;
+    rooting it keeps the BsonDocument paths the scripts use working under Native AOT.
   -->
+  <PropertyGroup>
+    <_ToolMongoDriverVersion>$(ToolMongoDriverVersion)</_ToolMongoDriverVersion>
+    <_ToolMongoDriverVersion Condition="$([MSBuild]::VersionGreaterThan('$(MongoDriverVersion)', '$(ToolMongoDriverVersion)'))">$(MongoDriverVersion)</_ToolMongoDriverVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MongoDB.Driver" VersionOverride="$(_ToolMongoDriverVersion)" PrivateAssets="all" Publish="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <TrimmerRootAssembly Include="MongoDB.Bson" />
     <TrimmerRootAssembly Include="MongoDB.Driver" />
@@ -78,8 +91,8 @@
 
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>Kevsoft.MigrateMongo.DefaultMongoDriverVersion</_Parameter1>
-      <_Parameter2>$(DefaultMongoDriverVersion)</_Parameter2>
+      <_Parameter1>Kevsoft.MigrateMongo.ToolMongoDriverVersion</_Parameter1>
+      <_Parameter2>$(ToolMongoDriverVersion)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 

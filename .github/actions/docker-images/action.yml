@@ -1,0 +1,164 @@
+name: Docker images
+description: >-
+  Builds the tool and bundle images (docker/Dockerfile) for linux/amd64 and linux/arm64 from the aot job's Native AOT
+  binaries, with their tags, labels and annotations, and pushes them to ghcr.io when push is true. CI and the release
+  both use it, so every pull request builds the images exactly as a release does, short of pushing them. Pushing needs
+  docker/login-action to have logged in to ghcr.io first.
+
+inputs:
+  version:
+    description: >-
+      The version to tag the images with (v1.2.0, 1.2.0 or 1.2.0-beta.1). It must be the binaries' own version, which is
+      used when this is empty.
+    default: ''
+  push:
+    description: >-
+      'true' to push the images to ghcr.io, 'false' to only build them. When pushing, an image this version already has
+      from this commit (a re-run of a release) isn't rebuilt: its tags are pointed at it again, and the digest output is
+      its digest. One from another commit fails.
+    default: 'false'
+  description:
+    description: The org.opencontainers.image.description label and annotation, which ghcr.io shows on the package page.
+    default: >-
+      Docker images for Kevsoft.MigrateMongo. The default SDK image builds and runs a migrations project; the -bundle
+      image runs JavaScript or TypeScript migrations, or a prebuilt bundle, without .NET on the host.
+
+outputs:
+  image:
+    description: The image name, without a tag.
+    value: ${{ steps.version.outputs.image }}
+  tool-digest:
+    description: The tool image's index digest.
+    value: ${{ steps.tool.outputs.digest || steps.existing.outputs.tool }}
+  bundle-digest:
+    description: The bundle image's index digest.
+    value: ${{ steps.bundle.outputs.digest || steps.existing.outputs.bundle }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: aot-linux-x64
+        path: docker/bin/amd64
+
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: aot-linux-arm64
+        path: docker/bin/arm64
+
+    - name: Version
+      id: version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        IMAGE: ghcr.io/${{ github.repository_owner }}/migrate-mongo
+      run: |
+        chmod +x docker/bin/amd64/migrate-mongo
+        built=$(docker/bin/amd64/migrate-mongo version | sed -E 's|^migrate-mongo/([^ ]+) .*|\1|')
+        if [ -n "$VERSION" ] && [ "${VERSION#v}" != "$built" ]; then
+          echo "::error::The binaries are version $built, not ${VERSION#v}"
+          exit 1
+        fi
+        echo "Images for $IMAGE, version $built"
+        echo "version=$built" >> "$GITHUB_OUTPUT"
+        echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    # 1.2.3 → 1.2.3, 1.2, 1 and latest; prereleases (1.2.3-beta.1) only get their own tag. The description goes in a
+    # label and an annotation on the image index (which ghcr.io reads for multi-platform images) and manifests. Set
+    # through the actions' annotations inputs, which take one annotation per line, so commas in it are safe.
+    - name: Tool image metadata
+      id: tool-meta
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      env:
+        DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+      with:
+        images: ${{ steps.version.outputs.image }}
+        tags: |
+          type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+          type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+          type=semver,pattern={{major}},value=${{ steps.version.outputs.version }}
+        labels: org.opencontainers.image.description=${{ inputs.description }}
+        annotations: org.opencontainers.image.description=${{ inputs.description }}
+
+    - name: Bundle image metadata
+      id: bundle-meta
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      env:
+        DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+      with:
+        images: ${{ steps.version.outputs.image }}
+        flavor: |
+          suffix=-bundle,onlatest=true
+        tags: |
+          type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+          type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+          type=semver,pattern={{major}},value=${{ steps.version.outputs.version }}
+        labels: org.opencontainers.image.description=${{ inputs.description }}
+        annotations: org.opencontainers.image.description=${{ inputs.description }}
+
+    # A re-run of a release: the images a previous attempt pushed for this version, if any, from this commit.
+    - name: Images already pushed
+      id: existing
+      if: inputs.push == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ steps.version.outputs.image }}
+        VERSION: ${{ steps.version.outputs.version }}
+        COMMIT: ${{ github.sha }}
+      run: |
+        tool=$(bash .github/scripts/existing-image.sh "$IMAGE:$VERSION" "$COMMIT")
+        bundle=$(bash .github/scripts/existing-image.sh "$IMAGE:$VERSION-bundle" "$COMMIT")
+        echo "tool=$tool" >> "$GITHUB_OUTPUT"
+        echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
+
+    # The Dockerfile only copies the prebuilt binaries, so arm64 builds without QEMU. The image exporter runs whether or
+    # not the images are pushed, so a build that doesn't push still applies the tags, labels and annotations.
+    - name: Tool image
+      id: tool
+      if: steps.existing.outputs.tool == ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: docker
+        target: tool
+        platforms: linux/amd64,linux/arm64
+        tags: ${{ steps.tool-meta.outputs.tags }}
+        labels: ${{ steps.tool-meta.outputs.labels }}
+        annotations: ${{ steps.tool-meta.outputs.annotations }}
+        outputs: type=image,push=${{ inputs.push }}
+
+    - name: Bundle image
+      id: bundle
+      if: steps.existing.outputs.bundle == ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: docker
+        target: bundle
+        platforms: linux/amd64,linux/arm64
+        tags: ${{ steps.bundle-meta.outputs.tags }}
+        labels: ${{ steps.bundle-meta.outputs.labels }}
+        annotations: ${{ steps.bundle-meta.outputs.annotations }}
+        outputs: type=image,push=${{ inputs.push }}
+
+    # An image a previous attempt pushed: point all its tags (1.2, 1, latest) at it, in case that attempt stopped before
+    # it had pushed them all. With one source that's an image index, imagetools create copies it as it is, same digest.
+    - name: Tag the images already pushed
+      if: steps.existing.outputs.tool != '' || steps.existing.outputs.bundle != ''
+      shell: bash
+      env:
+        IMAGE: ${{ steps.version.outputs.image }}
+        TOOL: ${{ steps.existing.outputs.tool }}
+        TOOL_TAGS: ${{ steps.tool-meta.outputs.tags }}
+        BUNDLE: ${{ steps.existing.outputs.bundle }}
+        BUNDLE_TAGS: ${{ steps.bundle-meta.outputs.tags }}
+      run: |
+        retag() {
+          local args=()
+          while read -r tag; do if [ -n "$tag" ]; then args+=(--tag "$tag"); fi; done <<< "$2"
+          echo "Already pushed: $IMAGE@$1"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$1"
+        }
+        if [ -n "$TOOL" ]; then retag "$TOOL" "$TOOL_TAGS"; fi
+        if [ -n "$BUNDLE" ]; then retag "$BUNDLE" "$BUNDLE_TAGS"; fi

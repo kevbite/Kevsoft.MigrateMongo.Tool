@@ -31,6 +31,11 @@ jobs:
             10.0.x
             11.0.x
 
+      # The same entry as CI's integration job: the fixtures' newest driver restores into the tests' own folder.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: integration
+
       - name: Use the newest MongoDB.Driver in the fixtures
         run: |
           version=$(bash .github/scripts/driver-version.sh prerelease)
@@ -85,14 +90,56 @@ jobs:
             10.0.x
             11.0.x
 
+      # The advisories are checked against the restored graph whether or not the packages come from the cache.
+      - uses: ./.github/actions/nuget-cache
+        with:
+          kind: build
+
       # Builds only warn about advisories (NU1901-NU1904, see Directory.Build.props) so a new one can't break them;
       # this restore audits every direct and transitive package and fails on any advisory.
       - name: Restore with advisories as errors
         run: dotnet restore Kevsoft.MigrateMongo.slnx -p:NuGetAuditAsErrors=true
 
+  # The tool ships with a pinned MongoDB.Driver (ToolMongoDriverVersion), which Dependabot can't update: it ignores
+  # MongoDB.Driver so the libraries' floor never moves. This keeps one issue open while a newer stable driver that's at
+  # least three days old is out, and moves it on to each newer release.
+  driver-update:
+    name: Newer MongoDB.Driver for the tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(bash .github/scripts/driver-update.sh)
+          if [ -z "$version" ]; then
+            echo "The tool ships with the newest MongoDB.Driver"
+            exit 0
+          fi
+          pinned=$(bash .github/scripts/driver-version.sh tool)
+          title="Update the tool's MongoDB.Driver to $version"
+          body="MongoDB.Driver $version is out, and the tool ships with $pinned. Set ToolMongoDriverVersion in Directory.Build.props to $version; CI then builds and tests the tool with it. Leave MongoDriverVersion (the libraries' floor) alone."
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --label mongodb-driver --state open --json number,title --jq '.[0] | select(. != null) | "\(.number) \(.title)"')
+          if [ -z "$existing" ]; then
+            gh label create mongodb-driver --repo "$GITHUB_REPOSITORY" --color 0E8A16 --description "The MongoDB.Driver the tool ships with" 2>/dev/null || true
+            gh issue create --repo "$GITHUB_REPOSITORY" --label mongodb-driver --title "$title" --body "$body"
+          elif [ "${existing#* }" != "$title" ]; then
+            gh issue edit "${existing%% *}" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            echo "Issue #${existing%% *} is already open for $version"
+          fi
+
   report:
     name: Report failure
-    needs: [integration-latest, audit]
+    needs: [integration-latest, audit, driver-update]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30

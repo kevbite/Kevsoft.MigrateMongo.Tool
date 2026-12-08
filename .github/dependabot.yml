@@ -1,12 +1,20 @@
 version: 2
+
+# Every ecosystem waits three days before proposing a new version, the same minimum age nuget.config sets for
+# `dotnet package add` and `dotnet package update` (minPublishAgeHours="72"): long enough for a bad or compromised
+# release to be noticed and pulled. Security updates aren't delayed.
 updates:
   - package-ecosystem: nuget
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
+      # Microsoft.Testing.Extensions.TrxReport is versioned with Microsoft.Testing.Platform and must stay on the platform
+      # version xunit.v3 depends on (see Directory.Packages.props), so it's updated in the same pull request as xunit.v3.
       test-dependencies:
-        patterns: ['xunit*', 'Shouldly', 'Testcontainers*', 'Microsoft.NET.Test.Sdk']
+        patterns: ['xunit*', 'Shouldly', 'Testcontainers*', 'CsCheck', 'Microsoft.Testing.Extensions.*', 'Microsoft.NET.Test.Sdk']
     ignore:
       # MongoDB.Driver in Directory.Packages.props is the deliberate minimum supported version.
       - dependency-name: MongoDB.Driver
@@ -20,9 +28,12 @@ updates:
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions they share.
+    directories: ['/', '/.github/actions/*']
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       github-actions:
         patterns: ['*']
@@ -31,3 +42,8 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
+
+# No npm entry: npm/migrate-mongo has no dependencies (the platform packages it lists are built from this repository),
+# so there's nothing for Dependabot to update there.

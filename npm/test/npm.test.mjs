@@ -87,6 +87,12 @@ test('a relative MIGRATE_MONGO_BINARY_PATH is the file in the current directory,
     /MIGRATE_MONGO_BINARY_PATH is set to custom-binary, which doesn't exist\./);
 });
 
+test('the launcher\'s first line is exactly the shebang, ending in a line feed', () => {
+  // A carriage return there (a CRLF checkout) makes Linux and macOS look for a program called "node\r".
+  const start = readFileSync(launcher).subarray(0, 20).toString('latin1');
+  assert.equal(start, '#!/usr/bin/env node\n');
+});
+
 // Node stands in for the binary: the launcher runs `node <args>`, so `-e` scripts show what the binary received.
 function runLauncher(args) {
   return spawnSync(process.execPath, [launcher, ...args], {
@@ -183,6 +189,22 @@ test('the build makes a package per platform found and points the main package a
   });
   assert.deepEqual(main.bin, { 'migrate-mongo': 'bin/migrate-mongo.js', 'kevsoft-migrate-mongo': 'bin/migrate-mongo.js' });
   assert.deepEqual(readdirSync(join(out, 'migrate-mongo')).sort(), ['LICENSE', 'README.md', 'bin', 'globals.d.ts', 'index.d.ts', 'index.js', 'lib', 'package.json']);
+});
+
+test('the build records the commit as every package\'s gitHead', (t) => {
+  const directory = temporaryDirectory(t);
+  const binaries = join(directory, 'aot');
+  mkdirSync(join(binaries, 'aot-linux-x64'), { recursive: true });
+  writeFileSync(join(binaries, 'aot-linux-x64', 'migrate-mongo'), 'linux binary');
+  const out = join(directory, 'out');
+  const commit = '0123456789abcdef0123456789abcdef01234567';
+
+  build({ version: '1.2.3', binaries, out, commit, pack: false });
+
+  for (const name of ['migrate-mongo', 'migrate-mongo-linux-x64']) {
+    assert.equal(JSON.parse(readFileSync(join(out, name, 'package.json'), 'utf8')).gitHead, commit);
+  }
+  assert.throws(() => build({ version: '1.2.3', binaries, out, commit: 'main', pack: false }), /--commit must be a full commit SHA/);
 });
 
 test('the build refuses a version that npm would not accept', (t) => {
