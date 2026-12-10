@@ -19,15 +19,19 @@ to make a change.
 | `Kevsoft.MigrateMongo.Aws` | MONGODB-AWS authentication. | NuGet |
 | `Kevsoft.MigrateMongo.Tunnel` | SSH tunnels, with SSH.NET. | NuGet |
 | `Kevsoft.MigrateMongo.Scripting` | JavaScript and TypeScript migrations, run with Jint. | Inside the tool only |
-| `Kevsoft.MigrateMongo.Tool` | The `migrate-mongo` command: Native AOT, `net10.0`. | NuGet tool, release archives, npm, Docker |
-| `Kevsoft.MigrateMongo.SourceGenerator` | Finds `[Migration]` classes and collection definitions at compile time and works out their checksums. | Inside Abstractions |
+| `Kevsoft.MigrateMongo.Tool` | The `migrate-mongo` command: Native AOT, targeting `net10.0`. | NuGet tool, release archives, npm, Docker |
+| `Kevsoft.MigrateMongo.SourceGenerator` | Finds `[Migration]` classes and collection definitions at compile time, and works out each migration's checksum. | Inside Abstractions |
 | `Kevsoft.MigrateMongo.Templates` | The `dotnet new` templates. | NuGet |
 
-The libraries target `net10.0` and `net11.0`. `ArchitectureTests` (in `tests/Kevsoft.MigrateMongo.Tests/Architecture`)
-holds the boundaries: Contracts depends on nothing; the engine depends only on Abstractions and Contracts and calls no
-driver member; each third-party package (Jint, SSH.NET, YamlDotNet, System.CommandLine, the driver) is referenced only by
-the project that wraps it; only the tool references Scripting and Tunnel; Hosting and the runner don't pull in scripting
-or tunnels; and the list of packable projects is fixed.
+Everything builds with the .NET 11 SDK that `global.json` pins. The libraries target `net10.0` and `net11.0`, and the
+source generator and templates `netstandard2.0`. The tool targets `net10.0` only, so its Native AOT binaries are linked
+by the .NET 10 ILCompiler with the .NET 10 runtime, although the SDK is 11 (see Decisions).
+
+`ArchitectureTests` (in `tests/Kevsoft.MigrateMongo.Tests/Architecture`) holds the boundaries: Contracts depends on
+nothing; the engine depends only on Abstractions and Contracts and calls no driver member; each third-party package
+(Jint, SSH.NET, YamlDotNet, System.CommandLine, the driver) is referenced only by the project that wraps it; only the
+tool references Scripting and Tunnel; Hosting and the runner don't pull in scripting or tunnels; and the list of
+packable projects is fixed.
 
 ## The tool and the runner
 
@@ -42,29 +46,31 @@ chooses. The tool never loads that code. For every command that works on the dat
 3. picks the highest protocol version both sides support, or stops with exit code 5 and says which side to update;
 4. opens the SSH tunnel, if the config has one;
 5. runs it again with `--mm-protocol`, writes a `RunnerRequest` (the command, its arguments and the resolved config) as
-   the first line of its stdin, and reads `RunnerEvent`s back from its stdout, one JSON object per line, ending with
-   `result`. The first Ctrl+C sends a `cancel` line on stdin, so the runner stops at a safe point and releases its lock
-   (`CancelRequests`).
+   the first line of its stdin, and reads `RunnerEvent`s back from its stdout, one JSON object per line, including a
+   `result` event with the command's outcome. The first Ctrl+C sends a `cancel` line on stdin, so the runner cancels the
+   command and releases its lock; a later one lets the tool die (`CancelRequests`).
 
-The runner's exit code becomes the tool's (`ExitCodes` in `Contracts/Protocol/Protocol.cs`, and the wiki's
-[Exit Codes](wiki/reference/Exit-Codes.md)). `ProtocolVersions.Supported` is `[1, 2]`: version 2 lets the config set
-`scripts`, which C# runners refuse. The handshake is what lets a tool and a runner built from different releases work
-together, so a change to the request or the events that an older runner or tool couldn't read needs a new version.
+The exit code in that `result` becomes the tool's (`ExitCodes` in `Contracts/Protocol/Protocol.cs`, and the wiki's [Exit
+Codes](wiki/reference/Exit-Codes.md)); a runner that exits without reporting one is a failure (1).
+`ProtocolVersions.Supported` is `[1, 2]`: version 2 lets the config set `scripts`, which C# runners refuse. The
+handshake is what lets a tool and a runner built from different releases work together, so a change to the request or
+the events that an older runner or tool couldn't read needs a new version.
 
 The runner also runs on its own (a bundle, or `dotnet run`), reading `migrate-mongo.yaml` itself through Cli; Hosting
 calls the engine in-process. The wiki's [How It Works](wiki/concepts/How-It-Works.md) shows the same from a user's side.
 
 ## Migration sources
 
-The engine runs whatever an `IMigrationSource` (Abstractions) gives it: migrations and collection definitions, each
-with an id, a checksum, and the `Source` and `Origin` recorded in history.
+The engine runs whatever an `IMigrationSource` (Abstractions) gives it: migrations, each with an id, a name and a
+checksum, and collection definitions, each named after its collection. Both carry the `Source` and `Origin` recorded in
+history.
 
-- **C#.** The source generator emits a registry of the project's `[Migration]` classes and collection definitions with
-  their checksums. `CompiledMigrationSource` (Runner) reads the registries of the entry assembly and the assemblies it
-  references, or of the assemblies the runner's options name.
+- **C#.** The source generator emits a registry of the project's `[Migration]` classes, with their checksums, and its
+  collection definitions. `CompiledMigrationSource` (Runner) reads the registries of the entry assembly and the
+  assemblies it references, or of the assemblies the runner's options name.
 - **JavaScript and TypeScript.** `ScriptMigrationSource` (Scripting) reads `migrations/` and `collections/` under the
-  config's `scripts` folder. Only the tool loads it: when the config sets `scripts`, the tool runs *itself* as the runner
-  (`Program.cs` checks for `--mm-handshake` and `--mm-protocol` before anything else and passes
+  config's `scripts` folder. Only the tool loads it: when the config sets `scripts`, the tool runs *itself* as the
+  runner (`Program.cs` checks for `--mm-handshake` and `--mm-protocol` before anything else and passes
   `ScriptRunSourceResolver`). So a scripts project needs no .NET SDK, and C# runners never carry Jint:
   `CompiledRunSourceResolver`, a C# runner's default, refuses a config with `scripts`.
 
@@ -78,8 +84,8 @@ One script file, from disk to the database. Everything here is in `src/Kevsoft.M
 1. `ScriptFiles` knows a scripts folder's layout; `ScriptSource` reads a file and works out its checksum.
 2. `TypeScriptEraser` turns TypeScript into JavaScript by blanking out the types with spaces, keeping every line and
    column where it was, as Node.js's type stripping does. TypeScript that generates code (enums, namespaces with values,
-   parameter properties, decorators, ...) is rejected with a suggested fix. `TypeScriptEraserNodeTests` compare its output
-   with Node.js's.
+   parameter properties, decorators, ...) is rejected with a suggested fix. `TypeScriptEraserNodeTests` compare its
+   output with Node.js's.
 3. `ScriptHost` puts one file's engine together: `ScriptEngine` (the only place a Jint `Engine` is created: .NET interop
    off, modules only from under the scripts folder through `SnapshotModuleLoader`, the run's cancellation, a stack guard
    and a regular expression timeout), `EventLoop`, `BsonMarshaller`, `ScriptConsole` and, given a `MigrationContext`,
@@ -90,13 +96,17 @@ One script file, from disk to the database. Everything here is in `src/Kevsoft.M
    methods call the host's `run` native with an operation's name; `MongoBridge` passes it to that operation's
    `DatabaseOperations` handler (in `WriteOperations`, `ReadOperations` or `CommandOperations`), which calls the driver
    with `BsonDocument`s only, through the `MigrationContext`, so every call is tracked and shows up in `show`.
-6. `ScriptApi` defines once, from the C# enums, what the API's string options accept. The runtime checks scripts
-   against it, and `ScriptApiParityTests` compare the runtime and `ScriptApi` with the npm package's typings
-   (`npm/migrate-mongo/index.d.ts`).
+6. `ScriptApi` defines once, from the C# enums, what the API's string options accept. The runtime checks scripts against
+   it. `ScriptApiParityTests` compare the runtime's exports and the members of its objects, the index options and
+   `ScriptApi`'s values with the npm package's typings (`npm/migrate-mongo/index.d.ts`). They don't check an operation's
+   other options: most handlers ignore an option they don't read, so a test has to show that a new one reaches the
+   driver.
 
-So a change to the script API touches the handler, the runtime, `ScriptApi` if it adds an option value, the typings,
-their tests and the wiki's [JavaScript API](wiki/reference/JavaScript-API.md). The wiki's
-[JavaScript Runtime](wiki/concepts/JavaScript-Runtime.md) describes the sandbox and its trust model.
+So a change to the script API touches the typings, the tests and the wiki's [JavaScript
+API](wiki/reference/JavaScript-API.md), and whichever of the handler, the runtime (for a new method, or one that
+reshapes its arguments) and `ScriptApi` (for an option with a fixed set of values) it needs. An option the runtime
+passes through needs only the handler. The wiki's [JavaScript Runtime](wiki/concepts/JavaScript-Runtime.md) describes
+the sandbox and its trust model.
 
 ## State
 
@@ -109,7 +119,9 @@ One run holds the lock at a time. `LockLease` (engine) takes it, renews it every
 cancelling the run, once a third of the TTL is all that's left; the store sets the expiry, so agents' clocks don't
 matter. Where the deployment supports transactions, a transactional migration commits only if a separate fence document
 still names its run (`IMigrationStore.FenceLockAsync`), and taking over or removing the lock changes that document, so a
-run that lost its lock can't commit afterwards. The wiki's [Safety](wiki/concepts/Safety.md) covers what users see.
+run that lost its lock can't commit afterwards. Cancellation is cooperative, though: a migration outside a transaction
+that ignores its cancellation token, or is slow to stop, can still be writing after another run takes over. The wiki's
+[Safety](wiki/concepts/Safety.md) covers what users see.
 
 ## Two MongoDB driver versions
 
@@ -148,5 +160,5 @@ Add a decision here, with its date and reason, in the pull request that makes it
 | 2026-12-06 | **The owner's:** treat the project as unreleased. Make the better change, with no compatibility shims, although 1.0.x and 1.1.0 are published. List every breaking change in the pull request and in [CHANGELOG.md](CHANGELOG.md). | The cleaner design is worth more than stability at this stage. |
 | 2026-12-06 | **The owner's:** `Kevsoft.MigrateMongo.Scripting` ships only inside the tool and is never published to NuGet on its own. | JavaScript and TypeScript support is a feature of the tool, not a library for C# apps; users get it through the tool's packages, binaries and images. |
 | 2026-12-06 | **The owner's:** a migration's checksum covers the migration (a script's own file, a C# migration's class), not the files it imports or the code it calls. | If it covered shared helpers, one edit to a helper would flag every applied migration that uses it ([Safety](wiki/concepts/Safety.md#what-a-checksum-covers)). |
-| 2026-12-06 | No NuGet lock files. | They fail restore under CI's `-p:MongoDriverVersion=` override and under RID-specific restores, and they pin SDK-implicit packages that change with every SDK patch. `nuget.config`'s source mapping covers what they'd protect against. |
-| 2026-12-06 | The tool's Native AOT build stays on `net10.0` for now. | Measured against `net11.0`: no gain worth having (0.6 ms faster start, 0.8% bigger binary), the build needs changes only `net11.0` would use, the RID packages and the `any` fallback would need different target frameworks, and .NET 11 raises the x64 baseline, so older CPUs would get a binary that doesn't start. |
+| 2026-12-07 | No NuGet lock files (#66). | They fail restore under CI's `-p:MongoDriverVersion=` override and under RID-specific restores, and they pin SDK-implicit packages that change with every SDK patch. `nuget.config`'s source mapping covers what they'd protect against. |
+| 2026-12-07 | The tool stays on `net10.0` for now, so its Native AOT binaries are .NET 10 builds, made with the .NET 11 SDK (#67). | Measured against targeting `net11.0`: no gain worth having (0.6 ms faster start, 0.8% bigger binary), the build needs changes only `net11.0` would use, the RID packages and the `any` fallback would need different target frameworks, and .NET 11 raises the x64 baseline, so older CPUs would get a binary that doesn't start. |
