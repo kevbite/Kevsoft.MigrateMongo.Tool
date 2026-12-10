@@ -15,15 +15,22 @@ dotnet build Kevsoft.MigrateMongo.slnx -c Release
 dotnet format Kevsoft.MigrateMongo.slnx --verify-no-changes --severity warn --no-restore
 dotnet test --project tests/Kevsoft.MigrateMongo.Tests -c Release --no-build
 dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests -c Release --framework net10.0 --filter-class Kevsoft.MigrateMongo.IntegrationTests.DryRunTests
+node --test npm/test/npm.test.mjs
+docker run --rm -v "$PWD:/repo" -w /repo lycheeverse/lychee --offline --include-fragments --no-progress 'wiki/**/*.md' '*.md' .github/pull_request_template.md
 ```
 
-- The unit tests take about a minute, on `net10.0` and `net11.0`; add `--framework net10.0` for one. To run fewer, pass a
+- The unit tests take under a minute, on `net10.0` and `net11.0`; add `--framework net10.0` for one. To run fewer, pass a
   full name: `--filter-class Kevsoft.MigrateMongo.Tests.Scripting.ScriptApiParityTests`, or `--filter-method` with
   `Namespace.Class.Method`.
 - The integration tests pack the repository into a local feed, install the tool from it and start MongoDB with
-  Testcontainers, so the first run takes several minutes. Run the classes your change affects; CI runs them all. Set
+  Testcontainers, so even one class takes a minute or more. `DryRunTests` above is just a quick example: run the classes
+  your change affects, which are named after what they cover (`ScriptMigrationTests` for JavaScript and TypeScript,
+  the classes in `Collections/` for collection definitions, `HostingTests`, `BundleTests`, ...). CI runs them all. Set
   `MIGRATE_MONGO_TEST_MONGODB_URL` to use your own replica set instead of a container.
 - Without `--verify-no-changes`, `dotnet format` fixes what it reports.
+- `node --test` runs the npm package's own tests. The `lychee` line runs CI's link check (`wiki.yml`) in Docker,
+  offline: run it when you change Markdown. A new wiki page needs a name no other page has, which
+  `python3 .github/scripts/flatten-wiki.py wiki <new folder>` checks.
 - CI fails if the unit tests' line coverage falls below the floor in `.github/workflows/ci.yml` (81%).
 
 ## Layout
@@ -47,7 +54,7 @@ loosen the test.
 
 | Rule | Checked by |
 |---|---|
-| A script API change goes through the `DatabaseOperations` handler, `runtime/migrate-mongo.js`, `ScriptApi` (for option values), `npm/migrate-mongo/index.d.ts` and `wiki/reference/JavaScript-API.md` together. | `ScriptApiParityTests`; `DatabaseOperationsTests.Every_operation_the_runtime_calls_has_a_handler_and_every_handler_is_called` |
+| A script API change updates `npm/migrate-mongo/index.d.ts` and `wiki/reference/JavaScript-API.md`, and whichever it needs of the operation's handler (in `ReadOperations`, `WriteOperations` or `CommandOperations`), `runtime/migrate-mongo.js` (a new method, or one that reshapes its arguments) and `ScriptApi` (an option with a fixed set of values). | Partly: `ScriptApiParityTests` (exports, objects' members, index options, option values) and `DatabaseOperationsTests.Every_operation_the_runtime_calls_has_a_handler_and_every_handler_is_called`. Nothing checks an operation's other options, and most handlers ignore one they don't read, so test that a new option reaches the driver. |
 | Every script database operation has a test in `DatabaseOperationsTests` named after it (`insertOne`: `InsertOne_...`). | `DatabaseOperationsTests.Every_operation_has_a_test_named_after_it` |
 | Only `ScriptEngine` creates a Jint `Engine`, so the sandbox's options apply to every script. | `RepositoryRulesTests.Only_ScriptEngine_creates_a_Jint_engine` |
 | Library code awaits with `.ConfigureAwait(false)`. The tool, Scripting and tests don't. | CA2007, a build error (`.editorconfig` has the exceptions) |
@@ -68,7 +75,7 @@ loosen the test.
   `RepositoryRulesTests`).
 - Change what a checksum covers (the checksum tests in `ScriptMigrationSourceTests` and `MigrationGeneratorTests`).
 - Add NuGet lock files (`RepositoryRulesTests.No_project_restores_with_a_lock_file`).
-- Push tags, run or dispatch `release.yml`, or publish anything: releases are the owner's. (Review only.)
+- Push tags, run or dispatch `release.yml`, or publish anything: releases are the owner's. (No check stops this.)
 
 ## The owner's standing decisions
 

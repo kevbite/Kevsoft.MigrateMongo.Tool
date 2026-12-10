@@ -9,7 +9,7 @@
 ## Checklist
 
 - [ ] Tests cover the change (a new script database operation has a `DatabaseOperationsTests` test named after it).
-- [ ] A script API change updates the handler, `runtime/migrate-mongo.js`, `ScriptApi` (for option values) and `npm/migrate-mongo/index.d.ts` together.
+- [ ] A script API change updates `npm/migrate-mongo/index.d.ts`, and the handler, `runtime/migrate-mongo.js` and `ScriptApi` where it needs them, with a test that a new option reaches the driver.
 - [ ] A `TypeScriptEraser` change adds cases to `TypeScriptEraserNodeTests` (`Corpus`, `MustReject` or `Differences`).
 - [ ] The wiki is updated for any change in behaviour.
 - [ ] `CHANGELOG.md` has an entry under Unreleased, with breaking changes listed under Breaking changes.

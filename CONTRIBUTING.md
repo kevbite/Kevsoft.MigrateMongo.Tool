@@ -16,7 +16,7 @@ You need:
 - the .NET 11 SDK ([global.json](global.json) pins the version) and the .NET 10 runtime, since everything is tested on both;
 - Docker, for the integration tests (they start MongoDB Atlas Local with [Testcontainers](https://dotnet.testcontainers.org/));
 - Node.js 22.15+ or 24+, for the tests that compare the TypeScript eraser with Node.js's own type stripping (they're
-  skipped without it locally, but CI runs them) and for the npm package's tests (`node --test npm/test/npm.test.mjs`).
+  skipped without it locally, but CI runs them) and for the npm package's own tests.
 
 Then build and test with the commands in [AGENTS.md](AGENTS.md#commands).
 
@@ -26,22 +26,28 @@ you've already packed, set `MIGRATE_MONGO_PACKAGE_VERSION` and `MIGRATE_MONGO_PA
 
 ## Adding a migration feature, end to end
 
-Say you're adding an option to a database operation that migrations can use, in C# and in JavaScript.
+Say you're adding an option to a database operation that migrations can use.
 
-1. **The C# side.** What migrations are written against is in `src/Kevsoft.MigrateMongo.Abstractions`; what talks to
-   MongoDB is in `src/Kevsoft.MigrateMongo.MongoDriver`. Unit tests go in `tests/Kevsoft.MigrateMongo.Tests`, in the
-   folder for the project you changed, and anything that needs a real server in
-   `tests/Kevsoft.MigrateMongo.IntegrationTests`.
-2. **The script side.** In `src/Kevsoft.MigrateMongo.Scripting`: the operation's handler (in `WriteOperations`,
-   `ReadOperations` or `CommandOperations`), the method in `runtime/migrate-mongo.js`, and `ScriptApi` if the option takes
-   a set of values. Then the typings in `npm/migrate-mongo/index.d.ts`. Test the handler in `DatabaseOperationsTests`, in
-   a test named after the operation. `ScriptApiParityTests` fails until the runtime, `ScriptApi` and the typings agree.
-3. **The docs.** Update the wiki pages that describe the behaviour: for scripts,
+1. **Find where it lives.** JavaScript and TypeScript migrations reach the driver only through
+   `src/Kevsoft.MigrateMongo.Scripting`: each operation's handler (in `ReadOperations`, `WriteOperations` or
+   `CommandOperations`) calls the driver through the `MigrationContext`. So a script-only option changes that handler and
+   nothing in the other projects. Something C# migrations get too, such as a builder method, starts in
+   `src/Kevsoft.MigrateMongo.Abstractions` (what migrations are written against) and `src/Kevsoft.MigrateMongo.MongoDriver`
+   (what talks to MongoDB).
+2. **Change the script API's files together.** The typings in `npm/migrate-mongo/index.d.ts` always change. The runtime,
+   `runtime/migrate-mongo.js`, changes only for a new method or one that reshapes its arguments; most pass options
+   straight through. `ScriptApi` changes only for an option with a fixed set of values. `ScriptApiParityTests` catches
+   the runtime, `ScriptApi` and the typings disagreeing about methods and values, but not about an operation's options.
+3. **Test it.** Handlers ignore options they don't read, so a missing one fails silently: test that the option reaches
+   the driver, in `DatabaseOperationsTests` (in a test named after the operation) for scripts, or in the folder for the
+   project you changed under `tests/Kevsoft.MigrateMongo.Tests`. What needs a real server goes in
+   `tests/Kevsoft.MigrateMongo.IntegrationTests` (`ScriptMigrationTests` for scripts).
+4. **Update the docs.** Update the wiki pages that describe the behaviour: for scripts,
    [JavaScript API](wiki/reference/JavaScript-API.md) and the [guide](wiki/guides/JavaScript-Migrations.md); for C#,
    the guide for the feature (such as [Indexes](wiki/guides/Indexes.md)); for the command line or config,
    [Commands](wiki/reference/Commands.md) and [Configuration](wiki/reference/Configuration.md).
-4. **The changelog.** Add a line under Unreleased in [CHANGELOG.md](CHANGELOG.md): under Breaking changes if anyone's
-   existing migrations, config, scripts or code would have to change.
+5. **Add to the changelog.** Add a line under Unreleased in [CHANGELOG.md](CHANGELOG.md), with the pull request's number
+   once it has one: under Breaking changes if anyone's existing migrations, config, scripts or code would have to change.
 
 ## Shaping a pull request
 

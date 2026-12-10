@@ -6,9 +6,6 @@ breaking changes are made without compatibility shims, and each one is listed he
 
 ## [Unreleased]
 
-JavaScript and TypeScript migrations are new since 1.1.0 (#45, #63, #64). The rest comes from the December 2026
-engineering review (#66–#71, #75).
-
 ### Breaking changes
 
 - **`migrate-mongo version`** output, as text and as the JSON `message`, now ends with ` MongoDB.Driver/<version>` (#71).
@@ -41,7 +38,7 @@ engineering review (#66–#71, #75).
 - **Releases** need a strict `v<major>.<minor>.<patch>[-<pre-release>]` tag on a commit on `main`, and queue rather than
   overlap (#71).
 
-For anyone on a preview build of JavaScript and TypeScript migrations:
+For anyone on a preview build of JavaScript and TypeScript migrations, which are new since 1.1.0:
 
 - TypeScript that Node.js also refuses is rejected: `<T>expr` casts (use `expr as T`), parameter modifiers outside a
   constructor implementation, and `module Foo { }` (use `namespace`) (#69).
