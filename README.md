@@ -229,23 +229,6 @@ working migrations projects, including one that runs migrations from an app with
 
 ## Contributing
 
-1. Issue
-1. Fork
-1. Hack!
-1. Pull Request
-
-You'll need the .NET 11 SDK ([global.json](global.json) pins the one used to build), the .NET 10 runtime (for tests), and
-[Docker](https://www.docker.com/). The integration tests pack the repo into a local NuGet feed, install the tool from
-it, and start MongoDB Atlas Local with [Testcontainers](https://dotnet.testcontainers.org/):
-
-```bash
-dotnet build
-dotnet test --project tests/Kevsoft.MigrateMongo.Tests               # unit tests
-dotnet test --project tests/Kevsoft.MigrateMongo.IntegrationTests    # tool tests against MongoDB in Docker
-```
-
-Each runs its tests on `net10.0` and `net11.0` side by side; add `--framework net10.0` to run just one.
-
-To use your own MongoDB instead of a container, set `MIGRATE_MONGO_TEST_MONGODB_URL` (a replica set, so
-transactions work). To test packages you've already packed, set `MIGRATE_MONGO_PACKAGE_VERSION` and
-`MIGRATE_MONGO_PACKAGE_FEED`. [ARCHITECTURE.md](ARCHITECTURE.md) describes the design and the decisions behind it.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and how to shape a change,
+[AGENTS.md](AGENTS.md) the commands and rules, and [ARCHITECTURE.md](ARCHITECTURE.md) the design and the decisions behind
+it. [CHANGELOG.md](CHANGELOG.md) lists what's changed since the last release.
