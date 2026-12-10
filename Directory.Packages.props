@@ -37,13 +37,13 @@
     <PackageVersion Include="MinVer" Version="8.0.0" />
 
     <!-- Tests -->
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <!--
       Microsoft.Testing.Platform extensions for CI's coverage and TRX reports. TrxReport is versioned with the platform:
       keep it on the platform version xunit.v3 depends on (xunit.v3.core.mtp-v2's Microsoft.Testing.Platform).
     -->
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
-    <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.2" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <!-- Property-based tests (generated inputs, shrunk to the smallest failing one, with the seed to reproduce it). -->
     <PackageVersion Include="CsCheck" Version="5.0.2" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />

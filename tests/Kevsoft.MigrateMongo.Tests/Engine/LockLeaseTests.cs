@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Kevsoft.MigrateMongo.Engine;
 using Kevsoft.MigrateMongo.Protocol;
 using Shouldly;
@@ -156,6 +157,30 @@ public sealed class LockLeaseTests
         _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "Couldn't release the migration lock (store unreachable); it expires on its own within 3s.");
     }
 
+    /// <summary>
+    /// Losing the lock cancels the command's token, which runs the migration's cancellation callbacks: one that throws
+    /// mustn't fault the heartbeat, which would make disposing throw before the lock was released.
+    /// </summary>
+    [Fact]
+    public async Task A_cancellation_callback_that_throws_when_the_lock_is_lost_doesnt_stop_it_being_released()
+    {
+        _store.RenewOverride = _ => new TaskCompletionSource<bool>().Task;
+        var lease = await AcquireAsync();
+        lease.Lost.Register(() => throw new InvalidOperationException("callback failed"));
+
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await HeartbeatWaitingAsync();
+        _store.Renewals.ShouldBe(1);
+        await AdvanceAsync(TimeSpan.FromSeconds(1));
+        await LostAsync(lease);
+
+        await Should.NotThrowAsync(async () => await lease.DisposeAsync());
+        _store.Lock.ShouldBeNull();
+        _store.ReleaseCount.ShouldBe(1);
+        _sink.Events.ShouldContain(e => e.Level == "error" && e.Message == "Couldn't renew the migration lock before it expires (no answer within 1s); cancelling.");
+        _sink.Events.ShouldContain(e => e.Level == "warning" && e.Message == "A cancellation callback failed when the migration lock was lost (callback failed).");
+    }
+
     [Fact]
     public async Task Gives_up_waiting_for_another_runs_lock_after_the_wait_timeout()
     {
@@ -174,28 +199,47 @@ public sealed class LockLeaseTests
     /// Renewals are a third of the TTL apart from when each was sent, not from when it was answered: waiting a full third
     /// after a 600ms answer left the next renewal 400ms before the deadline, and the lease was lost to a working store.
     /// </summary>
+    /// <remarks>
+    /// The test answers each renewal itself, and only moves the clock once the heartbeat is waiting on the timer it's
+    /// expected to be: the renewal's timeout while it's unanswered, then (once the answer is handled) the wait for the next.
+    /// </remarks>
     [Fact]
     public async Task Renewals_that_answer_slowly_are_still_sent_a_third_of_the_ttl_apart()
     {
-        _store.RenewOverride = async cancellationToken =>
+        var sent = new List<TimeSpan>();
+        var answers = Channel.CreateUnbounded<TaskCompletionSource<bool>>();
+        _store.RenewOverride = _ =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(600), _time, cancellationToken).ConfigureAwait(false);
-            return true;
+            var answer = new TaskCompletionSource<bool>();
+            lock (sent)
+            {
+                sent.Add(_time.GetUtcNow() - ManualTime.Start);
+            }
+
+            answers.Writer.TryWrite(answer);
+            return answer.Task;
         };
         var lease = await AcquireAsync();
         await using var disposeLease = lease;
-        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var registration = lease.Lost.Register(lost.SetResult);
 
-        // 9.5s in 100ms steps, each once the heartbeat (or the renewal it's waiting for) is waiting on the clock again;
-        // a lost lease stops the heartbeat, and with it the clock.
-        for (var i = 0; i < 95 && await _time.WaitForTimersAsync(unless: lost.Task); i++)
+        for (var i = 1; i <= 9; i++)
         {
-            _time.Advance(TimeSpan.FromMilliseconds(100));
+            // Waiting for the next renewal: 1s after the last was sent, which is 400ms after it was answered.
+            await AdvanceAsync(i == 1 ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(400));
+
+            // Not a delay: a renewal that's never sent fails the test after this long rather than hanging it.
+            var answer = await answers.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            // Waiting for the answer, with a timeout; it comes 600ms later, and the heartbeat swaps the timeout for
+            // its wait for the next renewal.
+            await AdvanceAsync(TimeSpan.FromMilliseconds(600));
+            var created = _time.TimersCreated;
+            answer.SetResult(true);
+            await _time.WaitForNewTimersAsync(created);
+            lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
         }
 
-        lease.Lost.IsCancellationRequested.ShouldBeFalse(string.Join(" ", _sink.Events.Select(e => e.Message)));
-        _store.Renewals.ShouldBe(9);
+        sent.Select(t => t.TotalMilliseconds).ShouldBe([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000]);
         _sink.Events.ShouldNotContain(e => e.Level == "warning" || e.Level == "error");
     }
 }

@@ -44,17 +44,20 @@ sh install.sh
 
 ## Docker images
 
-Each image is attested by the digest of its image index, and the attestation is stored next to it in the registry:
+Each image is attested by the digest of its image index, and the attestation is stored next to it in the registry.
+A tag can be moved, even between two commands, but a digest can't. So resolve the tag to its digest first, verify that
+digest, and deploy that same digest:
 
 ```bash
-gh attestation verify oci://ghcr.io/kevbite/migrate-mongo:1.2.0 -R kevbite/Kevsoft.MigrateMongo.Tool \
+digest="$(docker buildx imagetools inspect ghcr.io/kevbite/migrate-mongo:1.2.0 --format '{{json .Manifest.Digest}}' | tr -d '"')"
+gh attestation verify "oci://ghcr.io/kevbite/migrate-mongo@$digest" -R kevbite/Kevsoft.MigrateMongo.Tool \
   --signer-workflow kevbite/Kevsoft.MigrateMongo.Tool/.github/workflows/release.yml
-gh attestation verify oci://ghcr.io/kevbite/migrate-mongo:1.2.0-bundle -R kevbite/Kevsoft.MigrateMongo.Tool \
-  --signer-workflow kevbite/Kevsoft.MigrateMongo.Tool/.github/workflows/release.yml
+docker run --rm "ghcr.io/kevbite/migrate-mongo@$digest" version
 ```
 
-A tag can be moved; the digest can't. Once an image passes, use it by digest (`ghcr.io/kevbite/migrate-mongo@sha256:…`,
-the digest `docker buildx imagetools inspect` shows for the tag) so you keep running what you checked.
+The bundle image (`1.2.0-bundle`) is checked the same way. Use the image by that digest
+(`ghcr.io/kevbite/migrate-mongo@sha256:…`) wherever you deploy it, so you keep running what you checked; verifying the
+tag and then looking up its digest separately could give you an image that was never verified.
 
 ## NuGet packages
 

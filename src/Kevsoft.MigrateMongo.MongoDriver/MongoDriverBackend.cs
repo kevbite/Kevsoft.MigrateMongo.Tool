@@ -48,12 +48,21 @@ public sealed class MongoDriverBackend
         {
             // The driver's reason, and the string with its secrets hidden, to see what ${VAR} substitution made of it.
             throw new ConfigException(
-                $"'mongodb.url' ({Redact.ConnectionString(config.MongoUrl)}) is not a valid MongoDB connection string: {Redact.ConnectionStrings(e.Message)}");
+                $"'mongodb.url' ({Redact.ConnectionString(config.MongoUrl)}) is not a valid MongoDB connection string{Reason(e.Message, config.MongoUrl)}");
         }
 
         settings.ApplicationName ??= "Kevsoft.MigrateMongo";
         return Create(new MongoClient(settings), config.DatabaseName, config.StateCollection, services, loggerFactory);
     }
+
+    /// <summary>
+    /// ": " and the driver's reason a connection string is invalid, or a note that it's left out because it quotes one of
+    /// the connection string's secrets.
+    /// </summary>
+    private static string Reason(string driverMessage, string connectionString) =>
+        Redact.DriverReason(driverMessage, connectionString) is { } reason
+            ? ": " + reason
+            : "; the driver's reason is left out because it includes a secret from it.";
 
     /// <summary>Uses an existing client (e.g. the application's own); the caller owns its lifetime.</summary>
     public static MongoDriverBackend Create(IMongoClient client, string databaseName, string stateCollection, IServiceProvider services, ILoggerFactory loggerFactory)

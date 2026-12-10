@@ -1619,7 +1619,10 @@ internal static class TypeScriptEraser
                 Unary();
                 if (_arrowBodyFailures.TryGetValue(start, out var body))
                 {
-                    throw Error(body.Position, body.Message);
+                    // A reading nested in the body may have failed further in than the one that failed the body (a nested
+                    // arrow function's body, abandoned for another reading that failed sooner).
+                    var failure = _furthest is { } furthest && furthest.Position > body.Position ? furthest : body;
+                    throw Error(failure.Position, failure.Message);
                 }
 
                 throw Error(start,

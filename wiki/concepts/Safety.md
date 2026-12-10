@@ -20,7 +20,11 @@ hold it.
   checked by the database server's clock, so agents whose clocks disagree still agree on when it has expired.
 - **Losing it:** if a run can't renew its lock (e.g. it lost its connection for too long), it cancels the running
   migration and stops, rather than carry on alongside another run. It gives up while a third of `lockTtl` is still
-  left, whether renewals failed or never answered, so it has stopped before another run could take the lock.
+  left, whether renewals failed or never answered: that third is a safety margin for the migration to stop in before
+  another run could take the lock. Cancellation is cooperative, though, so it can't guarantee that: a migration outside
+  a transaction that ignores its `CancellationToken`, or takes longer than that to stop, can keep writing after another
+  run has taken over. Observe the token promptly (see [Cancellation](#cancellation)). Transactional migrations are
+  safe either way, as their commit is fenced against the lock.
 - **Releasing it:** when a run ends, it releases the lock. If that fails (the database is unreachable, say), it's
   logged as a warning and the run's own result stands: the lock expires on its own.
 - **Removing one:** [`unlock`](../reference/commands/Command-unlock.md) removes an expired lock, and `unlock --force`
@@ -103,7 +107,9 @@ state says so (`failed` or `applying`) and later runs stop until someone checks 
 
 Ctrl+C and `SIGTERM` cancel the running migration through its `CancellationToken`, so pass it to every driver call.
 
-- The lock is kept until the migration's code returns, even if it ignores the token, and is then released.
+- The lock is kept until the migration's code returns, even if it ignores the token, and is then released. When the
+  run cancels because it's losing the lock, though, the lock can expire and be taken by another run before code that
+  ignores the token (or is slow to stop) returns.
 - A transactional migration is rolled back.
 - One outside a transaction that ran to the end is recorded as applied, so a cancel doesn't leave a finished migration
   marked `failed`.

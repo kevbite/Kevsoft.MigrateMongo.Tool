@@ -112,7 +112,9 @@ already applied; both are reported by `validate`.
 - **Filter on what you're changing**, e.g. `Filter.Exists("fullName")`, so a second run is a no-op.
 - **Keep them independent of your app's current model.** A migration runs against the data as it was at that point,
   so use `BsonDocument` or types private to the migration rather than your app's entity classes, which will change.
-- **Pass the `CancellationToken` to every driver call.** Ctrl+C, `SIGTERM` and losing the lock cancel it. Projects
+- **Pass the `CancellationToken` to every driver call**, and check it in long loops of your own. Ctrl+C, `SIGTERM`
+  and losing the lock cancel it, and after losing the lock a migration that's slow to stop can overlap with another
+  run. Projects
   from `init` and `dotnet new migratemongo` make
   [CA2016](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2016) a warning, so missing
   ones are pointed out. See [Safety](../concepts/Safety.md#cancellation).
