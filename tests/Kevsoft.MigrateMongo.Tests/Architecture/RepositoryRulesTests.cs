@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Shouldly;
 
@@ -12,7 +13,7 @@ namespace Kevsoft.MigrateMongo.Tests.Architecture;
 /// Rules in AGENTS.md that a build or another test wouldn't catch. Each failure message says what the rule is, so a test
 /// that fails here is a decision to make, not a list to update.
 /// </summary>
-public sealed class RepositoryRulesTests
+public sealed partial class RepositoryRulesTests
 {
     private const string Scripting = "Kevsoft.MigrateMongo.Scripting";
 
@@ -85,6 +86,32 @@ public sealed class RepositoryRulesTests
                 "Kevsoft.MigrateMongo.Tool.csproj: IL2104",
                 "Kevsoft.MigrateMongo.Tool.csproj: IL3053",
                 "Kevsoft.MigrateMongo.Tool.csproj: IL2026",
+            ],
+            ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// The same in the libraries' code: each <c>#pragma warning disable</c> and <c>[SuppressMessage]</c> in src has its
+    /// reason beside it. Rules switched off for whole folders are in .editorconfig, each with its reason.
+    /// </summary>
+    [Fact]
+    public void Code_suppresses_only_these_warnings()
+    {
+        var suppressed = Directory.EnumerateFiles(Path.Combine(RepositoryRoot.Path, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => !IsBuildOutput(file))
+            .SelectMany(file => CodeSuppression().Matches(File.ReadAllText(file)).Select(m => $"{Path.GetFileName(file)}: {m.Groups["code"].Value}"))
+            .ToList();
+
+        suppressed.ShouldBe(
+            [
+                // The stdin reader stays open: a background task may still be reading it for "cancel" when RunAsync returns.
+                "MigrateMongoRunner.cs: CA2000",
+                // A trimmed reference can't hold migrations; the trimmed tool runs only scripts, so it never scans.
+                "CompiledMigrationSource.cs: IL2026",
+                // TrackedCollection<T> wraps an IMongoCollection<T>, and is named after it.
+                "TrackedCollection.cs: CA1711",
+                // OpenSSH's hashed known_hosts entries are HMAC-SHA1 by definition; this only reads them.
+                "HostKeyVerifier.cs: CA5350",
             ],
             ignoreOrder: true);
     }
@@ -204,6 +231,10 @@ public sealed class RepositoryRulesTests
 
         return false;
     }
+
+    // #pragma warning disable CA2000, and [SuppressMessage("Category", "CA1711", ...)] or [UnconditionalSuppressMessage(...)].
+    [GeneratedRegex("""^\s*#pragma warning disable (?<code>\w+)|SuppressMessage\(\s*"[^"]*",\s*"(?<code>\w+)""", RegexOptions.Multiline)]
+    private static partial Regex CodeSuppression();
 
     private static string? TypeName(MetadataReader metadata, EntityHandle handle) =>
         handle.Kind == HandleKind.TypeReference && metadata.GetTypeReference((TypeReferenceHandle)handle) is var type
