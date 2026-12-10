@@ -494,3 +494,14 @@ docker/bin/
 
 # The npm launcher's command, not build output
 !npm/migrate-mongo/bin/
+
+# Coding agents' local, per-user state. What a team shares stays tracked: AGENTS.md, CLAUDE.md, .mcp.json,
+# .claude/settings.json and .claude/{agents,commands,skills,rules}/.
+# Claude Code: personal settings and instructions, and the worktrees it makes for parallel sessions.
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/worktrees/
+# Aider's chat and input history and its repository map cache (.aider.conf.yml stays shareable).
+.aider.chat.history.md
+.aider.input.history
+.aider.tags.cache.*/

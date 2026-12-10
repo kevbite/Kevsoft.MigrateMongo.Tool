@@ -5,8 +5,6 @@
     <RootNamespace>Kevsoft.MigrateMongo</RootNamespace>
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
-    <!-- Not every public member is documented yet; remove this once they are (CS1591 is on for the other libraries). -->
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Description>The runner protocol, resolved configuration and tunnel contracts shared by the Kevsoft.MigrateMongo packages. Has no package dependencies.</Description>
   </PropertyGroup>
 

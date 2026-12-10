@@ -1,0 +1,3 @@
+# The owner reviews every change. Requiring that review before merging is a branch protection setting on main
+# ("Require review from Code Owners"), not something this file can turn on.
+* @kevbite

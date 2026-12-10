@@ -353,6 +353,25 @@ public sealed partial class DatabaseOperationsTests : IDisposable
         bridge.Operations.Order(StringComparer.Ordinal).ShouldBe(called.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>
+    /// Every operation has a test of its own (above), named after it: <c>insertOne</c> is tested by a method whose name
+    /// starts <c>InsertOne_</c>. A new operation needs one too.
+    /// </summary>
+    [Fact]
+    public void Every_operation_has_a_test_named_after_it()
+    {
+        var tested = typeof(DatabaseOperationsTests).GetMethods()
+            .Where(m => m.IsDefined(typeof(FactAttribute), inherit: true))
+            .Select(m => m.Name.Split('_')[0])
+            .ToHashSet(StringComparer.Ordinal);
+
+        var operations = RuntimeOperation().Matches(ScriptModule.Runtime).Select(m => m.Groups["name"].Value).Distinct().ToList();
+
+        operations.Count.ShouldBeGreaterThan(15);
+        operations.Where(o => !tested.Contains(char.ToUpperInvariant(o[0]) + o[1..]))
+            .ShouldBeEmpty("Each database operation needs a test here named after it, e.g. InsertOne_inserts_the_document_with_an_id.");
+    }
+
     // n.run('command', ...) and the collection's this.#run('insertOne', ...).
     [GeneratedRegex(@"(?:n\.run|this\.#run)\('(?<name>\w+)'")]
     private static partial Regex RuntimeOperation();

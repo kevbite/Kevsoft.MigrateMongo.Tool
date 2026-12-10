@@ -103,27 +103,46 @@ internal sealed class ResolvedConfig
 /// <summary>The <c>tunnel</c> section of the config file.</summary>
 public sealed class TunnelConfig
 {
+    /// <summary>The <see cref="Mode"/> that runs a SOCKS5 proxy for the driver (the default).</summary>
     public const string SocksMode = "socks";
+
+    /// <summary>The <see cref="Mode"/> that forwards a local port to one MongoDB host.</summary>
     public const string LocalMode = "local";
 
+    /// <summary>The SSH server's host name or address. Required.</summary>
     public string Host { get; set; } = "";
 
+    /// <summary>The SSH server's port; 22 unless set.</summary>
     public int Port { get; set; } = 22;
 
+    /// <summary>The SSH user. Required.</summary>
     public string User { get; set; } = "";
 
+    /// <summary>
+    /// The SSH password, also used to answer keyboard-interactive prompts. Null to sign in with a key; one of this,
+    /// <see cref="PrivateKey"/> or <see cref="PrivateKeyPath"/> is needed.
+    /// </summary>
     public string? Password { get; set; }
 
     /// <summary>The private key itself (PEM/OpenSSH text), e.g. from a CI secret.</summary>
     public string? PrivateKey { get; set; }
 
+    /// <summary>
+    /// A private key file. The config loader resolves it against the config file's folder and expands <c>~/</c>; set
+    /// either this or <see cref="PrivateKey"/>, not both.
+    /// </summary>
     public string? PrivateKeyPath { get; set; }
 
+    /// <summary>The passphrase of an encrypted private key; null for a key that isn't encrypted.</summary>
     public string? Passphrase { get; set; }
 
     /// <summary>Expected server host key fingerprint, as printed by <c>ssh-keygen -lf</c> (<c>SHA256:...</c>).</summary>
     public string? HostKeyFingerprint { get; set; }
 
+    /// <summary>
+    /// A <c>known_hosts</c> file to check the server's host key against when <see cref="HostKeyFingerprint"/> isn't set.
+    /// Null means <c>~/.ssh/known_hosts</c>.
+    /// </summary>
     public string? KnownHostsPath { get; set; }
 
     /// <summary>
