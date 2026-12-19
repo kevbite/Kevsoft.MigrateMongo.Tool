@@ -30,7 +30,7 @@ WORKDIR /src
 USER 1654
 ENTRYPOINT ["migrate-mongo"]
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112 AS tool
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS tool
 # The 11 SDK can build any supported target, but ships only the 11 runtime. Add the 10 runtime (the floor) so the
 # image also runs net10.0 output. Both images are resolute (Ubuntu 26.04) so the copied runtime matches the SDK's glibc.
 COPY --from=dotnet10 /usr/share/dotnet/shared /usr/share/dotnet/shared
