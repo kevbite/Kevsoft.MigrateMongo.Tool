@@ -7,7 +7,12 @@ on:
     branches: [main]
     paths: ['wiki/**', '.github/workflows/wiki.yml', '.github/scripts/flatten-wiki.py']
   pull_request:
-    paths: ['wiki/**', 'README.md', 'SECURITY.md', '.github/workflows/wiki.yml', '.github/scripts/flatten-wiki.py']
+    paths:
+      - 'wiki/**'
+      - '*.md'
+      - '.github/pull_request_template.md'
+      - '.github/workflows/wiki.yml'
+      - '.github/scripts/flatten-wiki.py'
   workflow_dispatch:
 
 permissions:
@@ -27,11 +32,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Offline: relative links between pages and their #anchors. External URLs aren't checked, so a flaky site
-      # can't fail a build.
+      # Offline: relative links between pages and their #anchors, in the wiki and in the root docs (README, AGENTS,
+      # ARCHITECTURE, CONTRIBUTING, CHANGELOG, SECURITY ...). External URLs aren't checked, so a flaky site can't fail a
+      # build.
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --offline --include-fragments --no-progress 'wiki/**/*.md' README.md SECURITY.md
+          args: --offline --include-fragments --no-progress 'wiki/**/*.md' '*.md' .github/pull_request_template.md
           fail: true
 
       # Fails on duplicate page names, which the flat wiki can't hold.

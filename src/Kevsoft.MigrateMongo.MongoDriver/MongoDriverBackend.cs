@@ -16,12 +16,19 @@ public sealed class MongoDriverBackend
         Executor = executor;
     }
 
+    /// <summary>
+    /// The client the store and executor use, as passed to
+    /// <see cref="Create(IMongoClient, string, string, IServiceProvider, ILoggerFactory)"/>. The backend doesn't dispose it.
+    /// </summary>
     public IMongoClient Client { get; }
 
+    /// <summary>The database the migrations run against and the state collections are kept in.</summary>
     public IMongoDatabase Database { get; }
 
+    /// <summary>The store for migration state, history, the lock and collection definition state, in <see cref="Database"/>.</summary>
     public MongoMigrationStore Store { get; }
 
+    /// <summary>The executor that runs migrations and applies collection definitions against <see cref="Database"/>.</summary>
     public MongoMigrationExecutor Executor { get; }
 
     /// <summary>Version of the MongoDB driver loaded at runtime (which may be newer than the one this assembly was compiled against).</summary>

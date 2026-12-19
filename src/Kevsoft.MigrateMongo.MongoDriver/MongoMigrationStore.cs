@@ -25,6 +25,15 @@ public sealed class MongoMigrationStore : IMigrationStore
     private bool _initialized;
     private bool? _supportsTransactions;
 
+    /// <summary>Creates a store for the state collections in <paramref name="database"/>.</summary>
+    /// <param name="database">
+    /// The database the collections are in. Must not be null. Outside a transaction the store reads from and writes to its
+    /// primary with majority read and write concerns, whatever the database is configured with.
+    /// </param>
+    /// <param name="stateCollection">
+    /// The state collection's name, e.g. <c>_migrations</c>; the other collections are named after it, with <c>.history</c>,
+    /// <c>.lock</c> and <c>.collections</c> added. Must not be null.
+    /// </param>
     public MongoMigrationStore(IMongoDatabase database, string stateCollection)
     {
         // Always the primary with majority read and write concerns, whatever the connection string (or an application's
@@ -41,15 +50,18 @@ public sealed class MongoMigrationStore : IMigrationStore
         _collections = database.GetCollection<BsonDocument>(stateCollection + ".collections");
     }
 
+    /// <inheritdoc />
     public async Task<IReadOnlyList<StoredCollectionState>> GetCollectionStatesAsync(CancellationToken cancellationToken)
     {
         var documents = await _collections.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(cancellationToken).ConfigureAwait(false);
         return documents.Select(ToCollectionState).ToList();
     }
 
+    /// <inheritdoc />
     public Task SaveCollectionStateAsync(StoredCollectionState state, CancellationToken cancellationToken) =>
         _collections.ReplaceOneAsync(new BsonDocument("_id", state.Name), ToDocument(state), new ReplaceOptions { IsUpsert = true }, cancellationToken);
 
+    /// <inheritdoc />
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         if (_initialized)
@@ -70,6 +82,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         _initialized = true;
     }
 
+    /// <inheritdoc />
     public async Task<IReadOnlyList<StoredMigrationState>> GetStatesAsync(CancellationToken cancellationToken, bool includeOperations = false)
     {
         var find = _states.Find(FilterDefinition<BsonDocument>.Empty);
@@ -79,6 +92,11 @@ public sealed class MongoMigrationStore : IMigrationStore
         return documents.Select(ToState).ToList();
     }
 
+    /// <inheritdoc />
+    /// <exception cref="MongoWriteException">
+    /// The state is <c>applying</c>, or written in a transaction, and the migration already has a state document.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="scope"/> is transactional but isn't a <see cref="MongoExecutionScope"/>.</exception>
     public Task SaveStateAsync(StoredMigrationState state, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         var filter = new BsonDocument("_id", state.Id);
@@ -97,6 +115,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         return _states.ReplaceOneAsync(filter, document, new ReplaceOptions { IsUpsert = true }, cancellationToken);
     }
 
+    /// <inheritdoc />
     public Task DeleteStateAsync(string id, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         var filter = new BsonDocument("_id", id);
@@ -105,6 +124,7 @@ public sealed class MongoMigrationStore : IMigrationStore
             : _states.DeleteOneAsync(filter, cancellationToken);
     }
 
+    /// <inheritdoc />
     public Task AppendHistoryAsync(HistoryRecord record, IExecutionScope? scope, CancellationToken cancellationToken)
     {
         var document = new BsonDocument
@@ -130,6 +150,7 @@ public sealed class MongoMigrationStore : IMigrationStore
             : _history.InsertOneAsync(document, options: null, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async Task<IReadOnlyList<HistoryRecord>> GetHistoryAsync(string? migrationId, int limit, CancellationToken cancellationToken)
     {
         var filter = migrationId is null ? new BsonDocument() : new BsonDocument("migrationId", migrationId);
@@ -156,6 +177,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         }).ToList();
     }
 
+    /// <inheritdoc />
     public async Task<IReadOnlyList<string>> GetHistoryIdsAsync(string prefix, CancellationToken cancellationToken)
     {
         // An anchored prefix match can use the migrationId index.
@@ -167,6 +189,7 @@ public sealed class MongoMigrationStore : IMigrationStore
     // The lock's times all come from the server's clock ($$NOW), so runs on machines whose clocks disagree still agree on
     // whether it has expired.
 
+    /// <inheritdoc />
     public async Task<LockInfo?> TryAcquireLockAsync(string runId, string? host, TimeSpan ttl, CancellationToken cancellationToken)
     {
         try
@@ -220,6 +243,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         return GetString(document, "runId") == runId ? ToLock(document) : null;
     }
 
+    /// <inheritdoc />
     public async Task<bool> RenewLockAsync(string runId, TimeSpan ttl, CancellationToken cancellationToken)
     {
         var result = await _lock.UpdateOneAsync(
@@ -230,6 +254,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         return result.MatchedCount == 1;
     }
 
+    /// <inheritdoc />
     public async Task ReleaseLockAsync(string runId, CancellationToken cancellationToken)
     {
         var filter = new BsonDocument { { "_id", LockId }, { "runId", runId } };
@@ -251,6 +276,8 @@ public sealed class MongoMigrationStore : IMigrationStore
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException"><paramref name="scope"/> is transactional but isn't a <see cref="MongoExecutionScope"/>.</exception>
     public async Task<bool> FenceLockAsync(string runId, IExecutionScope scope, CancellationToken cancellationToken)
     {
         if (!scope.Transactional)
@@ -279,6 +306,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         return result.MatchedCount == 1;
     }
 
+    /// <inheritdoc />
     public async Task<LockInfo?> GetLockAsync(CancellationToken cancellationToken)
     {
         var pipeline = PipelineDefinition<BsonDocument, BsonDocument>.Create(
@@ -289,6 +317,7 @@ public sealed class MongoMigrationStore : IMigrationStore
         return document is null ? null : ToLock(document);
     }
 
+    /// <inheritdoc />
     public async Task<bool> DeleteLockAsync(bool onlyIfExpired, CancellationToken cancellationToken)
     {
         var filter = new BsonDocument("_id", LockId);

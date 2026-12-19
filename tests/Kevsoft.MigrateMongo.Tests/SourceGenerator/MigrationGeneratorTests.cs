@@ -572,6 +572,29 @@ public sealed class MigrationGeneratorTests
         changed.ShouldNotBe(original);
     }
 
+    /// <summary>
+    /// The owner's decision: a checksum covers the <c>[Migration]</c> class, not code it calls elsewhere, so a change to a
+    /// shared helper doesn't flag every migration that uses it (wiki/concepts/Safety.md, "What a checksum covers").
+    /// </summary>
+    [Fact]
+    public async Task Checksum_covers_the_migration_class_and_not_code_it_calls()
+    {
+        const string migration = """
+            [Migration("20260101000001", "a")]
+            public sealed class A : IMigration
+            {
+                public Task UpAsync(MigrationContext context, CancellationToken cancellationToken) => Helper.RunAsync();
+                public Task DownAsync(MigrationContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+            }
+
+            """;
+
+        var original = await Checksum(migration + "public static class Helper { public static Task RunAsync() => Task.CompletedTask; }");
+        var helperChanged = await Checksum(migration + "public static class Helper { public static Task RunAsync() => Task.Delay(1); }");
+
+        helperChanged.ShouldBe(original);
+    }
+
     [Fact]
     public async Task Checksum_doesnt_change_with_line_endings_in_multi_line_strings()
     {

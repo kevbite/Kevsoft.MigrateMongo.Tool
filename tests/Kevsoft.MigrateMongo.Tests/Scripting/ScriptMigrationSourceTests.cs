@@ -95,6 +95,23 @@ public sealed class ScriptMigrationSourceTests : IDisposable
         (await Checksum("export async function up(db) { await db.collection('b').deleteMany({}); }")).ShouldNotBe(original);
     }
 
+    /// <summary>
+    /// The owner's decision: a checksum covers the migration's own file, not the files it imports, so a change to a shared
+    /// helper doesn't flag every migration that uses it (wiki/concepts/Safety.md, "What a checksum covers").
+    /// </summary>
+    [Fact]
+    public async Task The_checksum_covers_the_migrations_own_file_and_not_what_it_imports()
+    {
+        using var folder = new ScriptFolder()
+            .Write("lib/roles.js", "export const role = 'admin';")
+            .Write("migrations/1-a.js", "import { role } from '../lib/roles.js';\nexport async function up(db) { await db.collection('a').insertOne({ role }); }");
+        var original = (await folder.LoadAsync()).Migrations.Single().Checksum;
+
+        folder.Write("lib/roles.js", "export const role = 'owner';");
+
+        (await folder.LoadAsync()).Migrations.Single().Checksum.ShouldBe(original);
+    }
+
     [Fact]
     public async Task The_checksum_sees_line_breaks_that_change_what_runs_but_not_semicolon_style()
     {
