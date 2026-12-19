@@ -490,17 +490,29 @@ internal sealed partial class MigrationEngine
 
     private HistoryRecord CollectionHistory(CollectionDescriptor collection, string historyEvent, string declaration, long durationMs, string? error, MigrationOutputInfo? output)
     {
-        var record = History(collection.Name, ShortName(collection.Origin), historyEvent, "up", null, declaration.Length > 0 ? declaration : null, durationMs, error, output);
+        var record = History(collection.Name, DefinitionName(collection), historyEvent, "up", null, declaration.Length > 0 ? declaration : null, durationMs, error, output);
         record.Kind = HistoryEvents.CollectionKind;
         return record;
     }
 
-    /// <summary>The class name without its namespace, e.g. <c>Cases</c> for <c>MyApp.Collections.Cases</c>.</summary>
-    private static string ShortName(string origin)
+    /// <summary>
+    /// The name a definition is recorded under: a C# class without its namespace (<c>Cases</c> for
+    /// <c>MyApp.Collections.Cases</c>), and any other origin as it is, such as a script's file path
+    /// (<c>collections/cases.js</c>), where the last <c>.</c> starts the extension rather than a class name.
+    /// </summary>
+    private static string DefinitionName(CollectionDescriptor collection)
     {
-        var dot = origin.LastIndexOf('.');
-        return dot >= 0 ? origin[(dot + 1)..] : origin;
+        if (collection.Source != CSharpSource)
+        {
+            return collection.Origin;
+        }
+
+        var dot = collection.Origin.LastIndexOf('.');
+        return dot >= 0 ? collection.Origin[(dot + 1)..] : collection.Origin;
     }
+
+    /// <summary>The <see cref="CollectionDescriptor.Source"/> of definitions found by the source generator.</summary>
+    private const string CSharpSource = "csharp";
 
     private void EmitCollection(
         string type,
@@ -513,7 +525,7 @@ internal sealed partial class MigrationEngine
         {
             Type = type,
             Collection = collection.Name,
-            Name = ShortName(collection.Origin),
+            Name = DefinitionName(collection),
             Direction = "up",
             DurationMs = durationMs,
             Error = error,
