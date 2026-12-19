@@ -142,32 +142,20 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
     }
 
     [Fact]
-    public async Task Bundle_image_runs_javascript_migrations_without_dotnet()
-    {
-        var image = ImageOrSkip("MIGRATE_MONGO_TEST_BUNDLE_IMAGE");
-        await using var workspace = Workspace.Empty(environment);
-        workspace.AddFixture("ScriptMigrations");
-        workspace.WriteConfigFile($$"""
-            scripts: ScriptMigrations
-            mongodb:
-              url: ${{{UrlVariable}}}
-              databaseName: {{workspace.DatabaseName}}
-            lockWaitTimeout: 5
-            """);
+    public async Task Bundle_image_runs_javascript_migrations_without_dotnet() =>
+        await RunsJavaScriptMigrationsAsync(ImageOrSkip("MIGRATE_MONGO_TEST_BUNDLE_IMAGE"), RunAs.ImageUser);
 
-        var up = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "up");
+    [Fact]
+    public async Task Bundle_image_runs_typescript_migrations_without_dotnet_or_node() =>
+        await RunsTypeScriptMigrationsAsync(ImageOrSkip("MIGRATE_MONGO_TEST_BUNDLE_IMAGE"), RunAs.ImageUser);
 
-        up.ExitCode.ShouldBe(0, up.ToString());
-        up.Output.ShouldContain("✔ 20260201000003 normalise-emails");
-        up.Output.ShouldContain("Applied 3 migration(s) in batch 1 and changed 2 collection(s).");
-        workspace.Find("_migrations").Select(s => s["_id"].AsString).ShouldBe(["20260201000001", "20260201000002", "20260201000003"]);
-        workspace.Find("users").Select(u => u["email"].AsString).Order().ShouldBe(["ann@example.com", "bob@example.com", "cat@example.com"]);
+    [Fact]
+    public async Task Tool_image_runs_javascript_migrations() =>
+        await RunsJavaScriptMigrationsAsync(ImageOrSkip("MIGRATE_MONGO_TEST_TOOL_IMAGE"), RunAs.CurrentUser);
 
-        var down = await DockerRunAsync(image, workspace, [], RunAs.ImageUser, "down", "--batch");
-
-        down.ExitCode.ShouldBe(0, down.ToString());
-        workspace.Find("_migrations").ShouldBeEmpty();
-    }
+    [Fact]
+    public async Task Tool_image_runs_typescript_migrations() =>
+        await RunsTypeScriptMigrationsAsync(ImageOrSkip("MIGRATE_MONGO_TEST_TOOL_IMAGE"), RunAs.CurrentUser);
 
     [Fact]
     public async Task Bundle_image_asks_for_a_runner_as_it_cant_build_the_project()
@@ -181,6 +169,65 @@ public sealed class DockerImageTests(IntegrationEnvironment environment)
         run.Error.ShouldContain("Couldn't run dotnet");
         run.Error.ShouldContain("pass --runner with a bundle made by `migrate-mongo bundle`");
         workspace.CollectionNames().ShouldBeEmpty();
+    }
+
+    private async Task RunsJavaScriptMigrationsAsync(string image, RunAs runAs)
+    {
+        await using var workspace = CreateScriptsWorkspace("ScriptMigrations");
+
+        var up = await DockerRunAsync(image, workspace, [], runAs, "up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        up.Output.ShouldContain("✔ 20260201000003 normalise-emails");
+        up.Output.ShouldContain("Applied 3 migration(s) in batch 1 and changed 2 collection(s).");
+        workspace.Find("_migrations").Select(s => s["_id"].AsString).ShouldBe(["20260201000001", "20260201000002", "20260201000003"]);
+        workspace.Find("users").Select(u => u["email"].AsString).Order().ShouldBe(["ann@example.com", "bob@example.com", "cat@example.com"]);
+
+        var down = await DockerRunAsync(image, workspace, [], runAs, "down", "--batch");
+
+        down.ExitCode.ShouldBe(0, down.ToString());
+        workspace.Find("_migrations").ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// TypeScript runs as written, with no compile step: a migration and a collection definition that import a .ts helper
+    /// by its extension and use type-only syntax (an interface, annotations, <c>as</c>, <c>satisfies</c>, <c>import type</c>).
+    /// </summary>
+    private async Task RunsTypeScriptMigrationsAsync(string image, RunAs runAs)
+    {
+        await using var workspace = CreateScriptsWorkspace("TypeScriptMigrations");
+
+        var up = await DockerRunAsync(image, workspace, [], runAs, "up");
+
+        up.ExitCode.ShouldBe(0, up.ToString());
+        up.Output.ShouldContain("✔ 20260401000001 seed-products");
+        up.Output.ShouldContain("Applied 1 migration(s) in batch 1 and changed 1 collection(s).");
+        workspace.Find("_migrations").Select(s => s["_id"].AsString).ShouldBe(["20260401000001"]);
+        workspace.Find("products").Select(p => p["sku"].AsString).ShouldBe(["G-001", "W-001"]);
+        var index = workspace.Database.GetCollection<MongoDB.Bson.BsonDocument>("products").Indexes.List(TestContext.Current.CancellationToken)
+            .ToList(cancellationToken: TestContext.Current.CancellationToken).Where(i => i["name"].AsString == "sku_unique").ShouldHaveSingleItem();
+        index["key"].AsBsonDocument.ShouldBe(new MongoDB.Bson.BsonDocument("sku", 1));
+        index["unique"].ToBoolean().ShouldBeTrue();
+
+        var down = await DockerRunAsync(image, workspace, [], runAs, "down", "--batch");
+
+        down.ExitCode.ShouldBe(0, down.ToString());
+        workspace.Find("_migrations").ShouldBeEmpty();
+        workspace.Find("products").ShouldBeEmpty();
+    }
+
+    private Workspace CreateScriptsWorkspace(string fixture)
+    {
+        var workspace = Workspace.Empty(environment);
+        workspace.AddFixture(fixture);
+        workspace.WriteConfigFile($$"""
+            scripts: {{fixture}}
+            mongodb:
+              url: ${{{UrlVariable}}}
+              databaseName: {{workspace.DatabaseName}}
+            lockWaitTimeout: 5
+            """);
+        return workspace;
     }
 
     private static string ImageOrSkip(string variable)
