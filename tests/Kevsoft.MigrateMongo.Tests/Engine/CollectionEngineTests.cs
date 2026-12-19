@@ -563,6 +563,30 @@ public sealed class CollectionEngineTests
     private static CollectionDescriptor View(string name, string on) =>
         new(name, "csharp", $"Test.{name}", (_, _) => new CollectionDeclaration { Name = name, Indexes = [] }, on);
 
+    private static CollectionDescriptor Script(string name, string origin) =>
+        new(name, "js", origin, (_, _) => new CollectionDeclaration { Name = name, Indexes = [] });
+
+    [Fact]
+    public async Task Script_definitions_are_recorded_under_their_file_path_not_its_extension()
+    {
+        _executor.CollectionPlans = (c, _) => Collections.Plan("sha256:" + c.Name, CreateStatus);
+
+        var result = await EngineFor([Collections.Create("customers"), Script("orders", "collections/orders.js"), Script("sessions", "collections/sessions.ts")])
+            .ExecuteAsync("up", new CommandArguments(), CancellationToken.None);
+
+        result.ExitCode.ShouldBe(ExitCodes.Success, result.Message);
+        _store.History.Where(h => h.Kind == "collection").Select(h => (h.MigrationId, h.Name)).ShouldBe([
+            ("customers", "Customers"),
+            ("orders", "collections/orders.js"),
+            ("sessions", "collections/sessions.ts"),
+        ]);
+        _sink.Events.Where(e => e.Type == "collectionCompleted").Select(e => (e.Collection, e.Name)).ShouldBe([
+            ("customers", "Customers"),
+            ("orders", "collections/orders.js"),
+            ("sessions", "collections/sessions.ts"),
+        ]);
+    }
+
     [Fact]
     public async Task Views_are_applied_after_collections_and_after_the_views_they_read_from()
     {
