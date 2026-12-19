@@ -75,6 +75,8 @@ For anyone on a preview build of JavaScript and TypeScript migrations, which are
 - `migrate-mongo version` reports `aot` only for the Native AOT build (#69).
 - An `AggregateException` from the driver is classified by all its exceptions, not just the first (#70).
 - Credentials no longer reach `ToString()`, messages or history (#75).
+- A JavaScript or TypeScript collection definition is recorded in history, and named in collection events, by its file
+  path (`collections/orders.js`) instead of its extension (`js`). History already stored keeps the old name (#84).
 
 ## Earlier releases
 
