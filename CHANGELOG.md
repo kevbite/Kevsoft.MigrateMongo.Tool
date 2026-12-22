@@ -77,6 +77,10 @@ For anyone on a preview build of JavaScript and TypeScript migrations, which are
 - Credentials no longer reach `ToString()`, messages or history (#75).
 - A JavaScript or TypeScript collection definition is recorded in history, and named in collection events, by its file
   path (`collections/orders.js`) instead of its extension (`js`). History already stored keeps the old name (#84).
+- YamlDotNet is 18.1.2, which fixes a high-severity advisory
+  ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)): a config file with a mapping key that
+  contains itself crashed the process. Projects that reference `Kevsoft.MigrateMongo.Runner` or `.Cli` no longer get
+  NU1903 from it (#91).
 
 ## Earlier releases
 
