@@ -80,7 +80,7 @@ For anyone on a preview build of JavaScript and TypeScript migrations, which are
 - YamlDotNet is 18.1.2, which fixes a high-severity advisory
   ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)): a config file with a mapping key that
   contains itself crashed the process. Projects that reference `Kevsoft.MigrateMongo.Runner` or `.Cli` no longer get
-  NU1903 from it.
+  NU1903 from it (#91).
 
 ## Earlier releases
 
