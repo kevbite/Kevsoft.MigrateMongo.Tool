@@ -167,6 +167,7 @@ public sealed class ConfigLoaderTests
     [Theory]
     [InlineData("? [a, b]\n: value")]
     [InlineData("mongodb:\n  ? [a, b]\n  : value")]
+    [InlineData("? &a [*a]\n: value")] // Contains itself: YamlDotNet before 18.1.2 overflowed the stack (GHSA-r5w3-c3gf-w53h).
     public void Non_scalar_mapping_keys_are_configuration_errors(string yaml)
     {
         Should.Throw<ConfigException>(() => ConfigLoader.Load(yaml, null, Env)).Message
