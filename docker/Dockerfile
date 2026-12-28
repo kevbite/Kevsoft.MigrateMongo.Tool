@@ -18,7 +18,7 @@
 # any UID given with --user, which has no home of its own. See wiki/guides/Docker.md for mounted folders.
 
 # The .NET 10 runtime the tool image adds, as a stage of its own so it's pinned and updated like the others.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:624589046f9171f87f3976dedc1467a3d1ae34898cf3fbe7056e7164b86271eb AS dotnet10
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:71f8a18b46c3ef17d1b9b5eb1dcaa99a81c67e3f3c9a450e617d7e2781127a27 AS dotnet10
 
 # chiseled-extra rather than chiseled for ICU and time zones, which a bundle (a self-contained .NET app) uses.
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled-extra@sha256:5545562e7279a31b2545bbdd2024dcdd213ad0cd9325c797b84f4e8293f10bda AS bundle
