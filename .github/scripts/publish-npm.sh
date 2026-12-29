@@ -14,6 +14,8 @@ set -euo pipefail
 
 folder=${1:?usage: publish-npm.sh <folder> <dist-tag>}
 tag=${2:?usage: publish-npm.sh <folder> <dist-tag>}
+# npm publish reads a relative folder/file.tgz as a GitHub owner/repo and tries to clone it; an absolute path is a file.
+folder=$(cd "$folder" && pwd)
 run() { if [ -n "${DRY_RUN:-}" ]; then echo "would run: $*"; else "$@"; fi; }
 field() { node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p[process.argv[1]] ?? "")' "$1"; }
 

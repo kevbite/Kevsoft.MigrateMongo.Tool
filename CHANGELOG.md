@@ -81,6 +81,7 @@ For anyone on a preview build of JavaScript and TypeScript migrations, which are
   ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)): a config file with a mapping key that
   contains itself crashed the process. Projects that reference `Kevsoft.MigrateMongo.Runner` or `.Cli` no longer get
   NU1903 from it (#91).
+- A release publishes the npm packages: npm read the tarballs' relative paths as GitHub repositories and failed (#94).
 
 ## Earlier releases
 
